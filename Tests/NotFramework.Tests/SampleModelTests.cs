@@ -113,6 +113,25 @@ public sealed class SampleModelTests : IDisposable
     }
 
     [Fact]
+    public void SettingAnUnloadedReference_StillChangesIt()
+    {
+        using (var session = NewSession())
+        {
+            var ada = session.Query<Contact>().Single(c => c.Name == "Ada");
+            Assert.False(Context(session).Entry(ada).Reference(c => c.HomeStation).IsLoaded);
+
+            ada.HomeStation = null;                      // not loaded yet: must not look like "already null"
+            session.Commit();
+        }
+
+        using (var session = NewSession())
+        {
+            Assert.Null(session.Query<Contact>().Include(c => c.HomeStation).Single(c => c.Name == "Ada").HomeStation);
+            Assert.Equal("Bob", Assert.Single(session.Query<Station>().Include(s => s.Residents).Single().Residents).Name);
+        }
+    }
+
+    [Fact]
     public void LazyLoadAfterSessionEnded_Throws()
     {
         Contact ada;

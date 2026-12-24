@@ -124,7 +124,8 @@ public static class CSharpGenerator
     private static void AddSyncedReference(ClassMembers m, string type, string name, string setter)
     {
         m.Members.Add($"private {type}? {Field(name)};");
-        m.Members.Add($"public {type}? {name} {{ get => LazyLoad(ref {Field(name)}); set => {setter}; }}");
+        // The setter loads first: it compares with and unlinks from the current value, which may not be loaded yet.
+        m.Members.Add($"public {type}? {name} {{ get => LazyLoad(ref {Field(name)}); set {{ LazyLoad(ref {Field(name)}); {setter}; }} }}");
     }
 
     private static string Field(string property) => "_" + char.ToLowerInvariant(property[0]) + property[1..];
