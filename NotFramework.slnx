@@ -4,10 +4,12 @@
     <Project Path="Core/NotEFCore/NotEFCore.csproj" />
     <Project Path="Core/NotGenerator/NotGenerator.csproj" />
     <Project Path="Core/NotModel/NotModel.csproj" />
+    <Project Path="Core/NotPgSql/NotPgSql.csproj" />
     <Project Path="Core/NotSchema/NotSchema.csproj" />
     <Project Path="Core/NotSqlite/NotSqlite.csproj" />
   </Folder>
   <Folder Name="/Tests/">
+    <Project Path="Tests/NotFramework.Sample.Model/NotFramework.Sample.Model.csproj" />
     <Project Path="Tests/NotFramework.Tests/NotFramework.Tests.csproj" />
   </Folder>
 </Solution>

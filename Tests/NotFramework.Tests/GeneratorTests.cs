@@ -2,6 +2,11 @@ using System.Reflection;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Metadata;
+using Microsoft.EntityFrameworkCore.Migrations;
+using Microsoft.EntityFrameworkCore.Migrations.Operations;
+using Microsoft.Extensions.DependencyInjection;
 using Not.Core.Persistence;
 using Not.Generator;
 using Not.Schema;
@@ -123,6 +128,53 @@ public class GeneratorTests
 
     [Fact]
     public void GeneratedCode_CompilesWithoutWarnings() => Assert.NotNull(Compiled.Value);
+
+    // ── Migrations ────────────────────────────────────────────────────────────
+
+    private static readonly Lazy<Assembly> BaseOnly = new(() =>
+        Compile(CSharpGenerator.Generate(ModelMerger.Merge([LayerLoader.Parse(BaseYaml)], "Base"))));
+
+    private static IRelationalModel DesignModel(DbContext ctx)
+        => ctx.GetService<IDesignTimeModel>().Model.GetRelationalModel();
+
+    [Fact]
+    public void Migration_FromBaseToProductLayer_OnlyAddsAndWidens()
+    {
+        // PostgreSQL rather than SQLite: SQLite text columns have no length, so the widening would not show. No server needed.
+        var options = new DbContextOptionsBuilder().UseNpgsql("Host=localhost").Options;
+        using var before = (DbContext)Activator.CreateInstance(BaseOnly.Value.GetType("Demo.Base.BaseModel", true)!, options)!;
+        using var after = (DbContext)Activator.CreateInstance(T("Demo.Product.ProductModel"), options)!;
+
+        var operations = after.GetService<IMigrationsModelDiffer>().GetDifferences(DesignModel(before), DesignModel(after));
+
+        Assert.DoesNotContain(operations, o => o is DropTableOperation or DropColumnOperation);
+        Assert.Contains(operations, o => o is CreateTableOperation { Name: "ProductStation" });
+        Assert.Contains(operations, o => o is AddColumnOperation { Table: "BaseContact", Name: "Phone" });
+        Assert.Contains(operations, o => o is AddColumnOperation { Table: "BaseContact", Name: "Latitude" });
+        Assert.Contains(operations, o => o is AlterColumnOperation { Table: "BaseContact", Name: "Name", MaxLength: 120, OldColumn.MaxLength: 80 });
+    }
+
+    // ── PostgreSQL ────────────────────────────────────────────────────────────
+
+    [Fact]
+    public void PgSql_RegistersContextAndCreatesSchemaScript()
+    {
+        var services = new ServiceCollection();
+        typeof(Not.PgSql.ServiceCollectionExtensions).GetMethod(nameof(Not.PgSql.ServiceCollectionExtensions.AddNotPgSql))!
+            .MakeGenericMethod(T("Demo.Product.ProductModel"))
+            .Invoke(null, [services, "Host=localhost;Database=not"]);
+        using var provider = services.BuildServiceProvider();
+        using var scope = provider.CreateScope();
+
+        var ctx = scope.ServiceProvider.GetRequiredService<DatabaseContext>();
+        var script = ctx.Database.GenerateCreateScript();   // needs no server
+
+        Assert.Equal("Npgsql.EntityFrameworkCore.PostgreSQL", ctx.Database.ProviderName);
+        Assert.Contains("CREATE TABLE \"BaseContact\"", script);
+        Assert.Contains("\"Name\" character varying(120) NOT NULL", script);
+        Assert.Contains("\"Title_de\" character varying(50)", script);
+        Assert.NotNull(scope.ServiceProvider.GetRequiredService<ISessionFactory>());
+    }
 
     [Fact]
     public void GeneratedMetadata_HasFullCidsAndInheritance()

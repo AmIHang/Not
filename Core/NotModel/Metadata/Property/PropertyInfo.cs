@@ -8,7 +8,7 @@ namespace Not.Core.Model.Metadata.Property
 {
     public abstract class PropertyInfo
     {
-        internal System.Reflection.PropertyInfo _propertyInfo { get; init; }
+        internal System.Reflection.PropertyInfo _propertyInfo { get; init; } = null!; // set by every derived constructor
         public string PropertyName { get =>  _propertyInfo.Name; }
         public bool IsRequired { get; set; }
         public Type PropertyType { get => _propertyInfo.PropertyType; }
@@ -28,7 +28,7 @@ namespace Not.Core.Model.Metadata.Property
         public PropertyInfo(string propertyName)
         {
             _propertyInfo = typeof(BO).GetProperty(propertyName)
-                ?? throw new Exception($"Property '{propertyName}' not found for {typeof(BO).FullName}");
+                ?? throw new ArgumentException($"Property '{propertyName}' not found for {typeof(BO).FullName}");
         }
     }
 }

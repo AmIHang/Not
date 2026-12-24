@@ -27,7 +27,7 @@ namespace Not.Core.Persistence
                throw new ArgumentNullException(nameof(type));
 
             if (!type.IsAssignableTo(typeof(BusinessObject)))
-                throw new Exception($"Type must be derived of {typeof(BusinessObject).FullName}");
+                throw new ArgumentException($"Type must be derived of {typeof(BusinessObject).FullName}");
 
             var constructor = type.GetConstructor(Array.Empty<Type>())
                 ?? throw new InvalidOperationException($"Type '{type.FullName}' has no public parameterless constructor.");
@@ -59,9 +59,9 @@ namespace Not.Core.Persistence
                 case Microsoft.EntityFrameworkCore.EntityState.Deleted:
                     return EntityState.Deleted;
                 case Microsoft.EntityFrameworkCore.EntityState.Detached:
-                    throw new Exception("Untracked");
+                    throw new InvalidOperationException("Entity is not tracked by this session.");
                 default:
-                    throw new Exception("Unknown state");
+                    throw new InvalidOperationException($"Unknown entity state {_dbc.Entry(bo).State}.");
 
             }
         }

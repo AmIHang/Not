@@ -12,7 +12,7 @@ namespace Not.Core.Persistence
     {
         public IEntityBroker Broker { get; }
 
-        public object GetService(Type type);
+        public object? GetService(Type type);
         public T? GetService<T>()
             where T : class
            => GetService(typeof(T)) as T;
@@ -32,6 +32,7 @@ namespace Not.Core.Persistence
             where BO : BusinessObject;
 
         public void Commit();
+        public Task CommitAsync(CancellationToken cancellationToken = default);
 
     }
 }

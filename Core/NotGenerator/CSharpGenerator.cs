@@ -1,4 +1,3 @@
-using System.Security.Cryptography;
 using System.Text;
 using Not.Schema;
 
@@ -61,10 +60,6 @@ public static class CSharpGenerator
         sb.Append($"\nnamespace {model.Namespace}\n{{\n");
         sb.Append($"    public partial class {ModelDefinitionName(top)} : global::Not.Core.EF.Persistence.Model.ModelDefinition\n    {{\n");
         sb.Append($"        public {ModelDefinitionName(top)}(global::Microsoft.EntityFrameworkCore.DbContextOptions options) : base(options) {{ }}\n\n");
-        // shortcut: Guid and Version only serve ModelDefinition.Include(), which goes away with the DB layer rework
-        sb.Append($"        public override global::System.Guid Guid => new(\"{StableGuid(top)}\");\n");
-        sb.Append($"        public override string Name => \"{top}\";\n");
-        sb.Append("        public override string Version => \"1.0.0\";\n\n");
         sb.Append($"        protected override global::System.Collections.Generic.IEnumerable<{Model}.Metadata.ClassInfo> GetClassInfos()\n        {{\n");
         foreach (var c in model.Classes)
             sb.Append($"            yield return {TypeName(classes, c.Name)}.ClassInfo;\n");
@@ -155,5 +150,4 @@ public static class CSharpGenerator
         }) + (p.Required ? "" : "?"),
     };
 
-    private static Guid StableGuid(string name) => new(MD5.HashData(Encoding.UTF8.GetBytes(name)));
 }

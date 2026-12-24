@@ -35,7 +35,7 @@ namespace Not.Core.Model.Metadata.Property
             : base(foreignKeyProperty, inverseNavigation)
         {
             _propertyInfo = typeof(BO).GetProperty(propertyName)
-                ?? throw new Exception($"Property '{propertyName}' not found for {typeof(BO).FullName}");
+                ?? throw new ArgumentException($"Property '{propertyName}' not found for {typeof(BO).FullName}");
         }
     }
 }

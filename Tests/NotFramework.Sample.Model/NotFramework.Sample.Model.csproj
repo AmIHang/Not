@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+    <NotTopLayer>Product</NotTopLayer>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <NotLayer Include="product.yaml;base.yaml" />
+    <ProjectReference Include="..\..\Core\NotEFCore\NotEFCore.csproj" />
+  </ItemGroup>
+
+  <Import Project="..\..\Core\NotGenerator\build\NotGenerator.targets" />
+
+</Project>

@@ -102,7 +102,7 @@ public class SessionTests
     {
         using var session = CreateSession();
 
-        Assert.Throws<Exception>(() => session.Query(typeof(string)));
+        Assert.Throws<ArgumentException>(() => session.Query(typeof(string)));
     }
 
     // ── Commit ────────────────────────────────────────────────────────────────
@@ -124,6 +124,22 @@ public class SessionTests
         // Verify via a raw context on the same database
         using var ctx = TestContext.CreateInMemory(db);
         Assert.Equal("Bob", ctx.Set<Person>().Single().Name);
+    }
+
+    [Fact]
+    public async Task CommitAsync_PersistsChanges()
+    {
+        using var db = new SqliteMemoryDatabase();
+        var sp = BuildServiceProvider(db);
+
+        using (var s1 = sp.GetRequiredService<ISessionFactory>().Create())
+        {
+            s1.Broker.Create<Person>().Name = "Carol";
+            await s1.CommitAsync();
+        }
+
+        using var ctx = TestContext.CreateInMemory(db);
+        Assert.Equal("Carol", ctx.Set<Person>().Single().Name);
     }
 
     // ── Service resolution ────────────────────────────────────────────────────

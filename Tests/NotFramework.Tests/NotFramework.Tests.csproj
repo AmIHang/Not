@@ -25,6 +25,8 @@
     <ProjectReference Include="..\..\Core\NotSqlite\NotSqlite.csproj" />
     <ProjectReference Include="..\..\Core\NotSchema\NotSchema.csproj" />
     <ProjectReference Include="..\..\Core\NotGenerator\NotGenerator.csproj" />
+    <ProjectReference Include="..\..\Core\NotPgSql\NotPgSql.csproj" />
+    <ProjectReference Include="..\NotFramework.Sample.Model\NotFramework.Sample.Model.csproj" />
   </ItemGroup>
 
 </Project>

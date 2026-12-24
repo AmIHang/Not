@@ -87,7 +87,7 @@ public class PropertyInfoTests
     [Fact]
     public void Constructor_ThrowsException_ForNonExistentProperty()
     {
-        Assert.Throws<Exception>(() => new StringPropertyInfo<Person>("NonExistentProperty"));
+        Assert.Throws<ArgumentException>(() => new StringPropertyInfo<Person>("NonExistentProperty"));
     }
 
     [Fact]
@@ -96,6 +96,6 @@ public class PropertyInfoTests
         // "Age" is an int property; using IntPropertyInfo<Person> is correct,
         // but the constructor only validates existence, not type safety at runtime.
         // Here we just confirm a missing name throws.
-        Assert.Throws<Exception>(() => new IntPropertyInfo<Person>("Missing"));
+        Assert.Throws<ArgumentException>(() => new IntPropertyInfo<Person>("Missing"));
     }
 }

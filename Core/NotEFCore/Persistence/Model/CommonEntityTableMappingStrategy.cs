@@ -26,8 +26,8 @@ namespace Not.Core.EF.Persistence.Model
             var properties = classInfo.Type
                 .GetFields()
                 .Where(x => x.DeclaringType == classInfo.Type)
-                .Select(x => x.GetValue(classInfo) as PropertyInfo)
-                .Where(x => x != null);
+                .Select(x => x.GetValue(classInfo))
+                .OfType<PropertyInfo>();
 
             foreach (var prop in properties)
             {

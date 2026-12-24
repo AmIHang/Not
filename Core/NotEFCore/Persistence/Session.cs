@@ -1,13 +1,5 @@
-﻿using Microsoft.EntityFrameworkCore;
-using Microsoft.EntityFrameworkCore.Infrastructure.Internal;
-using Microsoft.Extensions.DependencyInjection;
+﻿using Microsoft.Extensions.DependencyInjection;
 using Not.Core.Model;
-using System;
-using System.Collections.Generic;
-using System.Linq;
-using System.Net.Http.Headers;
-using System.Text;
-using System.Threading.Tasks;
 
 namespace Not.Core.Persistence
 {
@@ -38,13 +30,13 @@ namespace Not.Core.Persistence
         public IQueryable Query(Type type)
         {
             if (!type.IsAssignableTo(typeof(BusinessObject)))
-                throw new Exception($"Type must be derived of {typeof(BusinessObject).FullName}");
+                throw new ArgumentException($"Type must be derived of {typeof(BusinessObject).FullName}", nameof(type));
 
             var method = _dbc.GetType()
                 .GetMethod(nameof(DatabaseContext.Set), Type.EmptyTypes)!;
 
             var generic = method.MakeGenericMethod(type);
-            return (IQueryable)generic.Invoke(_dbc, null);
+            return (IQueryable)generic.Invoke(_dbc, null)!;
         }
 
         public IQueryable<BO> Query<BO>()
@@ -58,12 +50,17 @@ namespace Not.Core.Persistence
             _dbc.SaveChanges();
         }
 
-        public object GetService(Type type)
+        public Task CommitAsync(CancellationToken cancellationToken = default)
+            => _dbc.SaveChangesAsync(cancellationToken);
+
+        public object? GetService(Type type)
             => _scope.ServiceProvider.GetService(type);
 
+        // The provider returns a T[] typed as IEnumerable<object?>; ISession.GetServices<T> relies on that array type.
         public IEnumerable<object> GetServices(Type type)
-            => _scope.ServiceProvider.GetServices(type);
-       public object GetRequiredService(Type type)
+            => _scope.ServiceProvider.GetServices(type)!;
+
+        public object GetRequiredService(Type type)
             => _scope.ServiceProvider.GetRequiredService(type);
 
         public void Dispose()

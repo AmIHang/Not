@@ -76,11 +76,7 @@ public class TestContext : DatabaseContext
 /// </summary>
 public class RelationshipModelDefinition : ModelDefinition
 {
-    private static readonly Guid _guid = Guid.Parse("D4E5F6A7-B8C9-0123-DEFA-456789ABCDEF");
 
-    public override Guid Guid => _guid;
-    public override string Name => "RelationshipModel";
-    public override string Version => "1.0.0";
 
     public RelationshipModelDefinition(DbContextOptions options) : base(options) { }
 
@@ -116,11 +112,7 @@ public class RelationshipModelDefinition : ModelDefinition
 /// </summary>
 public class TestModelDefinition : ModelDefinition
 {
-    private static readonly Guid _guid = Guid.Parse("A1B2C3D4-E5F6-7890-ABCD-EF1234567890");
 
-    public override Guid Guid => _guid;
-    public override string Name => "TestModel";
-    public override string Version => "1.0.0";
 
     public TestModelDefinition(DbContextOptions options) : base(options) { }
 

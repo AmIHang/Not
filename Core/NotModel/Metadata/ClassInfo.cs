@@ -42,7 +42,7 @@ namespace Not.Core.Model.Metadata
             {
                 if (_rootClassInfo == null)
                 {
-                    _rootClassInfo = RootType.GetField("ClassInfo").GetValue(null) as ClassInfo;
+                    _rootClassInfo = ClassInfoOf(RootType);
                 }
                 return _rootClassInfo;
             }
@@ -70,7 +70,7 @@ namespace Not.Core.Model.Metadata
             {
                 if(_baseClassInfo == null)
                 {
-                    _baseClassInfo = BaseType.GetField("ClassInfo", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.Public).GetValue(null) as ClassInfo;
+                    _baseClassInfo = ClassInfoOf(BaseType);
                 }
                 return _baseClassInfo;
             }
@@ -104,6 +104,10 @@ namespace Not.Core.Model.Metadata
             }
         }
 
+        private static ClassInfo ClassInfoOf(Type type)
+            => type.GetField("ClassInfo", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.Public)?.GetValue(null) as ClassInfo
+               ?? throw new InvalidOperationException($"'{type.FullName}' has no public static ClassInfo field.");
+
         public Property.PropertyInfo? GetProperty(string name)
             => Properties.FirstOrDefault(p => p.PropertyName == name);
 
@@ -113,7 +117,7 @@ namespace Not.Core.Model.Metadata
                 throw new ArgumentNullException(nameof(type));
 
             if(!type.IsAssignableTo(typeof(BusinessObject)))
-                throw new Exception($"Type must be derived of {typeof(BusinessObject).FullName}");
+                throw new ArgumentException($"Type must be derived of {typeof(BusinessObject).FullName}");
 
             ClassName = type.Name;
             _tableName = type.Name;

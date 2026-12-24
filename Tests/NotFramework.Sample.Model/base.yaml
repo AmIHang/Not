@@ -1,0 +1,9 @@
+# Lower layer of the sample; normally it would live in its own project or package.
+name: Base
+namespace: Sample.Base
+cidPrefix: 1
+classes:
+  - cid: 1
+    name: Contact
+    properties:
+      - { id: 1, name: Name, type: string, required: true, maxLength: 80 }

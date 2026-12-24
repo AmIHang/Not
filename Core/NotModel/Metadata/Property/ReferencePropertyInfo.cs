@@ -27,7 +27,7 @@ namespace Not.Core.Model.Metadata.Property
         public ReferencePropertyInfo(string propertyName, string? inverseNavigation = null)
         {
             _propertyInfo = typeof(BO).GetProperty(propertyName)
-                ?? throw new Exception($"Property '{propertyName}' not found for {typeof(BO).FullName}");
+                ?? throw new ArgumentException($"Property '{propertyName}' not found for {typeof(BO).FullName}");
             InverseNavigation = inverseNavigation;
         }
     }

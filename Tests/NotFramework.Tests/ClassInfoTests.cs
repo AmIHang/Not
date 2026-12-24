@@ -18,7 +18,7 @@ public class ClassInfoTests
     [Fact]
     public void Constructor_ThrowsException_ForTypeNotDerivedFromBusinessObject()
     {
-        Assert.Throws<Exception>(() => new NonBusinessObjectClassInfo());
+        Assert.Throws<ArgumentException>(() => new NonBusinessObjectClassInfo());
     }
 
     // ── Basic properties ──────────────────────────────────────────────────────

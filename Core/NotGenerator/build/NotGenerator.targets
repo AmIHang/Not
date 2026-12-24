@@ -1,0 +1,37 @@
+<Project>
+  <!--
+    Generates a layer's model source from YAML before compiling. In the layer's model project:
+
+      <PropertyGroup>
+        <NotTopLayer>Product</NotTopLayer>
+      </PropertyGroup>
+      <ItemGroup>
+        <NotLayer Include="product.yaml;..\Base\base.yaml" />   own layer plus every layer below
+      </ItemGroup>
+      <Import Project="..\..\Core\NotGenerator\build\NotGenerator.targets" />
+
+    The project also needs a reference to NotEFCore, which the generated code builds on.
+  -->
+  <PropertyGroup>
+    <NotGeneratorProject>$(MSBuildThisFileDirectory)..\NotGenerator.csproj</NotGeneratorProject>
+    <NotGeneratedFile>$(BaseIntermediateOutputPath)$(NotTopLayer).Model.g.cs</NotGeneratedFile>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Builds the generator first without referencing its assembly. -->
+    <ProjectReference Include="$(NotGeneratorProject)" ReferenceOutputAssembly="false" />
+    <Compile Include="$(NotGeneratedFile)" />
+  </ItemGroup>
+
+  <Target Name="NotResolveGenerator">
+    <Error Condition="'$(NotTopLayer)' == ''" Text="Set NotTopLayer to the name of this project's layer." />
+    <MSBuild Projects="$(NotGeneratorProject)" Targets="GetTargetPath">
+      <Output TaskParameter="TargetOutputs" PropertyName="NotGeneratorPath" />
+    </MSBuild>
+  </Target>
+
+  <Target Name="NotGenerateModel" BeforeTargets="CoreCompile" DependsOnTargets="ResolveProjectReferences;NotResolveGenerator"
+          Inputs="@(NotLayer);$(NotGeneratorPath)" Outputs="$(NotGeneratedFile)">
+    <Exec Command="dotnet &quot;$(NotGeneratorPath)&quot; $(NotTopLayer) &quot;$(NotGeneratedFile)&quot; @(NotLayer->'&quot;%(FullPath)&quot;', ' ')" />
+  </Target>
+</Project>

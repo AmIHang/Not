@@ -1,51 +1,21 @@
 ﻿using Microsoft.EntityFrameworkCore;
-using Not.Core.Model.Localization;
 using Not.Core.Model.Metadata;
 using Not.Core.Persistence;
-using System;
-using System.Collections.Generic;
-using System.Diagnostics;
-using System.Linq;
-using System.Text;
-using System.Threading.Tasks;
 
 namespace Not.Core.EF.Persistence.Model
 {
+    /// <summary>
+    /// The database model of an application: all classes of its top layer and every layer below.
+    /// The class set is fixed per type, which matches how EF Core caches the built model.
+    /// </summary>
     public abstract class ModelDefinition : DatabaseContext
     {
-        public abstract Guid Guid { get; }
-        public abstract string Name { get; }
-        public abstract string Version { get; }
-
-        private IEnumerable<ClassInfo>? _classInfos = null;
-        public IEnumerable<ClassInfo> ClassInfos
+        protected ModelDefinition(DbContextOptions options)
+            : base(options)
         {
-            get
-            {
-                if(_classInfos == null)
-                    _classInfos = _includedModels.SelectMany(x => x.Value.GetClassInfos());
-                return [.. _classInfos];
-            }
         }
 
-
-        private Dictionary<Guid, ModelDefinition> _includedModels = new();
-
-        public ModelDefinition(DbContextOptions options)
-            : base(options) 
-        {
-            _includedModels.Add(Guid, this);
-        }
-
-
-
-        public void Include(ModelDefinition dependency)
-        {
-            if (_includedModels.ContainsKey(dependency.Guid))
-                throw new Exception("Module already added");
-
-            _includedModels[dependency.Guid] = dependency;
-        }
+        public IReadOnlyList<ClassInfo> ClassInfos => [.. GetClassInfos()];
 
         protected abstract IEnumerable<ClassInfo> GetClassInfos();
 
@@ -59,16 +29,18 @@ namespace Not.Core.EF.Persistence.Model
                 { tpt.ShortName, tpt },
             };
         }
+
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
             base.OnModelCreating(modelBuilder);
 
             var mappingStrategies = GetEntityMappingStrategies();
 
-            foreach(var ci in ClassInfos)
+            foreach (var ci in ClassInfos)
             {
                 if (!mappingStrategies.TryGetValue(ci.TableMappingStrategy, out var strat))
-                    throw new Exception("Invalid strat");
+                    throw new InvalidOperationException(
+                        $"Class '{ci.ClassName}' uses unknown mapping strategy '{ci.TableMappingStrategy}'.");
                 strat.Register(modelBuilder, ci);
             }
         }

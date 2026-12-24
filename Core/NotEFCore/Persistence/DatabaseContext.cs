@@ -18,7 +18,7 @@ namespace Not.Core.Persistence
         {
             // NOTE: Do NOT access ChangeTracker here.
             // Accessing ChangeTracker → IStateManager → IModel triggers model building
-            // before ModelDefinition._includedModels is populated, resulting in an empty model.
+            // before derived constructors have run.
         }
 
         // ── Lazy tracker subscription ─────────────────────────────────────────

@@ -73,7 +73,7 @@ public class EntityBrokerTests
     {
         var (_, broker) = CreateBroker();
 
-        Assert.Throws<Exception>(() => broker.Create(typeof(string)));
+        Assert.Throws<ArgumentException>(() => broker.Create(typeof(string)));
     }
 
     [Fact]
@@ -121,7 +121,7 @@ public class EntityBrokerTests
         broker.Delete(person);
 
         // After removing an Added entity, it is Detached → GetEntityState throws
-        Assert.Throws<Exception>(() => broker.GetEntityState(person));
+        Assert.Throws<InvalidOperationException>(() => broker.GetEntityState(person));
     }
 
     // ── GetEntityState ────────────────────────────────────────────────────────
@@ -140,7 +140,7 @@ public class EntityBrokerTests
         var (_, broker) = CreateBroker();
         var untracked = new Person { Name = "Ghost" };
 
-        Assert.Throws<Exception>(() => broker.GetEntityState(untracked));
+        Assert.Throws<InvalidOperationException>(() => broker.GetEntityState(untracked));
     }
 
     [Fact]
