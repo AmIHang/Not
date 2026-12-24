@@ -2,6 +2,7 @@
   <Folder Name="/Core/">
     <Project Path="Core/NotCore/NotCore.csproj" />
     <Project Path="Core/NotEFCore/NotEFCore.csproj" />
+    <Project Path="Core/NotGenerator/NotGenerator.csproj" />
     <Project Path="Core/NotModel/NotModel.csproj" />
     <Project Path="Core/NotSchema/NotSchema.csproj" />
     <Project Path="Core/NotSqlite/NotSqlite.csproj" />

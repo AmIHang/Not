@@ -84,10 +84,10 @@ namespace Not.Core.EF.Persistence.Model
                 else if (prop.PropertyType == typeof(LocalizedString))
                 {
                     // Map the CLR property to the invariant column so EF Core can resolve the type.
-                    builder.Property(prop.PropertyType, prop.PropertyName)
+                    ApplyMaxLength(builder.Property(prop.PropertyType, prop.PropertyName)
                            .HasColumnName(prop.ColumnName)
                            .HasConversion(new LocalizedStringInvariantConverter())
-                           .IsRequired(false);
+                           .IsRequired(false), prop);
 
                     // Register one shadow property per non-invariant configured culture.
                     foreach (var culture in LocalizationConfig.Current.SupportedCultures
@@ -95,9 +95,9 @@ namespace Not.Core.EF.Persistence.Model
                     {
                         var shadowKey = LocalizedStringSync.GetShadowPropName(prop.PropertyName, culture.Code);
                         var colName   = LocalizedStringSync.GetColumnName(prop.ColumnName, culture.Code);
-                        builder.Property<string>(shadowKey)
+                        ApplyMaxLength(builder.Property<string>(shadowKey)
                                .HasColumnName(colName)
-                               .IsRequired(false);
+                               .IsRequired(false), prop);
                     }
                 }
                 else
@@ -108,8 +108,15 @@ namespace Not.Core.EF.Persistence.Model
 
                     if (prop is IDecimalProperty decimalProp)
                         pBuilder.HasPrecision(decimalProp.Precision, decimalProp.Scale);
+                    ApplyMaxLength(pBuilder, prop);
                 }
             }
+        }
+
+        private static void ApplyMaxLength(PropertyBuilder builder, PropertyInfo prop)
+        {
+            if (prop is IMaxLengthProperty { MaxLength: > 0 } text)
+                builder.HasMaxLength(text.MaxLength);
         }
     }
 }

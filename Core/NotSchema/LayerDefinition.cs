@@ -36,7 +36,8 @@ public class ClassDefinition
     /// <summary>Defaults to the layer's namespace.</summary>
     public string? Namespace { get; set; }
     public string? Base { get; set; }
-    public string Mapping { get; set; } = "TPT";
+    /// <summary>"TPT" (default) or "TPH"; only on root classes, derived classes use their root's mapping.</summary>
+    public string? Mapping { get; set; }
     public List<string> Interfaces { get; set; } = [];
     public List<PropertyDefinition> Properties { get; set; } = [];
 }
@@ -83,8 +84,8 @@ public class AssociationDefinition
 public class AssociationEndDefinition
 {
     public string Class { get; set; } = "";
-    /// <summary>Navigation property on this class; null if the association is not navigable from here.</summary>
-    public string? Property { get; set; }
+    /// <summary>Navigation property on this class; required on both ends.</summary>
+    public string Property { get; set; } = "";
     /// <summary>"0..1", "1" or "*": how many of the other side this property holds.</summary>
     public string Multiplicity { get; set; } = "0..1";
 }

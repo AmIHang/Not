@@ -69,7 +69,7 @@ public class SchemaTests
         var vehicle = Assert.Single(layer.Classes);
         Assert.Equal(200, vehicle.Cid);
         Assert.Equal("Not.Product.Assets", vehicle.Namespace);
-        Assert.Equal("TPT", vehicle.Mapping);
+        Assert.Null(vehicle.Mapping);
         Assert.Equal(PropertyType.LocalizedString, vehicle.Properties[1].Type);
         Assert.Equal("Order", Assert.Single(layer.Extensions).Class);
         var association = Assert.Single(layer.Associations);
@@ -339,12 +339,30 @@ public class SchemaTests
 
     [Fact]
     public void Merge_AssociationWithoutNavigation()
-        => Assert.Contains("no navigation property",
-            MergeError(BaseYaml, ProductYaml.Replace("property: Owner, ", "").Replace("property: Vehicles, ", "")));
+        => Assert.Contains("association 1 needs a navigation property on both sides ('Contact' has none)",
+            MergeError(BaseYaml, ProductYaml.Replace("property: Vehicles, ", "")));
 
     [Fact]
     public void Merge_UnknownBaseClass()
         => Assert.Contains("unknown base class 'Nope'", MergeError("name: A\ncidPrefix: 9\nclasses: [{ cid: 1, name: X, base: Nope }]"));
+
+    [Fact]
+    public void Merge_DerivedClassesUseRootMapping()
+    {
+        var model = ModelMerger.Merge([Base, Product], "Product");
+
+        Assert.Equal("TPH", model.GetClass("CustomerOrder").Mapping);
+        Assert.Equal("TPT", model.GetClass("Contact").Mapping);   // default
+    }
+
+    [Fact]
+    public void Merge_MappingOnDerivedClass()
+        => Assert.Contains("'CustomerOrder' sets a mapping, but only the root class 'Order' of its hierarchy may",
+            MergeError(BaseYaml.Replace("base: Order", "base: Order\n    mapping: TPH")));
+
+    [Fact]
+    public void Merge_UnknownMapping()
+        => Assert.Contains("unknown mapping 'TPC'", MergeError("name: A\ncidPrefix: 9\nclasses: [{ cid: 1, name: X, mapping: TPC }]"));
 
     [Fact]
     public void Merge_InheritanceCycle()

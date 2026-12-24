@@ -4,6 +4,8 @@ namespace Not.Schema;
 public class MergedModel
 {
     public required IReadOnlyList<string> Layers { get; init; }
+    /// <summary>Namespace of the top layer.</summary>
+    public required string Namespace { get; init; }
     public required IReadOnlyList<ModelInterface> Interfaces { get; init; }
     public required IReadOnlyList<ModelClass> Classes { get; init; }
     public required IReadOnlyList<ModelAssociation> Associations { get; init; }
@@ -20,6 +22,8 @@ public class ModelClass(string layer, int cid, ClassDefinition definition, strin
     public int Cid { get; } = cid;
     public string Name => Definition.Name;
     public string Namespace { get; } = ns;
+    /// <summary>Mapping strategy of the class hierarchy ("TPT" or "TPH"), taken from the root class.</summary>
+    public string Mapping { get; internal set; } = "";
     public List<string> Interfaces { get; } = [];
     /// <summary>Own, extension and interface properties in layer order. Inherited ones live on the base class.</summary>
     public List<ModelProperty> Properties { get; } = [];
@@ -36,6 +40,6 @@ public record ModelProperty(string Layer, string? Interface, PropertyDefinition 
 
 public record ModelAssociation(string Layer, int Id, ModelAssociationEnd Source, ModelAssociationEnd Target);
 
-public record ModelAssociationEnd(string Class, string? Property, Multiplicity Multiplicity);
+public record ModelAssociationEnd(string Class, string Property, Multiplicity Multiplicity);
 
 public enum Multiplicity { ZeroOrOne, One, Many }

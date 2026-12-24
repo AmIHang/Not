@@ -1,0 +1,270 @@
+using System.Reflection;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.EntityFrameworkCore;
+using Not.Core.Persistence;
+using Not.Generator;
+using Not.Schema;
+using Not.Sqlite.Persistence;
+using Xunit;
+
+namespace Not.Core.Tests;
+
+/// <summary>Generates C# from a two-layer model, compiles it and round-trips data through SQLite.</summary>
+public class GeneratorTests
+{
+    private const string BaseYaml = """
+        name: Base
+        namespace: Demo.Base
+        cidPrefix: 1
+        classes:
+          - cid: 1
+            name: Contact
+            properties:
+              - { id: 1, name: Name, type: string, required: true, maxLength: 80 }
+          - cid: 2
+            name: Order
+            mapping: TPH
+            properties:
+              - { id: 1, name: Amount, type: decimal, precision: 18, scale: 2 }
+              - { id: 2, name: Title, type: localizedString, maxLength: 50 }
+              - { id: 3, name: Due, type: dateTime }
+          - cid: 3
+            name: CustomerOrder
+            base: Order
+          - cid: 4
+            name: Asset          # TPT root (default mapping)
+            properties:
+              - { id: 1, name: Label, type: string, required: true }
+        associations:
+          - id: 1
+            source: { class: Order, property: Customer, multiplicity: "0..1" }
+            target: { class: Contact, property: Orders, multiplicity: "*" }
+        """;
+
+    private const string ProductYaml = """
+        name: Product
+        namespace: Demo.Product
+        cidPrefix: 2
+        dependsOn: [Base]
+        interfaces:
+          - cid: 1
+            name: IGeoLocated
+            properties:
+              - { id: 1, name: Latitude, type: double }
+        classes:
+          - cid: 2
+            name: Station
+            interfaces: [IGeoLocated]
+            properties:
+              - { id: 1, name: Code, type: string, required: true }
+          - cid: 3
+            name: StationManager
+          - cid: 4
+            name: Locomotive     # TPT derivation of a lower-layer class
+            base: Asset
+            properties:
+              - { id: 1, name: Power, type: int }
+          - cid: 5
+            name: ElectricLocomotive
+            base: Locomotive
+            properties:
+              - { id: 1, name: Voltage, type: int }
+        extensions:
+          - class: Contact
+            interfaces: [IGeoLocated]
+            properties:
+              - { id: 1, name: Phone, type: string }
+              - { id: 2, name: Name, type: string, required: true, maxLength: 120 }   # widens Base's 80
+        associations:
+          - id: 1   # 1:1
+            source: { class: StationManager, property: Station, multiplicity: "1" }
+            target: { class: Station, property: Manager, multiplicity: "0..1" }
+          - id: 2   # from a lower-layer class to a higher-layer class
+            source: { class: Contact, property: HomeStation, multiplicity: "0..1" }
+            target: { class: Station, property: Residents, multiplicity: "*" }
+          - id: 3   # collection on the source side
+            source: { class: Station, property: Visitors, multiplicity: "*" }
+            target: { class: Contact, property: VisitedStation, multiplicity: "0..1" }
+        """;
+
+    private static readonly Lazy<Assembly> Compiled = new(() =>
+    {
+        var model = ModelMerger.Merge([LayerLoader.Parse(BaseYaml), LayerLoader.Parse(ProductYaml)], "Product");
+        return Compile(CSharpGenerator.Generate(model));
+    });
+
+    private static Assembly Compile(string source)
+    {
+        var references = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!).Split(Path.PathSeparator)
+            .Concat(Directory.GetFiles(AppContext.BaseDirectory, "*.dll"))
+            .GroupBy(Path.GetFileName)
+            .Select(g => MetadataReference.CreateFromFile(g.Last()));
+        var compilation = CSharpCompilation.Create("GeneratedModel" + Guid.NewGuid().ToString("N"),
+            [CSharpSyntaxTree.ParseText(source)], references,
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
+
+        using var stream = new MemoryStream();
+        var result = compilation.Emit(stream);
+        var problems = result.Diagnostics.Where(d => d.Severity >= DiagnosticSeverity.Warning).ToList();
+        Assert.True(problems.Count == 0, string.Join("\n", problems) + "\n\n" + source);
+        return Assembly.Load(stream.ToArray());
+    }
+
+    private static Type T(string name) => Compiled.Value.GetType(name, throwOnError: true)!;
+
+    private static DatabaseContext NewContext(SqliteMemoryDatabase db)
+        => (DatabaseContext)Activator.CreateInstance(T("Demo.Product.ProductModel"),
+            db.Configure(new DbContextOptionsBuilder()).Options)!;
+
+    private static List<dynamic> All(DatabaseContext ctx, string type)
+        => ((IEnumerable<object>)typeof(DbContext).GetMethod(nameof(DbContext.Set), Type.EmptyTypes)!
+            .MakeGenericMethod(T(type)).Invoke(ctx, null)!).Cast<dynamic>().ToList();
+
+    [Fact]
+    public void GeneratedCode_CompilesWithoutWarnings() => Assert.NotNull(Compiled.Value);
+
+    [Fact]
+    public void GeneratedMetadata_HasFullCidsAndInheritance()
+    {
+        var contactInfo = (Not.Core.Model.Metadata.ClassInfo)T("Demo.Base.Contact").GetField("ClassInfo")!.GetValue(null)!;
+
+        Assert.Equal((1 << 16) | 1, contactInfo.CID);
+        Assert.Equal(["Name", "Phone", "Latitude", "Orders", "HomeStation", "VisitedStation"],
+            contactInfo.Properties.Select(p => p.PropertyName));
+        Assert.Equal(T("Demo.Base.Order"), T("Demo.Base.CustomerOrder").BaseType);
+        Assert.Equal("TPH", ((Not.Core.Model.Metadata.ClassInfo)T("Demo.Base.CustomerOrder").GetField("ClassInfo")!.GetValue(null)!).TableMappingStrategy);
+        Assert.Contains(T("Demo.Product.IGeoLocated"), T("Demo.Base.Contact").GetInterfaces());
+    }
+
+    [Fact]
+    public void MaxLength_IsAppliedToColumnsIncludingTranslations()
+    {
+        using var db = new SqliteMemoryDatabase();
+        using var ctx = NewContext(db);
+        var contact = ctx.Model.FindEntityType(T("Demo.Base.Contact"))!;
+        var order = ctx.Model.FindEntityType(T("Demo.Base.Order"))!;
+
+        Assert.Equal(120, contact.FindProperty("Name")!.GetMaxLength());   // widened by the Product layer
+        Assert.Null(contact.FindProperty("Phone")!.GetMaxLength());
+        Assert.Equal(50, order.FindProperty("Title")!.GetMaxLength());
+        Assert.Equal(50, order.FindProperty("Title__de")!.GetMaxLength());
+    }
+
+    [Fact]
+    public void GeneratedModel_RoundTripsThroughSqlite()
+    {
+        using var db = new SqliteMemoryDatabase();
+        using (var ctx = NewContext(db))
+        {
+            ctx.Database.EnsureCreated();
+
+            dynamic station = Activator.CreateInstance(T("Demo.Product.Station"))!;
+            station.Code = "S1";
+            station.Latitude = 47.5;
+
+            dynamic contact = Activator.CreateInstance(T("Demo.Base.Contact"))!;
+            contact.Name = "Ada";
+            contact.Phone = "123";
+            contact.HomeStation = station;           // must also land in station.Residents
+            station.Visitors.Add(contact);           // must also set contact.VisitedStation
+            Assert.Same(contact, Assert.Single((IEnumerable<object>)station.Residents));
+            Assert.Same(station, contact.VisitedStation);
+
+            dynamic order = Activator.CreateInstance(T("Demo.Base.CustomerOrder"))!;
+            order.Amount = 12.5m;
+            order.Title[""] = "Order";
+            order.Title["de"] = "Auftrag";
+            order.Customer = contact;                // must also land in contact.Orders
+            Assert.Equal(1, contact.Orders.Count);
+
+            dynamic manager = Activator.CreateInstance(T("Demo.Product.StationManager"))!;
+            manager.Station = station;               // must also set station.Manager
+            Assert.Same(manager, station.Manager);
+
+            foreach (var entity in new object[] { station, contact, order, manager })
+                ctx.Add(entity);
+            ctx.SaveChanges();
+        }
+
+        using (var ctx = NewContext(db))
+        {
+            var contact = Assert.Single(All(ctx, "Demo.Base.Contact"));
+            var station = Assert.Single(All(ctx, "Demo.Product.Station"));
+            var order = Assert.Single(All(ctx, "Demo.Base.Order"));
+            var manager = Assert.Single(All(ctx, "Demo.Product.StationManager"));
+
+            Assert.Equal(("Ada", "123"), ((string)contact.Name, (string)contact.Phone));
+            Assert.Equal(47.5, (double?)station.Latitude);
+            Assert.Equal(T("Demo.Base.CustomerOrder"), ((object)order).GetType());
+            Assert.Equal(12.5m, (decimal?)order.Amount);
+            Assert.Equal(("Order", "Auftrag"), ((string)order.Title[""], (string)order.Title["de"]));
+            Assert.Same(contact, order.Customer);
+            Assert.Same(station, contact.HomeStation);
+            Assert.Same(contact, Assert.Single((IEnumerable<object>)station.Residents));
+            Assert.Same(station, contact.VisitedStation);
+            Assert.Same(contact, Assert.Single((IEnumerable<object>)station.Visitors));
+            Assert.Same(station, manager.Station);
+            Assert.Same(manager, station.Manager);
+        }
+    }
+
+    [Fact]
+    public void TptHierarchyAcrossLayers_UsesOneTablePerClassAndRoundTrips()
+    {
+        using var db = new SqliteMemoryDatabase();
+        using (var ctx = NewContext(db))
+        {
+            Assert.Equal(["BaseAsset", "ProductLocomotive", "ProductElectricLocomotive"],
+                new[] { "Demo.Base.Asset", "Demo.Product.Locomotive", "Demo.Product.ElectricLocomotive" }
+                    .Select(t => ctx.Model.FindEntityType(T(t))!.GetTableName()));
+
+            ctx.Database.EnsureCreated();
+            dynamic asset = Activator.CreateInstance(T("Demo.Base.Asset"))!;
+            asset.Label = "Wagon";
+            dynamic loco = Activator.CreateInstance(T("Demo.Product.Locomotive"))!;
+            loco.Label = "Diesel";
+            loco.Power = 1500;
+            dynamic electric = Activator.CreateInstance(T("Demo.Product.ElectricLocomotive"))!;
+            electric.Label = "E-Lok";
+            electric.Power = 6400;
+            electric.Voltage = 15000;
+            foreach (var entity in new object[] { asset, loco, electric })
+                ctx.Add(entity);
+            ctx.SaveChanges();
+        }
+
+        using (var ctx = NewContext(db))
+        {
+            var assets = All(ctx, "Demo.Base.Asset").ToDictionary(a => (string)a.Label);
+
+            Assert.Equal(T("Demo.Base.Asset"), ((object)assets["Wagon"]).GetType());
+            Assert.Equal(T("Demo.Product.Locomotive"), ((object)assets["Diesel"]).GetType());
+            Assert.Equal(1500, (int?)assets["Diesel"].Power);
+            Assert.Equal(T("Demo.Product.ElectricLocomotive"), ((object)assets["E-Lok"]).GetType());
+            Assert.Equal((6400, 15000), ((int?)assets["E-Lok"].Power, (int?)assets["E-Lok"].Voltage));
+            Assert.Equal(2, All(ctx, "Demo.Product.Locomotive").Count);
+        }
+    }
+
+    [Fact]
+    public void Cli_WritesGeneratedFile()
+    {
+        var dir = Directory.CreateTempSubdirectory();
+        try
+        {
+            File.WriteAllText(Path.Combine(dir.FullName, "base.yaml"), BaseYaml);
+            var output = Path.Combine(dir.FullName, "Model.g.cs");
+
+            var main = typeof(CSharpGenerator).Assembly.EntryPoint!;
+            var exitCode = (int)main.Invoke(null, [new[] { "Base", output, Path.Combine(dir.FullName, "base.yaml") }])!;
+
+            Assert.Equal(0, exitCode);
+            Assert.Contains("public partial class BaseModel", File.ReadAllText(output));
+        }
+        finally
+        {
+            dir.Delete(recursive: true);
+        }
+    }
+}

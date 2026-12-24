@@ -63,8 +63,6 @@ public static class ModelMerger
                 Require(associationIds.Add(a.Id), $"Layer '{layer.Name}': association id {a.Id} is used twice.");
                 var source = ToEnd(a.Source, a.Id, layer.Name, classes, navigations);
                 var target = ToEnd(a.Target, a.Id, layer.Name, classes, navigations);
-                Require(source.Property != null || target.Property != null,
-                    $"Layer '{layer.Name}': association {a.Id} has no navigation property on either side.");
                 Require(source.Multiplicity != Multiplicity.Many || target.Multiplicity != Multiplicity.Many,
                     $"Layer '{layer.Name}': association {a.Id} is many-to-many, which is not supported.");
                 associations.Add(new ModelAssociation(layer.Name, a.Id, source, target));
@@ -78,6 +76,7 @@ public static class ModelMerger
         return new MergedModel
         {
             Layers = order.Select(l => l.Name).ToList(),
+            Namespace = order[^1].Namespace,
             Interfaces = interfaces.Values.ToList(),
             Classes = classes.Values.ToList(),
             Associations = associations,
@@ -189,9 +188,10 @@ public static class ModelMerger
         Dictionary<string, ModelClass> classes, Dictionary<string, HashSet<string>> navigations)
     {
         Require(classes.TryGetValue(end.Class, out var c), $"Layer '{layer}': association {id} references unknown class '{end.Class}'.");
-        if (end.Property != null)
-            Require(!c!.Properties.Any(p => p.Definition.Name == end.Property) && navigations[end.Class].Add(end.Property),
-                $"Class '{end.Class}' already has a member '{end.Property}'.");
+        Require(end.Property != "",
+            $"Layer '{layer}': association {id} needs a navigation property on both sides ('{end.Class}' has none).");
+        Require(!c!.Properties.Any(p => p.Definition.Name == end.Property) && navigations[end.Class].Add(end.Property),
+            $"Class '{end.Class}' already has a member '{end.Property}'.");
         var multiplicity = end.Multiplicity switch
         {
             "0..1" => Multiplicity.ZeroOrOne,
@@ -206,11 +206,18 @@ public static class ModelMerger
     private static void CheckBase(ModelClass c, Dictionary<string, ModelClass> classes)
     {
         var seen = new HashSet<string> { c.Name };
+        var root = c;
         for (var b = c.Definition.Base; b != null; b = classes[b].Definition.Base)
         {
             Require(classes.ContainsKey(b), $"Class '{c.Name}' has unknown base class '{b}'.");
             Require(seen.Add(b), $"Class '{c.Name}' inherits from itself.");
+            root = classes[b];
         }
+
+        Require(c == root || c.Definition.Mapping == null,
+            $"Class '{c.Name}' sets a mapping, but only the root class '{root.Name}' of its hierarchy may.");
+        c.Mapping = root.Definition.Mapping ?? "TPT";
+        Require(c.Mapping is "TPT" or "TPH", $"Class '{c.Name}' has unknown mapping '{c.Mapping}' (use TPT or TPH).");
     }
 
     private static void Require(bool condition, string message)

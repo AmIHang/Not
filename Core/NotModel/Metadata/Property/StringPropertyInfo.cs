@@ -6,7 +6,13 @@ using System.Threading.Tasks;
 
 namespace Not.Core.Model.Metadata.Property
 {
-    public class StringPropertyInfo<BO> : PropertyInfo<BO, string>
+    /// <summary>Text property with an optional column length; 0 means unlimited.</summary>
+    public interface IMaxLengthProperty
+    {
+        int MaxLength { get; }
+    }
+
+    public class StringPropertyInfo<BO> : PropertyInfo<BO, string>, IMaxLengthProperty
         where BO : BusinessObject
     {
         public int MaxLength { get; set; }
