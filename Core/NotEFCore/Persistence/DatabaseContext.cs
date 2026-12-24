@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.ChangeTracking;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Not.Core.EF.Persistence.Model;
 using System;
 using System.Collections.Generic;
@@ -83,6 +84,12 @@ namespace Not.Core.Persistence
             {
                 LocalizedStringSync.SyncToShadow(entry);
             }
+        }
+
+        protected override void OnConfiguring(DbContextOptionsBuilder optionsBuilder)
+        {
+            // EF only logs this and leaves the navigation empty, which reads like "no data"; fail instead.
+            optionsBuilder.ConfigureWarnings(w => w.Throw(CoreEventId.LazyLoadOnDisposedContextWarning));
         }
 
         protected override void OnModelCreating(ModelBuilder modelBuilder)

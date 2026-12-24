@@ -1,4 +1,5 @@
-﻿using Microsoft.Extensions.DependencyInjection;
+﻿using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using Not.Core.Model;
 
 namespace Not.Core.Persistence
@@ -44,6 +45,9 @@ namespace Not.Core.Persistence
         {
             return _dbc.Set<BO>();
         }
+
+        public IQueryable<T> SqlQuery<T>(FormattableString sql)
+            => _dbc.Database.SqlQuery<T>(sql);
 
         public void Commit()
         {

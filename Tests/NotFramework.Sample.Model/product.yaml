@@ -1,4 +1,4 @@
-# Top layer of the sample: adds a class and extends Contact from the Base layer.
+# Top layer of the sample: adds classes and extends Contact from the Base layer.
 name: Product
 namespace: Sample.Product
 cidPrefix: 2
@@ -8,6 +8,10 @@ classes:
     name: Station
     properties:
       - { id: 1, name: Code, type: string, required: true }
+  - cid: 2
+    name: Region
+    properties:
+      - { id: 1, name: Name, type: string, required: true }
 extensions:
   - class: Contact
     properties:
@@ -16,3 +20,6 @@ associations:
   - id: 1
     source: { class: Contact, property: HomeStation, multiplicity: "0..1" }
     target: { class: Station, property: Residents, multiplicity: "*" }
+  - id: 2
+    source: { class: Station, property: Region, multiplicity: "0..1" }
+    target: { class: Region, property: Stations, multiplicity: "*" }

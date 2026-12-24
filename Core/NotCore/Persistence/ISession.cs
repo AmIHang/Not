@@ -31,6 +31,13 @@ namespace Not.Core.Persistence
         public IQueryable<BO> Query<BO>()
             where BO : BusinessObject;
 
+        /// <summary>
+        /// Queries rows into a plain class that is not part of the model (a pseudo entity), e.g. for a few columns
+        /// or joins that are cheaper in SQL. Columns map to properties by name; values in <paramref name="sql"/>
+        /// become parameters. The result can be composed further with LINQ.
+        /// </summary>
+        public IQueryable<T> SqlQuery<T>(FormattableString sql);
+
         public void Commit();
         public Task CommitAsync(CancellationToken cancellationToken = default);
 

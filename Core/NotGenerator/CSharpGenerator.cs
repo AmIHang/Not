@@ -105,8 +105,10 @@ public static class CSharpGenerator
         if (other.Multiplicity == Multiplicity.Many)
         {
             AddSyncedReference(m, otherType, one.Property, $"SetReference(this, ref {Field(one.Property)}, value, x => x.{other.Property})");
-            om.Members.Add($"public global::System.Collections.Generic.ICollection<{oneType}> {other.Property} {{ get; }}");
-            om.Constructor.Add($"{other.Property} = new {Model}.BidirectionalCollection<{other.Class}, {oneType}>(this, x => x.{one.Property}, (x, v) => x.{one.Property} = v);");
+            var collection = $"global::System.Collections.Generic.ICollection<{oneType}>";
+            om.Members.Add($"private {collection} {Field(other.Property)};");
+            om.Members.Add($"public {collection} {other.Property} => LazyLoad(ref {Field(other.Property)});");
+            om.Constructor.Add($"{Field(other.Property)} = new {Model}.BidirectionalCollection<{other.Class}, {oneType}>(this, x => x.{one.Property}, (x, v) => x.{one.Property} = v);");
             // The FK name is only used when the reference side does not configure the relationship, which never happens here.
             om.Infos.Add($"public static readonly {Property}.NavigationPropertyInfo<{other.Class}, {oneType}> {other.Property}Info = new(\"{other.Property}\", \"{one.Property}\", inverseNavigation: \"{one.Property}\");");
             return;
@@ -122,7 +124,7 @@ public static class CSharpGenerator
     private static void AddSyncedReference(ClassMembers m, string type, string name, string setter)
     {
         m.Members.Add($"private {type}? {Field(name)};");
-        m.Members.Add($"public {type}? {name} {{ get => {Field(name)}; set => {setter}; }}");
+        m.Members.Add($"public {type}? {name} {{ get => LazyLoad(ref {Field(name)}); set => {setter}; }}");
     }
 
     private static string Field(string property) => "_" + char.ToLowerInvariant(property[0]) + property[1..];

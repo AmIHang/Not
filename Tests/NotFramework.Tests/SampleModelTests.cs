@@ -1,4 +1,7 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Not.Core.EF;
+using Not.Core.Persistence;
 using Not.Sqlite.Persistence;
 using Sample.Base;
 using Sample.Product;
@@ -7,27 +10,163 @@ using Xunit;
 namespace Not.Core.Tests;
 
 /// <summary>Uses the model that NotFramework.Sample.Model generates from YAML during its build.</summary>
-public class SampleModelTests
+public sealed class SampleModelTests : IDisposable
 {
+    private readonly SqliteMemoryDatabase _db = new();
+    private readonly ServiceProvider _services;
+
+    public SampleModelTests()
+    {
+        _services = new ServiceCollection().AddNotFramework<ProductModel>(o => _db.Configure(o)).BuildServiceProvider();
+        using var session = NewSession();
+        Context(session).Database.EnsureCreated();
+        var region = session.Broker.Create<Region>();
+        region.Name = "North";
+        var station = session.Broker.Create<Station>();
+        station.Code = "S1";
+        station.Region = region;
+        foreach (var (name, phone) in new[] { ("Ada", "123"), ("Bob", "456") })
+        {
+            var contact = session.Broker.Create<Contact>();
+            contact.Name = name;
+            contact.Phone = phone;
+            contact.HomeStation = station;
+        }
+        session.Commit();
+    }
+
+    public void Dispose()
+    {
+        _services.Dispose();
+        _db.Dispose();
+    }
+
+    private ISession NewSession() => _services.GetRequiredService<ISessionFactory>().Create();
+
+    private static DbContext Context(ISession session) => ((Session)session)._dbc;
+
     [Fact]
     public void ModelGeneratedDuringBuild_IsUsableAsRegularCode()
     {
-        using var db = new SqliteMemoryDatabase();
-        var options = db.Configure(new DbContextOptionsBuilder()).Options;
+        using var session = NewSession();
 
-        using (var ctx = new ProductModel(options))
+        var station = session.Query<Station>().Include(s => s.Residents).Single();
+
+        Assert.Equal(["Ada", "Bob"], station.Residents.Select(c => c.Name).Order());
+    }
+
+    // ── Loading associations ──────────────────────────────────────────────────
+
+    [Fact]
+    public void Associations_LoadLazilyOnFirstAccess()
+    {
+        using var session = NewSession();
+        var ada = session.Query<Contact>().Single(c => c.Name == "Ada");
+        var reference = Context(session).Entry(ada).Reference(c => c.HomeStation);
+        Assert.False(reference.IsLoaded);
+
+        var station = ada.HomeStation!;
+        Assert.True(reference.IsLoaded);
+        Assert.Equal("S1", station.Code);
+
+        var residents = Context(session).Entry(station).Collection(s => s.Residents);
+        Assert.False(residents.IsLoaded);
+        Assert.Equal(2, station.Residents.Count);
+        Assert.True(residents.IsLoaded);
+    }
+
+    [Fact]
+    public void Associations_CanBeLoadedEagerly()
+    {
+        Station station;
+        using (var session = NewSession())
         {
-            ctx.Database.EnsureCreated();
-            var station = new Station { Code = "S1" };
-            ctx.Add(new Contact { Name = "Ada", Phone = "123", HomeStation = station });
-            ctx.SaveChanges();
+            station = session.Query<Station>().Include(s => s.Residents).Single();
+            Assert.True(Context(session).Entry(station).Collection(s => s.Residents).IsLoaded);
         }
 
-        using (var ctx = new ProductModel(options))
-        {
-            var station = ctx.Set<Station>().Include(s => s.Residents).Single();
-            var contact = Assert.Single(station.Residents);
-            Assert.Equal(("Ada", "123"), (contact.Name, contact.Phone));
-        }
+        // Still usable after the session is gone, because nothing is left to load.
+        Assert.Equal(2, station.Residents.Count);
+        Assert.All(station.Residents, c => Assert.Same(station, c.HomeStation));
+    }
+
+    [Fact]
+    public void EagerLoading_SpansSeveralAssociations()
+    {
+        // Each query in its own session, so nothing is filled in by entities another query already tracks.
+        Region region;
+        using (var session = NewSession())
+            region = session.Query<Region>().Include(r => r.Stations).ThenInclude(s => s.Residents).Single();
+
+        Contact ada;
+        using (var session = NewSession())
+            ada = session.Query<Contact>().Include(c => c.HomeStation).ThenInclude(s => s!.Region).Single(c => c.Name == "Ada");
+
+        Station station;
+        using (var session = NewSession())
+            station = session.Query<Station>().Include(s => s.Region).Include(s => s.Residents).Single();
+
+        // All sessions are gone, so any navigation that was not loaded eagerly would throw here.
+        Assert.Equal(["Ada", "Bob"], Assert.Single(region.Stations).Residents.Select(c => c.Name).Order());
+        Assert.Equal("North", ada.HomeStation!.Region!.Name);
+        Assert.Equal(("North", 2), (station.Region!.Name, station.Residents.Count));
+    }
+
+    [Fact]
+    public void LazyLoadAfterSessionEnded_Throws()
+    {
+        Contact ada;
+        using (var session = NewSession())
+            ada = session.Query<Contact>().Single(c => c.Name == "Ada");
+
+        var e = Assert.Throws<InvalidOperationException>(() => ada.HomeStation);
+        Assert.Contains("LazyLoadOnDisposedContextWarning", e.Message);
+    }
+
+    [Fact]
+    public void NewEntitiesWithoutSession_DoNotTryToLoad()
+    {
+        var station = new Station { Code = "S2" };
+        var contact = new Contact { Name = "Cy", HomeStation = station };
+
+        Assert.Same(contact, Assert.Single(station.Residents));
+    }
+
+    // ── Pseudo entities ───────────────────────────────────────────────────────
+
+    [Fact]
+    public void Projection_ReadsOnlyTheSelectedColumns()
+    {
+        using var session = NewSession();
+        var query = session.Query<Contact>()
+            .Where(c => c.Name == "Ada")
+            .Select(c => new { c.Name, StationCode = c.HomeStation!.Code });
+
+        Assert.DoesNotContain("Phone", query.ToQueryString());
+        Assert.Equal(new { Name = "Ada", StationCode = "S1" }, query.Single());
+    }
+
+    private sealed class ContactAtStation
+    {
+        public string Name { get; set; } = "";
+        public string StationCode { get; set; } = "";
+    }
+
+    [Fact]
+    public void SqlQuery_MapsJoinIntoPseudoEntityAndComposesWithLinq()
+    {
+        using var session = NewSession();
+        var code = "S1";
+
+        var rows = session.SqlQuery<ContactAtStation>($"""
+                SELECT c.Name, s.Code AS StationCode
+                FROM BaseContact c JOIN ProductStation s ON s.OID = c.HomeStationOID
+                WHERE s.Code = {code}
+                """)
+            .Where(r => r.Name != "Bob")
+            .ToList();
+
+        var row = Assert.Single(rows);
+        Assert.Equal(("Ada", "S1"), (row.Name, row.StationCode));
     }
 }

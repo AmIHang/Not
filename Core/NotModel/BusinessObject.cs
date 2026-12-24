@@ -1,11 +1,26 @@
 using System;
 using System.Collections.Generic;
+using System.Runtime.CompilerServices;
+using Microsoft.EntityFrameworkCore.Infrastructure;
 
 namespace Not.Core.Model
 {
     public class BusinessObject
     {
         public int OID { get; set; }
+
+        /// <summary>Injected by EF Core once the entity is tracked; null for entities no session knows.</summary>
+        protected ILazyLoader? LazyLoader { get; set; }
+
+        /// <summary>
+        /// Navigation getter helper: loads the navigation on first access unless it was loaded eagerly (Include)
+        /// or the entity is not tracked, then returns the backing field.
+        /// </summary>
+        protected T LazyLoad<T>(ref T field, [CallerMemberName] string navigation = "")
+        {
+            LazyLoader?.Load(this, navigation);
+            return field;
+        }
 
         /// <summary>
         /// Synchronizes a reference (n:1) setter with the inverse collection (1:n) on the target.
