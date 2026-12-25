@@ -82,6 +82,17 @@ public sealed class UiRepository(UiSource source, UiLookupFilters filters) : ISe
     public string? GetTextOrDefault(Type type, string name, string? defaultText)
         => GetEntity(type).Texts.TryGetValue(name, out var texts) ? Resolve(texts, defaultText ?? name) : defaultText;
 
+    /// <summary>
+    /// A message of the UI endpoints (see <see cref="UiMessages"/>) for the current UI culture: the text of System.Object
+    /// with that name if the UI declares one, else the English default; filled in with <paramref name="args"/>.
+    /// </summary>
+    public string GetMessage(string name, params object?[] args)
+    {
+        var fallback = UiMessages.Defaults.GetValueOrDefault(name, name);
+        var text = FindEntity(typeof(object))?.Texts.GetValueOrDefault(name) is { } texts ? Resolve(texts, fallback) : fallback;
+        return args.Length == 0 ? text : string.Format(CultureInfo.CurrentCulture, text, args);
+    }
+
     /// <summary>How an object shows in lists and reference fields: its text feature, or "#oid" if it has none or it is empty.</summary>
     public string GetDisplayText(BusinessObject item)
     {

@@ -5,6 +5,14 @@ packages:
     entities:
       # Global things: every entity derives from System.Object.
       Object:
+        # Messages of the UI endpoints; English comes with the framework, so only other languages are needed here.
+        texts:
+          Required: { de: Pflichtfeld. }
+          MaxLength: { de: "Höchstens {0} Zeichen." }
+          NotAFeature: { de: Kein Feld dieses Formulars. }
+          ReadOnly: { de: Dieses Feld ist schreibgeschützt. }
+          NotAChoice: { de: "{0} steht nicht zur Auswahl." }
+          NotFound: { de: "{0} {1} existiert nicht." }
         menus:
           main:
             items:
@@ -42,3 +50,5 @@ entities:
   # What every text feature starts from.
   System.String:
     style: { control-source: TextBox, title: Text }
+  System.DateTime:
+    style: { control-source: DatePicker }

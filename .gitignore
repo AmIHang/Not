@@ -416,3 +416,8 @@ FodyWeavers.xsd
 *.msix
 *.msm
 *.msp
+
+# Sample web host: its database and the client build it serves
+Samples/NotFramework.Sample.Web/sample.db*
+Samples/NotFramework.Sample.Web/wwwroot/
+*.tsbuildinfo

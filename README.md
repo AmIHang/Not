@@ -106,3 +106,19 @@ NotFramework.sln
 - [ ] Unit Tests
 - [ ] SQLite-Provider (für Tests)
 - [ ] NuGet-Packaging
+
+---
+
+## Sample ausprobieren
+
+Der Sample-Host (`Samples/NotFramework.Sample.Web`) liefert die UI-Endpunkte unter `/ui` und den Client unter `/` aus,
+mit einer SQLite-Datei und Beispieldaten:
+
+```
+cd Samples/NotFramework.Sample.Web/ClientApp && npm install && npm run build
+cd .. && dotnet run --urls http://localhost:5180
+```
+
+Mit `dotnet run -- --ui-files` liest der Host die UI-Dateien statt der kompilierten UI; `POST /ui/reload` zeigt
+Änderungen dann ohne Neustart. Für die Client-Entwicklung: Host starten, dann im `ClientApp`-Ordner `npm run dev`
+(leitet `/ui` an den Host weiter). Die wiederverwendbare Client-Bibliothek liegt in `Client/` (siehe `Client/README.md`).

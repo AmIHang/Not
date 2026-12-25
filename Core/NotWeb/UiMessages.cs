@@ -1,0 +1,30 @@
+namespace Not.Web;
+
+/// <summary>
+/// Messages the UI endpoints show, by name, with their English default. A UI file changes or translates them as
+/// texts of System.Object, e.g. <c>texts: { Required: { de: Pflichtfeld. } }</c>; placeholders as in string.Format.
+/// </summary>
+public static class UiMessages
+{
+    /// <summary>A required feature is empty.</summary>
+    public const string Required = "Required";
+    /// <summary>{0}: the most characters allowed.</summary>
+    public const string MaxLength = "MaxLength";
+    /// <summary>A saved value names a feature the form does not show.</summary>
+    public const string NotAFeature = "NotAFeature";
+    public const string ReadOnly = "ReadOnly";
+    /// <summary>{0}: the value, or the chosen object, that the feature's lookup does not offer.</summary>
+    public const string NotAChoice = "NotAChoice";
+    /// <summary>{0}: the entity, {1}: the OID of an object that does not exist.</summary>
+    public const string NotFound = "NotFound";
+
+    public static IReadOnlyDictionary<string, string> Defaults { get; } = new Dictionary<string, string>
+    {
+        [Required] = "Required.",
+        [MaxLength] = "At most {0} characters.",
+        [NotAFeature] = "Not a feature of this form.",
+        [ReadOnly] = "This feature is read-only.",
+        [NotAChoice] = "{0} is not one of the choices.",
+        [NotFound] = "{0} {1} does not exist.",
+    };
+}

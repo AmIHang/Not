@@ -1,0 +1,36 @@
+@border: #ced4da;
+@error: #e03131;
+
+.phone-box {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 14px;
+
+  &__label { font-weight: 500; }
+
+  &__field {
+    display: flex;
+    align-items: center;
+    border: 1px solid @border;
+    border-radius: 4px;
+    padding: 0 8px;
+    background: white;
+
+    &:focus-within { border-color: #228be6; }
+  }
+
+  &__icon { color: #868e96; margin-right: 6px; }
+
+  input {
+    flex: 1;
+    border: none;
+    outline: none;
+    height: 34px;
+    font: inherit;
+    background: transparent;
+  }
+
+  &--error &__field { border-color: @error; }
+  &__error { color: @error; font-size: 12px; }
+}

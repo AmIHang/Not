@@ -1,0 +1,11 @@
+import { defineConfig } from 'vite';
+import react from '@vitejs/plugin-react';
+
+// @not/ui comes as source from the framework's Client folder; dedupe keeps one React and one Mantine for both.
+// The build goes into the host's wwwroot; in development (npm run dev), /ui is passed on to the running host.
+export default defineConfig({
+  plugins: [react()],
+  resolve: { dedupe: ['react', 'react-dom', '@mantine/core', '@mantine/hooks', '@mantine/dates', 'dayjs'] },
+  build: { outDir: '../wwwroot', emptyOutDir: true },
+  server: { proxy: { '/ui': 'http://localhost:5180' } },
+});

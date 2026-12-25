@@ -1,0 +1,47 @@
+import { useEffect, useState } from 'react';
+
+/** Where the app is, kept in the URL hash so views can be linked and the back button works. */
+export type Route =
+  | { view: 'home' }
+  | { view: 'list'; entity: string; list?: string; lookup?: string }
+  | { view: 'form'; entity: string; oid: number | 'new'; form?: string };
+
+export function parseRoute(hash: string): Route {
+  const [path, search] = hash.replace(/^#\/?/, '').split('?');
+  const params = new URLSearchParams(search);
+  const [view, entity, oid] = path.split('/').map(decodeURIComponent);
+  if (view === 'list' && entity)
+    return { view, entity, list: params.get('list') ?? undefined, lookup: params.get('lookup') ?? undefined };
+  if (view === 'form' && entity && oid)
+    return { view, entity, oid: oid === 'new' ? 'new' : Number(oid), form: params.get('form') ?? undefined };
+  return { view: 'home' };
+}
+
+export function href(route: Route): string {
+  const params = new URLSearchParams();
+  switch (route.view) {
+    case 'list':
+      if (route.list) params.set('list', route.list);
+      if (route.lookup) params.set('lookup', route.lookup);
+      return `#/list/${encodeURIComponent(route.entity)}${params.size ? `?${params}` : ''}`;
+    case 'form':
+      if (route.form) params.set('form', route.form);
+      return `#/form/${encodeURIComponent(route.entity)}/${route.oid}${params.size ? `?${params}` : ''}`;
+    default:
+      return '#/';
+  }
+}
+
+export function navigate(route: Route) {
+  window.location.hash = href(route);
+}
+
+export function useRoute(): Route {
+  const [route, setRoute] = useState(() => parseRoute(window.location.hash));
+  useEffect(() => {
+    const update = () => setRoute(parseRoute(window.location.hash));
+    window.addEventListener('hashchange', update);
+    return () => window.removeEventListener('hashchange', update);
+  }, []);
+  return route;
+}

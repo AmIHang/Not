@@ -1,0 +1,28 @@
+{
+  "name": "not-sample-client",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "The sample's client: @not/ui plus the sample's own controls. Builds into the host's wwwroot.",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc -b && vite build"
+  },
+  "dependencies": {
+    "@mantine/core": "^9.9.2",
+    "@mantine/dates": "^9.9.2",
+    "@mantine/hooks": "^9.9.2",
+    "@not/ui": "file:../../../Client",
+    "dayjs": "^1.11.23",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.4.0",
+    "less": "^4.9.1",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6"
+  }
+}

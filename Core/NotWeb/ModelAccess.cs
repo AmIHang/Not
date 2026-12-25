@@ -186,8 +186,11 @@ internal sealed class ModelAccess
     public static JsonNode? ScalarToJson(object? value)
         => value is LocalizedString text ? text.Value : JsonSerializer.SerializeToNode(value);
 
-    /// <summary>Sets a property from JSON; a reference takes the target's OID (or an object with an "oid"). Returns an error or null.</summary>
-    public string? SetValue(BusinessObject item, MetaProperty p, JsonNode? value)
+    /// <summary>
+    /// Sets a property from JSON; a reference takes the target's OID (or an object with an "oid"). Returns an error or
+    /// null; <paramref name="notFound"/> is the message for a missing target ({0}: entity, {1}: OID).
+    /// </summary>
+    public string? SetValue(BusinessObject item, MetaProperty p, JsonNode? value, string notFound = "{0} {1} does not exist.")
     {
         var clr = item.GetType().GetProperty(p.PropertyName)!;
         try
@@ -201,7 +204,7 @@ internal sealed class ModelAccess
                     {
                         target = _context.Find(reference.TargetType, oid.Value) as BusinessObject;
                         if (target == null)
-                            return $"{reference.TargetType.Name} {oid} does not exist.";
+                            return string.Format(CultureInfo.CurrentCulture, notFound, reference.TargetType.Name, oid);
                     }
                     clr.SetValue(item, target);
                     return null;

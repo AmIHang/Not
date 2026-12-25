@@ -41,6 +41,8 @@ packages:
           New: { "": New contact, de: Neuer Kontakt }
         features:
           Phone: { gui: phone, style: { title: { "": Phone, de: Telefon }, mask: "+00 000 0000", control-source: PhoneBox } }
+          Birthday: { style: { title: { "": Birthday, de: Geburtstag }, dateMode: date } }
+          Active: { style: { title: { "": Active, de: Aktiv } } }
           HomeStation:
             style: { title: { "": Home station, de: Heimatbahnhof }, list: complete }
             lookup: { filter: WithRegion }
@@ -65,6 +67,8 @@ packages:
                   style: { title: { "": General, de: Allgemein } }
                   items:
                     - { feature: Phone, style: { title-placement: left } }
+                    - tile: { name: personal, items: [{ feature: Birthday }] }
+                    - tile: { name: state, items: [{ feature: Active }] }
               - tabs:
                   name: details
                   items:

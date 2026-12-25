@@ -1,0 +1,25 @@
+// Styles of @not/ui on top of Mantine's; prefixed with not- so projects can restyle them.
+@label-width: 10rem;
+
+.not-list {
+  &__row { cursor: pointer; }
+  &__group td {
+    font-weight: 600;
+    background: var(--mantine-color-gray-1);
+  }
+}
+
+.not-field--left {
+  display: grid;
+  grid-template-columns: @label-width 1fr;
+  align-items: start;
+  gap: var(--mantine-spacing-sm);
+
+  .not-field__label {
+    padding-top: 0.45rem;
+    font-size: var(--mantine-font-size-sm);
+    font-weight: 500;
+  }
+}
+
+.not-tile { height: 100%; }

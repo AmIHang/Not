@@ -330,7 +330,7 @@ public static class NotUi
 
         return Results.Ok(new JsonObject
         {
-            ["entity"] = entity,
+            ["entity"] = classInfo.Type.FullName,
             ["list"] = list ?? UiNames.CompleteList,
             ["lookup"] = lookup ?? UiNames.DefaultLookup,
             ["title"] = UiRepository.Resolve(definition.Style.GetValueOrDefault(UiStyles.Title) ?? view.Texts.GetValueOrDefault(UiNames.Plural), entity),
@@ -348,7 +348,7 @@ public static class NotUi
 
     private static JsonObject Row(UiRepository ui, ModelAccess model, BusinessObject item, IEnumerable<MetaProperty> columns) => new()
     {
-        ["entity"] = model.ClassOf(item).ClassName,
+        ["entity"] = model.ClassOf(item).Type.FullName,
         ["oid"] = item.OID,
         ["text"] = ui.GetDisplayText(item),
         ["values"] = new JsonObject(columns.Select(c => KeyValuePair.Create(c.PropertyName, FieldValue(ui, model, item, c)))),
@@ -382,7 +382,7 @@ public static class NotUi
         foreach (var (key, value) in values)
         {
             if (!placed.TryGetValue(key, out var placement))
-                errors[key] = ["Not a feature of this form."];
+                errors[key] = [ui.GetMessage(UiMessages.NotAFeature)];
             else if (await SetField(ui, model, item!, model.Property(item!.GetType(), placement.Feature!), placement, value) is { } message)
                 errors[placement.Feature!] = [message];
         }
@@ -412,16 +412,16 @@ public static class NotUi
     private static async Task<string?> SetField(UiRepository ui, ModelAccess model, BusinessObject item, MetaProperty p, UiFormItem placement, JsonNode? value)
     {
         if (ReadOnly(ui, p, placement, item.OID == 0))
-            return "This feature is read-only.";
-        if (model.SetValue(item, p, value) is { } error)
+            return ui.GetMessage(UiMessages.ReadOnly);
+        if (model.SetValue(item, p, value, ui.GetMessage(UiMessages.NotFound)) is { } error)
             return error;
         if (ui.GetFeature(p).Lookup?.Items is { } items && ModelAccess.Value(item, p) is { } chosen
             && !items.Contains(Convert.ToString(chosen, CultureInfo.InvariantCulture) ?? ""))
-            return $"'{chosen}' is not one of the choices.";
+            return ui.GetMessage(UiMessages.NotAChoice, $"'{chosen}'");
         if (p is ReferencePropertyInfo reference && ModelAccess.Value(item, p) is BusinessObject target
             && ChoicesOf(ui, p).Lookup is { Filter: { } filter }
             && !await model.PassesAsync(reference.TargetType, target.OID, ui.LookupFilters.Find(reference.TargetType, filter)!))
-            return $"{reference.TargetType.Name} {target.OID} is not one of the choices.";
+            return ui.GetMessage(UiMessages.NotAChoice, $"{reference.TargetType.Name} {target.OID}");
         return null;
     }
 
@@ -489,7 +489,7 @@ public static class NotUi
         var isNew = item.OID == 0;
         return new JsonObject
         {
-            ["entity"] = model.ClassOf(item).ClassName,
+            ["entity"] = model.ClassOf(item).Type.FullName,
             ["form"] = name,
             ["oid"] = isNew ? null : item.OID,
             ["title"] = UiRepository.Resolve(form.Style.GetValueOrDefault(UiStyles.Title) ?? view.Style.GetValueOrDefault(UiStyles.Title), view.Name),
@@ -565,7 +565,7 @@ public static class NotUi
         if (own?.Items is { } values)
             return Results.Ok(new JsonObject
             {
-                ["entity"] = view.Name,
+                ["entity"] = view.FullName,
                 ["feature"] = feature,
                 ["items"] = new JsonArray([.. values.Select(v => (JsonNode)new JsonObject { ["value"] = v, ["text"] = v })]),
             });
@@ -616,7 +616,7 @@ public static class NotUi
 
         return Results.Ok(new JsonObject
         {
-            ["entity"] = view.Name,
+            ["entity"] = view.FullName,
             ["lookup"] = lookupName,
             ["list"] = listName,
             ["searchable"] = lookup.TextFilter is { Count: > 0 },
@@ -680,7 +680,9 @@ public static class NotUi
         if (p is IMaxLengthProperty { MaxLength: > 0 } text)
             field["maxLength"] = text.MaxLength;
         if (ModelAccess.ReferenceTarget(p) is { } target)
-            field["target"] = target.Name;
+            field["target"] = target.FullName;
+        if (settings.Lookup?.Items is { } items)
+            field["items"] = new JsonArray([.. items.Select(i => (JsonNode)i)]);
         return field;
     }
 
@@ -712,7 +714,7 @@ public static class NotUi
         return ModelAccess.IsReference(p)
             ? value is BusinessObject target ? new JsonObject
             {
-                ["entity"] = model.ClassOf(target).ClassName,
+                ["entity"] = model.ClassOf(target).Type.FullName,
                 ["oid"] = target.OID,
                 ["text"] = ui.GetDisplayText(target),
             } : null
@@ -725,9 +727,9 @@ public static class NotUi
         var text = value is LocalizedString localized ? localized.Value : value as string;
         var mandatory = (placement.Style.GetValueOrDefault(UiStyles.Mandatory) ?? ui.GetFeature(p).Style.GetValueOrDefault(UiStyles.Mandatory)) is true;
         if ((p.IsRequired || mandatory) && (value == null || text == ""))
-            return "Required.";
+            return ui.GetMessage(UiMessages.Required);
         if (p is IMaxLengthProperty { MaxLength: > 0 } limit && text?.Length > limit.MaxLength)
-            return $"At most {limit.MaxLength} characters.";
+            return ui.GetMessage(UiMessages.MaxLength, limit.MaxLength);
         return null;
     }
 

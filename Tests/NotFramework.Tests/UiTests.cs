@@ -250,7 +250,7 @@ public sealed class UiTests : IAsyncLifetime
         Assert.Equal(("add", true), ((string?)summary["ref"], (bool)summary["style"]!["readOnly"]!));
         Assert.Equal(["Name", "Phone"], AllFeatures(summary["items"]!).Select(f => (string?)f["name"]));   // the "add" form's items, shown here
         var home = Feature(form, "HomeStation");
-        Assert.Equal(("Station", "S1"), ((string?)home["target"], (string?)home["value"]!["text"]));
+        Assert.Equal(("Sample.Product.Station", "S1"), ((string?)home["target"], (string?)home["value"]!["text"]));
     }
 
     [Fact]
@@ -307,6 +307,28 @@ public sealed class UiTests : IAsyncLifetime
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
         Assert.Equal(error, (string?)(await response.Content.ReadFromJsonAsync<JsonNode>())!["errors"]![feature]![0]);
     }
+
+    [Theory]
+    [InlineData("""{ "Name": "" }""", "Name", "Pflichtfeld.")]
+    [InlineData("""{ "Name": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx" }""", "Name", "Höchstens 80 Zeichen.")]
+    [InlineData("""{ "HomeStation": 999 }""", "HomeStation", "Station 999 existiert nicht.")]
+    public async Task Save_ErrorsComeInTheRequestsLanguage(string body, string feature, string error)
+    {
+        var client = await Start();
+        using var request = new HttpRequestMessage(HttpMethod.Post, $"/ui/form/Contact/{_adaOid}")
+        {
+            Content = new StringContent(body, System.Text.Encoding.UTF8, "application/json"),
+        };
+        request.Headers.AcceptLanguage.ParseAdd("de");
+
+        var response = await client.SendAsync(request);
+
+        Assert.Equal(error, (string?)(await response.Content.ReadFromJsonAsync<JsonNode>())!["errors"]![feature]![0]);
+    }
+
+    [Fact]
+    public void Messages_HaveEnglishDefaultsWithoutAUi()
+        => Assert.Equal("At most 5 characters.", new UiRepository(UiSource.FromJson("{}"), new UiLookupFilters()).GetMessage(UiMessages.MaxLength, 5));
 
     [Fact]
     public async Task Save_RefusesReferencesOutsideTheFeaturesLookupFilter()
@@ -541,7 +563,7 @@ public sealed class UiTests : IAsyncLifetime
     {
         var client = await Start(FilesSource());
         // The files gain a property the compiled model does not have yet; the UI must not use it before a rebuild.
-        Edit("product.yaml", "      - { id: 1, name: Phone, type: string }", "      - { id: 1, name: Phone, type: string }\n      - { id: 2, name: Email, type: string }");
+        Edit("product.yaml", "      - { id: 1, name: Phone, type: string }", "      - { id: 1, name: Phone, type: string }\n      - { id: 9, name: Email, type: string }");
         Edit("product.ui.yaml", "{ width: 120 } }, HomeStation]", "{ width: 120 } }, HomeStation, Email]");
 
         var response = await client.PostAsync("/ui/reload", null);
