@@ -8,6 +8,7 @@
       <ItemGroup>
         <NotLayer Include="product.yaml;..\Base\base.yaml" />   own layer plus every layer below
         <NotUi Include="..\Base\base.ui.yaml;product.ui.yaml" />  UI files in load order: each overlays the ones before it
+        <NotWorkflow Include="product.workflows.yaml" />           workflow files in load order, after the UI files
       </ItemGroup>
       <Import Project="..\..\Core\NotGenerator\build\NotGenerator.targets" />
 
@@ -32,7 +33,7 @@
   </Target>
 
   <Target Name="NotGenerateModel" BeforeTargets="CoreCompile" DependsOnTargets="ResolveProjectReferences;NotResolveGenerator"
-          Inputs="@(NotLayer);@(NotUi);$(NotGeneratorPath)" Outputs="$(NotGeneratedFile)">
-    <Exec Command="dotnet &quot;$(NotGeneratorPath)&quot; $(NotTopLayer) &quot;$(NotGeneratedFile)&quot; @(NotLayer->'&quot;%(FullPath)&quot;', ' ') --ui @(NotUi->'&quot;%(FullPath)&quot;', ' ')" />
+          Inputs="@(NotLayer);@(NotUi);@(NotWorkflow);$(NotGeneratorPath)" Outputs="$(NotGeneratedFile)">
+    <Exec Command="dotnet &quot;$(NotGeneratorPath)&quot; $(NotTopLayer) &quot;$(NotGeneratedFile)&quot; @(NotLayer->'&quot;%(FullPath)&quot;', ' ') --ui @(NotUi->'&quot;%(FullPath)&quot;', ' ') --workflows @(NotWorkflow->'&quot;%(FullPath)&quot;', ' ')" />
   </Target>
 </Project>

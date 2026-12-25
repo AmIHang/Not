@@ -10,6 +10,7 @@ import './controls/builtIn';
 import { api, setLanguage, type MenuView } from './api';
 import { useRoute } from './route';
 import { MenuNav } from './views/MenuNav';
+import { useWorkflows } from './views/Workflow';
 import { ListView } from './views/ListView';
 import { FormView } from './views/FormView';
 
@@ -31,6 +32,7 @@ export function NotApp({ title = 'NotFramework', menu = 'main', languages = ['en
   const [error, setError] = useState<string | null>(null);
   const [opened, { toggle }] = useDisclosure();
   const route = useRoute();
+  const workflows = useWorkflows();
 
   setLanguage(language);
   dayjs.locale(language);
@@ -56,9 +58,10 @@ export function NotApp({ title = 'NotFramework', menu = 'main', languages = ['en
             {languages.length > 1 && <SegmentedControl size="xs" data={languages} value={language} onChange={setCurrent} />}
           </Group>
         </AppShell.Header>
-        <AppShell.Navbar p="xs">{nav && <MenuNav items={nav.items} />}</AppShell.Navbar>
+        <AppShell.Navbar p="xs">{nav && <MenuNav items={nav.items} run={workflows.start} />}</AppShell.Navbar>
         <AppShell.Main>
           {error && <Alert color="red">{error}</Alert>}
+          {workflows.dialog}
           {view}
         </AppShell.Main>
       </AppShell>

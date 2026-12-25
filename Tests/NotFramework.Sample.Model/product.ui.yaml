@@ -34,11 +34,19 @@ packages:
                   workflowEntity: Sample.Base.Contact
                   style: { list: short, lookup: search }
               - command: { name: newStation, workflowType: Add, workflowEntity: Sample.Product.Station, priority: 1 }
+              # Runs the workflow countContacts of System.Object, for no object.
+              - command: { name: countContacts, title: { "": Count contacts, de: Kontakte zählen }, workflowType: Custom, workflowName: countContacts }
   Sample.Base:
     entities:
       Contact:
         texts:
           New: { "": New contact, de: Neuer Kontakt }
+          # Texts of the workflows (product.workflows.yaml).
+          ReallyDeactivate: { "": "Deactivate {0}? The home station is removed too.", de: "{0} deaktivieren? Der Heimatbahnhof wird ebenfalls entfernt." }
+          Deactivated: { "": "{0} is not active any more.", de: "{0} ist nicht mehr aktiv." }
+          MoveTo: { "": "Move {0} to {1}?", de: "{0} nach {1} umziehen?" }
+          NotMoved: { "": Nothing was changed., de: Es wurde nichts geändert. }
+          Counted: { "": "There are {0} contacts.", de: "Es gibt {0} Kontakte." }
         features:
           Phone: { gui: phone, style: { title: { "": Phone, de: Telefon }, mask: "+00 000 0000", control-source: PhoneBox } }
           Birthday: { style: { title: { "": Birthday, de: Geburtstag }, dateMode: date } }
@@ -125,6 +133,9 @@ packages:
           toolbar:
             items:
               - command: { name: newContact, title: { ref: Contact/New }, workflowType: Add, workflowEntity: Sample.Base.Contact }
+              # Workflows for the contact the form shows (contextObject: this); see product.workflows.yaml.
+              - command: { name: deactivate, title: { "": Deactivate, de: Deaktivieren }, workflowType: Custom, workflowName: deactivate, contextObject: this }
+              - command: { name: moveHome, title: { "": Move, de: Umziehen }, workflowType: Custom, workflowName: moveHome, contextObject: this }
   Sample.Product:
     entities:
       Station:

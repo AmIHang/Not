@@ -14,10 +14,11 @@ builder.Services.AddNotSQLite<ProductModel>($"Data Source={database}");
 var sample = Path.GetFullPath(Path.Combine(builder.Environment.ContentRootPath, "..", "..", "Tests", "NotFramework.Sample.Model"));
 var ui = args.Contains("--ui-files")
     ? UiSource.FromFiles("Product", [Path.Combine(sample, "product.yaml"), Path.Combine(sample, "base.yaml")],
-        [Path.Combine(sample, "base.ui.yaml"), Path.Combine(sample, "product.ui.yaml")])
+        [Path.Combine(sample, "base.ui.yaml"), Path.Combine(sample, "product.ui.yaml")], [Path.Combine(sample, "product.workflows.yaml")])
     : UiSource.FromJson(ProductUi.Json);
 builder.Services.AddNotUi(ui)
-    .AddLookupFilter<Station>("WithRegion", stations => stations.Where(s => s.Region != null));
+    .AddLookupFilter<Station>("WithRegion", stations => stations.Where(s => s.Region != null))
+    .AddWorkflowStep("countContacts", c => c.Session.Query<Contact>().Count());
 
 var app = builder.Build();
 Seed(app.Services);

@@ -1,0 +1,40 @@
+# Workflows of the Product layer: steps the server runs when a command starts them; they may ask the user on the way.
+# Workflow files load after the UI files, in the order of the NotWorkflow items; a workflow of the same type and name
+# in a later file replaces this one. Texts are those of the entities (product.ui.yaml).
+packages:
+  Sample.Base:
+    entities:
+      Contact:
+        workflows:
+          - name: deactivate
+            # Only for active contacts: the command is unavailable otherwise.
+            condition: Active
+            steps:
+              # Without a variable, "no" ends the workflow: a confirmation.
+              - question: { text: { ref: Contact/ReallyDeactivate }, args: [Name] }
+              # A method of the model class (Contact.Logic.cs).
+              - script: context.Deactivate()
+              - save: {}
+              - message: { text: { ref: Contact/Deactivated }, args: [Name] }
+          - name: moveHome
+            steps:
+              - selectObject: { entity: Sample.Product.Station, lookup: withRegion, variable: station }
+              - question: { text: { ref: Contact/MoveTo }, args: [Name, station], variable: sure }
+              - if:
+                  test: sure
+                  then:
+                    - set: { feature: HomeStation, value: station }
+                    - set: { feature: Active, value: "true" }
+                    - save: {}
+                  else:
+                    - message: { text: { ref: Contact/NotMoved }, severity: warning }
+  System:
+    entities:
+      Object:
+        workflows:
+          # For no object: started from the main menu.
+          - name: countContacts
+            steps:
+              # A step written in code (AddWorkflowStep in the host).
+              - run: { name: countContacts, variable: count }
+              - message: { text: { ref: Sample.Base.Contact/Counted }, args: [count] }

@@ -83,24 +83,54 @@ export type Choices =
 
 export type MenuItem =
   | { kind: 'group'; name: string; title: string; icon: string | null; style: Style; items: MenuItem[] }
-  | {
-      kind: 'command';
-      name: string;
-      title: string;
-      icon: string | null;
-      shortcut: string | null;
-      priority: number;
-      style: Style;
+  | MenuCommand;
+
+interface CommandBase {
+  kind: 'command';
+  name: string;
+  title: string;
+  icon: string | null;
+  shortcut: string | null;
+  priority: number;
+  style: Style;
+  workflowEntity: string;
+}
+
+export type MenuCommand =
+  | (CommandBase & {
       workflowType: 'View' | 'Add';
-      workflowEntity: string;
       open: { list: string; name: string; lookup: string } | { form: string; name: string; oid: 'new' };
-    };
+    })
+  | (CommandBase & {
+      workflowType: 'Custom';
+      /** The workflow to start: for the object the menu is shown for (forObject), or for none. */
+      run: { entity: string; workflow: string; forObject: boolean };
+      /** Whether it can run now: a saved object that meets the workflow's condition. */
+      available: boolean;
+    });
+
+/** What a running workflow asks the user; it waits on the server until the answer comes. */
+export type Ask =
+  | { kind: 'message'; text: string; severity: 'info' | 'warning' | 'error'; buttons: { ok: string } }
+  | { kind: 'question'; text: string; buttons: { yes: string; no: string } }
+  | { kind: 'selectObject'; entity: string; lookup: string; list: string | null; title: string; buttons: { ok: string; cancel: string } };
+
+export type WorkflowStep =
+  | { run: string; ask: Ask }
+  | { done: true; saved: boolean; cancelled?: boolean; navigate?: { entity: string; oid: number; form: string | null } | null };
 
 export interface MenuView {
   name: string;
   entity: string;
   style: Style;
   items: MenuItem[];
+}
+
+/** An error the server answered with; `problem` is its body (e.g. `ended` for a workflow that stopped). */
+export class ProblemError extends Error {
+  constructor(message: string, public readonly problem: Record<string, unknown> | null) {
+    super(message);
+  }
 }
 
 /** Errors per feature from a save the server refused. */
@@ -126,7 +156,7 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
   if (response.status === 204) return undefined as T;
   const json = await response.json().catch(() => null);
   if (response.status === 400 && json?.errors) throw new ValidationError(json.errors);
-  if (!response.ok) throw new Error(json?.detail ?? json?.title ?? `${response.status} ${response.statusText}`);
+  if (!response.ok) throw new ProblemError(json?.detail ?? json?.title ?? `${response.status} ${response.statusText}`, json);
   return json as T;
 }
 
@@ -141,7 +171,8 @@ const query = (params: Record<string, string | number | undefined | null>) => {
 const at = (entity: string) => encodeURIComponent(entity);
 
 export const api = {
-  menu: (name: string, entity?: string) => call<MenuView>('GET', `/menu/${encodeURIComponent(name)}${query({ entity })}`),
+  /** A menu of an entity; with oid, for that object (its Custom commands say whether they are available). */
+  menu: (name: string, entity?: string, oid?: number) => call<MenuView>('GET', `/menu/${encodeURIComponent(name)}${query({ entity, oid })}`),
 
   list: (entity: string, p: { list?: string; lookup?: string; skip?: number; take?: number; q?: string; orderBy?: string; filters?: Record<string, string> }) =>
     call<ListView>('GET', `/list/${at(entity)}${query({ list: p.list, lookup: p.lookup, skip: p.skip, take: p.take, q: p.q, orderBy: p.orderBy, ...prefix(p.filters) })}`),
@@ -160,6 +191,19 @@ export const api = {
   /** Choices for a feature of an entity, or (with lookup) for a filter feature of that lookup. */
   choices: (entity: string, feature: string, p: { lookup?: string; oid?: number; q?: string; take?: number }) =>
     call<Choices>('GET', `/lookup/${at(entity)}/${encodeURIComponent(feature)}${query(p)}`),
+
+  /** Objects found by a lookup of an entity, shown with its list (or with list). */
+  lookup: (entity: string, p: { lookup?: string; list?: string | null; q?: string; take?: number }) =>
+    call<Choices>('GET', `/lookup/${at(entity)}${query(p)}`),
+
+  /** Starts a workflow, for the object oid or for none; it runs until it asks something or ends. */
+  workflow: (entity: string, name: string, oid?: number) =>
+    call<WorkflowStep>('POST', `/workflow/${at(entity)}/${encodeURIComponent(name)}${query({ oid })}`),
+
+  /** Answers what a running workflow asks: true or false, the OID of the chosen object, or null (OK, or cancel a selection). */
+  answer: (run: string, answer: unknown) => call<WorkflowStep>('POST', `/workflow/run/${run}`, { answer }),
+
+  cancelWorkflow: (run: string) => call<void>('DELETE', `/workflow/run/${run}`),
 };
 
 function prefix(filters?: Record<string, string>) {

@@ -34,7 +34,7 @@ namespace Not.Web;
 /// list its style names, else "short". A list is filtered by a lookup (q: its text filter, f.Feature: its filter
 /// features). Texts are resolved for the current UI culture (use ASP.NET request localization).
 /// </summary>
-public static class NotUi
+public static partial class NotUi
 {
     public const int DefaultPageSize = 50;
     public const int MaxTake = 1000;
@@ -45,9 +45,9 @@ public static class NotUi
     /// </summary>
     public static NotUiBuilder AddNotUi(this IServiceCollection services, UiSource source)
     {
-        var filters = new UiLookupFilters();
-        services.AddSingleton(source).AddSingleton(filters).AddSingleton<UiRepository>();
-        return new NotUiBuilder(services, filters);
+        var (filters, steps) = (new UiLookupFilters(), new UiWorkflowSteps());
+        services.AddSingleton(source).AddSingleton(filters).AddSingleton(steps).AddSingleton<UiWorkflowRuns>().AddSingleton<UiRepository>();
+        return new NotUiBuilder(services, filters, steps);
     }
 
     /// <summary>Maps the UI endpoints for the source registered with <see cref="AddNotUi"/>.</summary>
@@ -56,7 +56,7 @@ public static class NotUi
     {
         var repository = app.ServiceProvider.GetRequiredService<UiRepository>();
         using (var session = app.ServiceProvider.GetRequiredService<ISessionFactory>().Create())
-            Check(repository.Source.Definition, new ModelAccess(session), repository.LookupFilters); // fail at startup
+            Check(repository.Source.Definition, new ModelAccess(session), repository); // fail at startup
 
         var group = app.MapGroup(prefix);
         group.MapGet("/menu/{name}", Menu);
@@ -67,6 +67,9 @@ public static class NotUi
         group.MapDelete("/form/{entity}/{oid:int}", Delete);
         group.MapGet("/lookup/{entity}", Lookup);
         group.MapGet("/lookup/{entity}/{feature}", Choices);
+        group.MapPost("/workflow/{entity}/{name}", StartWorkflow);
+        group.MapPost("/workflow/run/{id:guid}", ContinueWorkflow);
+        group.MapDelete("/workflow/run/{id:guid}", CancelWorkflow);
         group.MapPost("/reload", Reload);
         return group;
     }
@@ -80,7 +83,7 @@ public static class NotUi
         using var session = sessions.Create();
         try
         {
-            ui.Source.Reload(next => Check(next, new ModelAccess(session), ui.LookupFilters));
+            ui.Source.Reload(next => Check(next, new ModelAccess(session), ui));
             return Results.NoContent();
         }
         catch (Exception e) when (e is ModelDefinitionException or YamlDotNet.Core.YamlException or IOException)
@@ -94,8 +97,10 @@ public static class NotUi
     /// classes (e.g. System.DateTime) must exist as types with the members the UI uses, initial values must fit the
     /// property types and lookup filters must be registered in code.
     /// </summary>
-    private static void Check(UiDefinition ui, ModelAccess model, UiLookupFilters filters)
+    private static void Check(UiDefinition ui, ModelAccess model, UiRepository repository)
     {
+        var filters = repository.LookupFilters;
+        UiExpressions.AllowMethodsOf([.. model.Types, typeof(Not.Core.Persistence.ISession), typeof(IEntityBroker)]);
         var byName = ui.AllEntities().ToDictionary(e => e.FullName);
         IReadOnlyDictionary<string, UiCustomFeature>? CustomFeaturesOf(Type t) => byName.GetValueOrDefault(t.FullName!)?.CustomFeatures;
         foreach (var view in ui.AllEntities())
@@ -114,6 +119,7 @@ public static class NotUi
                 CheckExpressions(view, type, _ => null, CustomFeaturesOf, where);
             }
         }
+        CheckWorkflows(ui, model, repository.WorkflowSteps);
     }
 
     private static void CheckModelEntity(UiEntityDefinition view, Type type, ModelAccess model, UiLookupFilters filters,
@@ -256,19 +262,23 @@ public static class NotUi
     /// A menu of an entity (a model entity by name, or any entity by its full name), else of its base entities, else
     /// of System.Object; without an entity, a menu of System.Object.
     /// </summary>
-    private static IResult Menu(string name, string? entity, UiRepository ui, ISessionFactory sessions)
+    /// <summary>A menu of an entity; with <paramref name="oid"/>, for that object: its Custom commands say whether they are available.</summary>
+    private static async Task<IResult> Menu(string name, string? entity, int? oid, UiRepository ui, ISessionFactory sessions)
     {
         using var session = sessions.Create();
         var model = new ModelAccess(session);
         var owner = Owner(ui, model, entity ?? Root);
         if (owner == null || FindMenu(ui, owner, name) is not var (menuOwner, menu))
             return Results.NotFound();
+        BusinessObject? context = null;
+        if (oid is { } id && (entity == null || model.FindClass(entity) is not { } classInfo || (context = await model.FindAsync(classInfo.Type, id, [])) == null))
+            return Results.NotFound();
         return Results.Ok(new JsonObject
         {
             ["name"] = name,
             ["entity"] = menuOwner.FullName,
             ["style"] = Style(menu.Style),
-            ["items"] = MenuItems(menu.Items, owner, ui, model),
+            ["items"] = MenuItems(menu.Items, owner, ui, model, context),
         });
     }
 
@@ -287,7 +297,8 @@ public static class NotUi
     }
 
     /// <summary>Groups and commands, in priority order; references show the referred menu's items in their place.</summary>
-    private static JsonArray MenuItems(List<UiMenuItem> items, UiEntityDefinition owner, UiRepository ui, ModelAccess model)
+    private static JsonArray MenuItems(List<UiMenuItem> items, UiEntityDefinition owner, UiRepository ui, ModelAccess model,
+        BusinessObject? context)
     {
         var result = new List<(int Priority, JsonObject Json)>();
         foreach (var item in items)
@@ -296,7 +307,7 @@ public static class NotUi
             {
                 var target = reference.Entity == null ? owner : Owner(ui, model, reference.Entity)!;
                 var (_, menu) = FindMenu(ui, target, reference.Menu)!.Value;
-                foreach (var node in MenuItems(menu.Items, target, ui, model))
+                foreach (var node in MenuItems(menu.Items, target, ui, model, context))
                     result.Add((node!["priority"]?.GetValue<int>() ?? 0, (JsonObject)node.DeepClone()));
             }
             else if (item.Group is { } group)
@@ -307,8 +318,10 @@ public static class NotUi
                     ["title"] = UiRepository.Resolve(group.Title, group.Name),
                     ["icon"] = group.Icon,
                     ["style"] = Style(group.Style),
-                    ["items"] = MenuItems(group.Items, owner, ui, model),
+                    ["items"] = MenuItems(group.Items, owner, ui, model, context),
                 }));
+            else if (item.Command is { WorkflowType: "Custom" } custom)
+                result.Add((custom.Priority ?? 0, CustomCommand(custom, owner, ui, model, context)));
             else if (item.Command is { } command)
             {
                 var target = Owner(ui, model, command.WorkflowEntity!)!;
@@ -343,6 +356,35 @@ public static class NotUi
             }
         }
         return new JsonArray([.. result.Select((x, i) => (x, i)).OrderByDescending(x => x.x.Priority).ThenBy(x => x.i).Select(x => (JsonNode)x.x.Json)]);
+    }
+
+    /// <summary>
+    /// A command that runs a workflow: for the object the menu is shown for (contextObject "this"; available only for a
+    /// saved object that meets the workflow's condition), or for none.
+    /// </summary>
+    private static JsonObject CustomCommand(UiMenuCommand command, UiEntityDefinition owner, UiRepository ui, ModelAccess model,
+        BusinessObject? context)
+    {
+        var forObject = command.ContextObject == "this";
+        var on = command.WorkflowEntity == null ? owner : Owner(ui, model, command.WorkflowEntity)!;
+        var entity = forObject && context != null ? ui.GetEntity(context.GetType()) : on;
+        var available = (!forObject || context != null)
+            && UiWorkflows.Find(entity, RootEntity(ui), command.WorkflowName!) is var (declaredOn, workflow)
+            && ProgramOf(ui, model, declaredOn, workflow).IsAvailable(forObject ? context : null, model.Session);
+        return new JsonObject
+        {
+            ["kind"] = "command",
+            ["name"] = command.Name,
+            ["title"] = UiRepository.Resolve(command.Title, command.Name),
+            ["icon"] = command.Icon,
+            ["shortcut"] = command.Shortcut,
+            ["priority"] = command.Priority ?? 0,
+            ["style"] = Style(command.Style),
+            ["workflowType"] = command.WorkflowType,
+            ["workflowEntity"] = on.FullName,
+            ["run"] = new JsonObject { ["entity"] = entity.FullName, ["workflow"] = command.WorkflowName, ["forObject"] = forObject },
+            ["available"] = available,
+        };
     }
 
     /// <summary>Styles go to the client as they are, text keys resolved; several styles for one element are combined, later keys win.</summary>

@@ -45,9 +45,40 @@ public static class LayerLoader
     public static LayerDefinition Load(string path) => Parse(File.ReadAllText(path));
 
     /// <summary>A UI file; it belongs to no layer: the configured order of the UI files decides what overlays what.</summary>
-    public static UiDefinition ParseUi(string yaml) => Deserializer.Deserialize<UiDefinition?>(InlineStyles(yaml)) ?? new UiDefinition();
+    public static UiDefinition ParseUi(string yaml)
+    {
+        var ui = Deserializer.Deserialize<UiDefinition?>(InlineStyles(yaml)) ?? new UiDefinition();
+        if (Declared(ui).FirstOrDefault(e => e.Ui.Workflows.Count > 0) is { Name: not null } entity)
+            throw new ModelDefinitionException($"UI of '{entity.Name}': workflows belong in workflow files.");
+        return ui;
+    }
 
     public static UiDefinition LoadUi(string path) => ParseUi(File.ReadAllText(path));
+
+    /// <summary>
+    /// A workflow file: like a UI file, but its entities hold workflows only. Workflow files overlay the UI files and
+    /// each other in their configured order; a workflow replaces one of the same type and name.
+    /// </summary>
+    public static UiDefinition ParseWorkflows(string yaml)
+    {
+        var ui = Deserializer.Deserialize<UiDefinition?>(yaml) ?? new UiDefinition();
+        var empty = new UiEntityDefinition();
+        foreach (var (name, entity) in Declared(ui))
+        {
+            var workflows = entity.Workflows;
+            entity.Workflows = [];
+            if (System.Text.Json.JsonSerializer.Serialize(entity, UiJson.Options) != System.Text.Json.JsonSerializer.Serialize(empty, UiJson.Options))
+                throw new ModelDefinitionException($"Workflows of '{name}': a workflow file declares workflows only.");
+            entity.Workflows = workflows;
+        }
+        return ui;
+    }
+
+    public static UiDefinition LoadWorkflows(string path) => ParseWorkflows(File.ReadAllText(path));
+
+    private static IEnumerable<(string Name, UiEntityDefinition Ui)> Declared(UiDefinition ui)
+        => ui.Packages.SelectMany(p => p.Value.Entities.Select(e => ($"{p.Key}.{e.Key}", e.Value)))
+            .Concat(ui.Entities.Select(e => (e.Key, e.Value)));
 
     private static readonly (string Placed, string Styles)[] Placements =
         [("columns", "columnStyles")];

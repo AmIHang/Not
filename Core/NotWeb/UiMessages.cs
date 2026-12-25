@@ -17,6 +17,13 @@ public static class UiMessages
     public const string NotAChoice = "NotAChoice";
     /// <summary>{0}: the entity, {1}: the OID of an object that does not exist.</summary>
     public const string NotFound = "NotFound";
+    /// <summary>A workflow's condition does not hold for the object, so its command cannot run now.</summary>
+    public const string NotAvailable = "NotAvailable";
+    /// <summary>Buttons of what a workflow asks.</summary>
+    public const string Ok = "Ok";
+    public const string Yes = "Yes";
+    public const string No = "No";
+    public const string Cancel = "Cancel";
 
     public static IReadOnlyDictionary<string, string> Defaults { get; } = new Dictionary<string, string>
     {
@@ -26,5 +33,10 @@ public static class UiMessages
         [ReadOnly] = "This feature is read-only.",
         [NotAChoice] = "{0} is not one of the choices.",
         [NotFound] = "{0} {1} does not exist.",
+        [NotAvailable] = "This is not available now.",
+        [Ok] = "OK",
+        [Yes] = "Yes",
+        [No] = "No",
+        [Cancel] = "Cancel",
     };
 }

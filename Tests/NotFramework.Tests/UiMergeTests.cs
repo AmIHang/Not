@@ -487,6 +487,69 @@ public class UiMergeTests
     public void InvalidMenu_IsRejected(string menus, string error)
         => Assert.Contains(error, Error(BaseUiYaml, Menus(menus)));
 
+    // ── Workflows ─────────────────────────────────────────────────────────────
+
+    /// <summary>The base UI, then the workflow files in load order, merged over the model.</summary>
+    private static MergedModel MergeWorkflows(params string[] workflows)
+        => ModelMerger.Merge([LayerLoader.Parse(ModelYaml)], "Base",
+            [LayerLoader.ParseUi(BaseUiYaml), .. workflows.Select(LayerLoader.ParseWorkflows)]);
+
+    [Fact]
+    public void Workflows_ReplaceOnesOfTheSameName_AndAreInherited()
+    {
+        var first = Entity("""
+            workflows:
+              - { name: a, steps: [{ script: Name.Trim() }] }
+              - { name: b, condition: Age > 1, steps: [{ save: {} }] }
+            """);
+        var second = Entity("workflows: [{ name: a, steps: [{ question: { text: { ref: Contact/Hint } } }, { save: {} }] }]");
+
+        var ui = MergeWorkflows(first, second).Ui.AllEntities().ToDictionary(e => e.Name);
+
+        Assert.Equal(["b", "a"], ui["Contact"].Workflows.Select(w => w.Name));
+        var a = ui["Contact"].Workflows[1];
+        Assert.Equal(("Custom", 2), (a.Type, a.Steps.Count));
+        Assert.Equal("Fill in the name.", Text(a.Steps[0].Question!.Text));    // text references resolved
+        Assert.Equal(["b", "a"], ui["Employee"].Workflows.Select(w => w.Name));
+    }
+
+    [Fact]
+    public void Workflows_LiveInWorkflowFilesOnly()
+    {
+        var workflow = Entity("workflows: [{ name: a, steps: [{ save: {} }] }]");
+
+        Assert.Contains("workflows belong in workflow files", Assert.Throws<ModelDefinitionException>(() => LayerLoader.ParseUi(workflow)).Message);
+        Assert.Contains("a workflow file declares workflows only",
+            Assert.Throws<ModelDefinitionException>(() => LayerLoader.ParseWorkflows(Entity("lists: { x: { columns: [Name] } }"))).Message);
+    }
+
+    [Theory]
+    [InlineData("[{ name: x, type: Edit, steps: [] }]", "type must be Custom")]
+    [InlineData("[{ steps: [] }]", "has no name")]
+    [InlineData("[{ name: x, steps: [{ script: Name, save: {} }] }]", "step 1: a step is exactly one of")]
+    [InlineData("[{ name: x, steps: [{ set: { value: \"1\" } }] }]", "sets either a feature or a variable")]
+    [InlineData("[{ name: x, steps: [{ set: { variable: v, object: Boss, value: \"1\" } }] }]", "an object only goes with a feature")]
+    [InlineData("[{ name: x, steps: [{ create: { entity: Contact, variable: c } }] }]", "unknown entity 'Contact'; use the full name (T.Contact)")]
+    [InlineData("[{ name: x, steps: [{ question: { text: Sure?, variable: session } }] }]", "'session' is no name for a variable")]
+    [InlineData("[{ name: x, steps: [{ question: { variable: ok } }] }]", "step 1 (question): needs a text")]
+    [InlineData("[{ name: x, steps: [{ selectObject: { entity: T.Contact, variable: c, lookup: nope } }] }]", "'Contact' has no lookup 'nope'")]
+    [InlineData("[{ name: x, steps: [{ message: { text: Hi, severity: loud } }] }]", "severity must be info, warning, error")]
+    [InlineData("[{ name: x, steps: [{ if: { test: Age > 1, then: [{ run: { name: \"\" } }] } }] }]", "step 1 (if), then, step 1 (run): needs the name")]
+    public void InvalidWorkflow_IsRejected(string workflows, string error)
+        => Assert.Contains(error, Assert.Throws<ModelDefinitionException>(() => MergeWorkflows(Entity("workflows: " + workflows))).Message);
+
+    [Theory]
+    [InlineData("{ name: x, workflowType: Custom }", "a Custom command needs a workflowName")]
+    [InlineData("{ name: x, workflowType: Custom, workflowName: nope }", "'T.Contact' has no workflow 'nope'")]
+    [InlineData("{ name: x, workflowType: Custom, workflowName: a, contextObject: that }", "contextObject must be 'this'")]
+    public void InvalidCustomCommand_IsRejected(string command, string error)
+    {
+        var menu = LayerLoader.ParseUi(Entity($"menus: {{ toolbar: {{ items: [{{ command: {command} }}] }} }}"));
+        var workflows = LayerLoader.ParseWorkflows(Entity("workflows: [{ name: a, steps: [{ save: {} }] }]"));
+        Assert.Contains(error, Assert.Throws<ModelDefinitionException>(
+            () => ModelMerger.Merge([LayerLoader.Parse(ModelYaml)], "Base", [LayerLoader.ParseUi(BaseUiYaml), menu, workflows])).Message);
+    }
+
     [Theory]
     [InlineData("lists: { x: { columns: [Nope] } }", "'Nope' is no property or reference")]
     [InlineData("lists: { x: { columns: [Team] } }", "'Team' is a collection")]

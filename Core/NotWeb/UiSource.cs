@@ -22,13 +22,16 @@ public sealed class UiSource
     public static UiSource FromJson(string json) => new(() => UiJson.Read(json), canReload: false);
 
     /// <summary>
-    /// The UI merged from <paramref name="uiFiles"/> in their order (each overlays the ones before it), checked against
-    /// the model of <paramref name="topLayer"/> and every layer below it. Reloading reads all files again.
+    /// The UI merged from <paramref name="uiFiles"/> and then <paramref name="workflowFiles"/> in their order (each
+    /// overlays the ones before it), checked against the model of <paramref name="topLayer"/> and every layer below it.
+    /// Reloading reads all files again.
     /// </summary>
-    public static UiSource FromFiles(string topLayer, IEnumerable<string> layerFiles, IEnumerable<string> uiFiles)
+    public static UiSource FromFiles(string topLayer, IEnumerable<string> layerFiles, IEnumerable<string> uiFiles,
+        IEnumerable<string>? workflowFiles = null)
     {
-        var (layers, ui) = (layerFiles.ToArray(), uiFiles.ToArray());
-        return new(() => ModelMerger.Merge(layers.Select(LayerLoader.Load), topLayer, ui.Select(LayerLoader.LoadUi)).Ui, canReload: true);
+        var (layers, ui, workflows) = (layerFiles.ToArray(), uiFiles.ToArray(), (workflowFiles ?? []).ToArray());
+        return new(() => ModelMerger.Merge(layers.Select(LayerLoader.Load), topLayer,
+            ui.Select(LayerLoader.LoadUi).Concat(workflows.Select(LayerLoader.LoadWorkflows))).Ui, canReload: true);
     }
 
     public bool CanReload { get; }

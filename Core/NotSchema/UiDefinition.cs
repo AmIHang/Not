@@ -117,6 +117,8 @@ public class UiEntityDefinition
     public Dictionary<string, UiMenuDefinition> Menus { get; set; } = [];
     /// <summary>Features computed by an expression on the object, by name; shown like properties, never edited.</summary>
     public Dictionary<string, UiCustomFeature> CustomFeatures { get; set; } = [];
+    /// <summary>Workflows of the entity, declared in workflow files; found by type and name, else on base entities, else on System.Object.</summary>
+    public List<UiWorkflow> Workflows { get; set; } = [];
 
     [YamlIgnore, JsonIgnore] public string FullName => Package == "" ? Name : $"{Package}.{Name}";
 }
@@ -296,7 +298,8 @@ public class UiMenuGroup
 
 /// <summary>
 /// Runs a workflow: "View" opens a list of the workflow entity (style <c>list</c>, <c>lookup</c>), "Add" a form for a
-/// new object of it (style <c>form-name</c>).
+/// new object of it (style <c>form-name</c>), "Custom" the declared workflow <see cref="WorkflowName"/> (see
+/// <see cref="UiWorkflow"/>) for the object the command is shown for (<see cref="ContextObject"/> "this") or for none.
 /// </summary>
 public class UiMenuCommand
 {
@@ -310,6 +313,10 @@ public class UiMenuCommand
     public string? WorkflowType { get; set; }
     /// <summary>Full name of the entity, with its namespace (e.g. Sample.Base.Contact).</summary>
     public string? WorkflowEntity { get; set; }
+    /// <summary>Custom: the name of the workflow to run.</summary>
+    public string? WorkflowName { get; set; }
+    /// <summary>Custom: "this" runs the workflow for the object the menu is shown for (e.g. a form's toolbar); default none.</summary>
+    public string? ContextObject { get; set; }
     public Dictionary<string, object?> Style { get; set; } = [];
 }
 
@@ -322,4 +329,118 @@ public class UiMenuReference
     public string Name { get; set; } = "";
     public string Menu { get; set; } = "";
     public string? Entity { get; set; }
+}
+
+// ── Workflows ─────────────────────────────────────────────────────────────────
+
+/// <summary>
+/// Steps the server runs for an object (the context) when a menu command starts them, in their own session: what they
+/// change is kept only by a <c>save</c> step. A step may ask the user (message, question, selectObject); the workflow
+/// then waits and goes on with the answer. Expressions see the context's members by name, <c>context</c> itself,
+/// <c>session</c> and the variables of earlier steps.
+/// </summary>
+public class UiWorkflow
+{
+    /// <summary>"Custom" (the default): started by name from a command.</summary>
+    public string Type { get; set; } = "Custom";
+    public string Name { get; set; } = "";
+    /// <summary>An expression on the context: the workflow, and a command that runs it, is available only while it is true.</summary>
+    public string? Condition { get; set; }
+    public List<UiWorkflowStep> Steps { get; set; } = [];
+}
+
+/// <summary>One step; exactly one of its kinds is set.</summary>
+public class UiWorkflowStep
+{
+    /// <summary>An expression evaluated for what it does, e.g. a method of the object: <c>context.Approve()</c>.</summary>
+    public string? Script { get; set; }
+    public UiSetStep? Set { get; set; }
+    public UiCreateStep? Create { get; set; }
+    /// <summary>Saves what the workflow changed so far (commits its session).</summary>
+    public UiSaveStep? Save { get; set; }
+    public UiDeleteStep? Delete { get; set; }
+    public UiIfStep? If { get; set; }
+    public UiMessageStep? Message { get; set; }
+    public UiQuestionStep? Question { get; set; }
+    public UiSelectObjectStep? SelectObject { get; set; }
+    public UiShowFormStep? ShowForm { get; set; }
+    public UiRunStep? Run { get; set; }
+}
+
+/// <summary>Sets <see cref="Feature"/> of <see cref="Object"/> (default: the context), or <see cref="Variable"/>, to <see cref="Value"/>.</summary>
+public class UiSetStep
+{
+    public string? Feature { get; set; }
+    public string? Object { get; set; }
+    public string? Variable { get; set; }
+    public string Value { get; set; } = "";
+}
+
+/// <summary>Creates a new object of <see cref="Entity"/> (full name) as <see cref="Variable"/>.</summary>
+public class UiCreateStep
+{
+    public string Entity { get; set; } = "";
+    public string Variable { get; set; } = "";
+}
+
+public class UiSaveStep;
+
+/// <summary>Deletes <see cref="Object"/> (an expression; default: the context).</summary>
+public class UiDeleteStep
+{
+    public string? Object { get; set; }
+}
+
+public class UiIfStep
+{
+    public string Test { get; set; } = "";
+    public List<UiWorkflowStep> Then { get; set; } = [];
+    public List<UiWorkflowStep>? Else { get; set; }
+}
+
+/// <summary>
+/// Shows a text and waits until the user confirms it. The text may hold placeholders {0}, {1}, ... for the values of
+/// <see cref="Args"/>.
+/// </summary>
+public class UiMessageStep
+{
+    public object? Text { get; set; }
+    public List<string> Args { get; set; } = [];
+    /// <summary>"info" (default), "warning" or "error".</summary>
+    public string? Severity { get; set; }
+}
+
+/// <summary>
+/// Asks yes or no and waits. With <see cref="Variable"/> the answer is kept there (true or false); without, "no" ends
+/// the workflow (a confirmation).
+/// </summary>
+public class UiQuestionStep
+{
+    public object? Text { get; set; }
+    public List<string> Args { get; set; } = [];
+    public string? Variable { get; set; }
+}
+
+/// <summary>Lets the user choose an object of <see cref="Entity"/> with one of its lookups and waits; cancelling ends the workflow.</summary>
+public class UiSelectObjectStep
+{
+    public string Entity { get; set; } = "";
+    public string Variable { get; set; } = "";
+    public string? Lookup { get; set; }
+    public string? List { get; set; }
+    public object? Title { get; set; }
+}
+
+/// <summary>Opens a form of <see cref="Object"/> (default: the context) once the workflow is done; the object must be saved.</summary>
+public class UiShowFormStep
+{
+    public string? Object { get; set; }
+    public string? Form { get; set; }
+}
+
+/// <summary>Runs the step registered in code as <see cref="Name"/> (AddWorkflowStep); what it returns goes to <see cref="Variable"/>.</summary>
+public class UiRunStep
+{
+    public string Name { get; set; } = "";
+    public string? Variable { get; set; }
 }

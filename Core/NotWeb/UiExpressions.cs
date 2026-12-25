@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Linq.Dynamic.Core;
+using System.Linq.Dynamic.Core.CustomTypeProviders;
 using System.Linq.Dynamic.Core.Exceptions;
 using System.Linq.Expressions;
 using System.Runtime.CompilerServices;
@@ -19,7 +20,8 @@ namespace Not.Web;
 /// </summary>
 public static class UiExpressions
 {
-    private static readonly ParsingConfig Config = new();
+    private static readonly ParsingConfig Config = CreateConfig();
+    private static readonly ConcurrentDictionary<Type, bool> Accessible = new();
     private static readonly IReadOnlyDictionary<string, UiCustomFeature> NoCustomFeatures = new Dictionary<string, UiCustomFeature>();
     private static readonly Regex Identifier = new(@"(?<![.\w])[A-Za-z_]\w*", RegexOptions.Compiled);
     private static readonly Regex Text = new(@"""(?:[^""\\]|\\.)*""|'(?:[^'\\]|\\.)*'", RegexOptions.Compiled);
@@ -84,6 +86,52 @@ public static class UiExpressions
         }
     }
 
+    /// <summary>
+    /// Lets expressions call public methods of these types (and of their base types), e.g. <c>context.Approve()</c>;
+    /// the server allows the model classes and the session. UI and workflow files are trusted like code.
+    /// </summary>
+    public static void AllowMethodsOf(IEnumerable<Type> types)
+    {
+        foreach (var type in types)
+            for (var t = type; t != null && t != typeof(object); t = t.BaseType)
+                Accessible.TryAdd(t, true);
+    }
+
+    /// <summary>
+    /// An expression of a workflow step on <paramref name="type"/> (the context; it is also <c>context</c>), compiled
+    /// with the variables of the earlier steps, read from the array the delegate gets in their order. Returns the
+    /// delegate and the type of its value; <paramref name="result"/> null keeps that type.
+    /// </summary>
+    public static (Func<object?, ISession?, object?[], object?> Run, Type Type) Compile(Type type, string expression, Type? result,
+        IReadOnlyList<(string Name, Type Type)> variables, IReadOnlyDictionary<string, UiCustomFeature>? customFeatures = null)
+    {
+        var item = Expression.Parameter(typeof(object), "item");
+        var session = Expression.Parameter(typeof(ISession), "session");
+        var values = Expression.Parameter(typeof(object?[]), "values");
+        var it = Expression.Parameter(type, "");
+        var named = variables.Select((v, i) => (v.Name, Value: (Expression)Expression.Convert(Expression.ArrayIndex(values, Expression.Constant(i)), v.Type)))
+            .ToDictionary(v => v.Name, v => v.Value);
+        var body = Body(it, expression, it, session, customFeatures ?? NoCustomFeatures, [], named);
+        if (result != null)
+            body = Converted(body, result);
+        Expression value = body.Type == typeof(void) ? Expression.Block(body, Expression.Constant(null)) : Expression.Convert(body, typeof(object));
+        var call = Expression.Invoke(Expression.Lambda(value, it), Expression.Convert(item, type));
+        return (Expression.Lambda<Func<object?, ISession?, object?[], object?>>(call, item, session, values).Compile(), body.Type);
+    }
+
+    private static ParsingConfig CreateConfig()
+    {
+        var config = new ParsingConfig();
+        config.CustomTypeProvider = new AccessibleTypes(config);
+        return config;
+    }
+
+    /// <summary>The types whose methods expressions may call: the defaults of the library, and those allowed by <see cref="AllowMethodsOf"/>.</summary>
+    private sealed class AccessibleTypes(ParsingConfig config) : DefaultDynamicLinqCustomTypeProvider(config)
+    {
+        public override HashSet<Type> GetCustomTypes() => [.. base.GetCustomTypes(), .. Accessible.Keys];
+    }
+
     /// <summary>The CLR type of a custom feature's data-type (string by default).</summary>
     public static Type TypeOf(UiCustomFeature feature)
     {
@@ -118,16 +166,18 @@ public static class UiExpressions
 
     /// <summary>The parsed expression, with the custom features it names parsed on the same object and put in their place.</summary>
     private static Expression Body(ParameterExpression it, string expression, Expression context, Expression session,
-        IReadOnlyDictionary<string, UiCustomFeature> customFeatures, List<string> referring)
+        IReadOnlyDictionary<string, UiCustomFeature> customFeatures, List<string> referring, IReadOnlyDictionary<string, Expression>? variables = null)
     {
         var values = new Dictionary<string, object?> { ["context"] = context, ["session"] = session };
+        foreach (var (name, variable) in variables ?? new Dictionary<string, Expression>())
+            values[name] = variable;
         foreach (var name in Referenced(expression, customFeatures))
         {
             if (referring.Contains(name))
                 throw new InvalidOperationException($"custom features refer to each other in a circle: {string.Join(" -> ", referring.Append(name))}.");
             referring.Add(name);
             var custom = customFeatures[name];
-            values[name] = Converted(Body(it, custom.Expression, context, session, customFeatures, referring), TypeOf(custom));
+            values[name] = Converted(Body(it, custom.Expression, context, session, customFeatures, referring, variables), TypeOf(custom));
             referring.Remove(name);
         }
         return DynamicExpressionParser.ParseLambda(Config, [it], null, expression, values).Body;

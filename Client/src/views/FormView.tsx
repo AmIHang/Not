@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Alert, Button, Fieldset, Group, Paper, SimpleGrid, Stack, Tabs, Text, Title } from '@mantine/core';
 import { useDebouncedValue } from '@mantine/hooks';
-import { api, ValidationError, type FormItem, type FormPart, type FormView as Form, type Value } from '../api';
+import { api, ValidationError, type FormItem, type FormPart, type FormView as Form, type MenuCommand, type Value } from '../api';
 import { resolveControl } from '../registry';
 import { navigate } from '../route';
+import { flatten, runCommand } from './MenuNav';
+import { useWorkflows } from './Workflow';
 
 /** A form of an object ("new" for a new one): the server's items in order, saved with the server's checks. */
 export function FormView({ entity, oid, form }: { entity: string; oid: number | 'new'; form?: string }) {
@@ -13,6 +15,10 @@ export function FormView({ entity, oid, form }: { entity: string; oid: number | 
   const [problem, setProblem] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [pending] = useDebouncedValue(changes, 300);
+  // The entity's toolbar menu, for this object; loaded again with the form, e.g. after a workflow saved something.
+  const [toolbar, setToolbar] = useState<MenuCommand[]>([]);
+  const [version, setVersion] = useState(0);
+  const workflows = useWorkflows(done => done.saved && !done.navigate && setVersion(v => v + 1));
   // Custom features with auto-update false keep the value they were first shown with, until the form is loaded or saved again.
   const fixed = useRef(new Map<string, Value>());
   const show = (f: Form, fresh: boolean) => {
@@ -24,8 +30,11 @@ export function FormView({ entity, oid, form }: { entity: string; oid: number | 
     let cancelled = false;
     setChanges({}); setErrors({}); setProblem(null);
     api.form(entity, oid, form).then(f => !cancelled && show(f, true)).catch(e => !cancelled && setProblem(e.message));
+    api.menu('toolbar', entity, oid === 'new' ? undefined : oid)
+      .then(m => !cancelled && setToolbar(flatten(m.items)))
+      .catch(() => !cancelled && setToolbar([]));   // an entity without a toolbar
     return () => { cancelled = true; };
-  }, [entity, oid, form]);
+  }, [entity, oid, form, version]);
 
   // A dynamic form shows what its conditions and custom features make of the unsaved values.
   useEffect(() => {
@@ -78,12 +87,21 @@ export function FormView({ entity, oid, form }: { entity: string; oid: number | 
           <Title order={3}>{data.title}</Title>
           {data.text && <Text c="dimmed">{data.text}</Text>}
         </div>
-        <Group>
+        <Group className="not-toolbar">
+          {toolbar.map(c => (
+            <Button key={c.name} variant="light" title={c.shortcut ?? undefined}
+              // A workflow works on the saved object, so not while there are changes.
+              disabled={c.workflowType === 'Custom' && (!c.available || Object.keys(changes).length > 0)}
+              onClick={() => runCommand(c, custom => workflows.start(custom, data.oid ?? undefined))}>
+              {c.title}
+            </Button>
+          ))}
           {data.oid !== null && <Button variant="subtle" color="red" onClick={remove}>✕</Button>}
           <Button onClick={save} loading={saving} disabled={Object.keys(changes).length === 0}>✓</Button>
         </Group>
       </Group>
       {problem && <Alert color="red" mb="md">{problem}</Alert>}
+      {workflows.dialog}
       <Stack>{renderItems(data.items, context)}</Stack>
     </div>
   );

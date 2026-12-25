@@ -12,7 +12,10 @@ internal static class UiMerger
     private enum MemberKind { Text, LocalizedText, Scalar, Reference, Collection, Computed }
 
     private static readonly string[] EditModes = ["none", "add"];
-    private static readonly string[] WorkflowTypes = ["View", "Add"];
+    private const string CustomWorkflow = "Custom";
+    private static readonly string[] WorkflowTypes = ["View", "Add", CustomWorkflow];
+    private static readonly string[] Severities = ["info", "warning", "error"];
+    private static readonly string[] Reserved = ["context", "session", "it"];
 
     /// <summary>Merges the UI files, in their configured order, over the model.</summary>
     public static UiDefinition Merge(IEnumerable<UiDefinition> files, IReadOnlyList<ModelClass> classes,
@@ -57,7 +60,7 @@ internal static class UiMerger
             foreach (var (name, feature) in ui.CustomFeatures)
             {
                 Require(!membersOf[c.FullName].ContainsKey(name), $"UI of '{c.FullName}': custom feature '{name}' has the name of a property or reference.");
-                Require(name is not ("context" or "session" or "it"), $"UI of '{c.FullName}': custom feature '{name}' has a name that expressions reserve.");
+                Require(!Reserved.Contains(name), $"UI of '{c.FullName}': custom feature '{name}' has a name that expressions reserve.");
                 Require(feature.Expression != "", $"UI of '{c.FullName}': custom feature '{name}' has no expression.");
                 Require(feature.Style.GetValueOrDefault(UiStyles.AutoUpdate) is null or bool, $"UI of '{c.FullName}': custom feature '{name}': {UiStyles.AutoUpdate} must be true or false.");
                 Require(feature.DataType == null || (Enum.TryParse<PropertyType>(feature.DataType, true, out var type) && type != PropertyType.LocalizedString),
@@ -86,7 +89,10 @@ internal static class UiMerger
             Check(entity, null, Targets);
         var menus = new MenuResolver(all, merged);
         foreach (var entity in all)
+        {
             CheckMenus(entity, menus);
+            CheckWorkflows(entity, menus);
+        }
         return result;
     }
 
@@ -153,6 +159,11 @@ internal static class UiMerger
         }
         foreach (var (name, menu) in ui.Menus)
             OverlayMenu(target.Menus, name, menu);
+        foreach (var workflow in ui.Workflows)
+        {
+            target.Workflows.RemoveAll(w => w.Type == workflow.Type && w.Name == workflow.Name);
+            target.Workflows.Add(Copy(workflow));
+        }
     }
 
     private static void OverlayFeature(UiFeatureDefinition target, UiFeatureDefinition feature)
@@ -255,6 +266,8 @@ internal static class UiMerger
                 c.Priority = command.Priority ?? c.Priority;
                 c.WorkflowType = command.WorkflowType ?? c.WorkflowType;
                 c.WorkflowEntity = command.WorkflowEntity ?? c.WorkflowEntity;
+                c.WorkflowName = command.WorkflowName ?? c.WorkflowName;
+                c.ContextObject = command.ContextObject ?? c.ContextObject;
                 Style(c.Style, command.Style);
             }
             else if (index >= 0)
@@ -495,6 +508,84 @@ internal static class UiMerger
         }
     }
 
+    private static void CheckWorkflows(UiEntityDefinition owner, MenuResolver menus)
+    {
+        foreach (var workflow in owner.Workflows)
+        {
+            var where = $"Workflow '{workflow.Name}' of '{owner.FullName}'";
+            Require(workflow.Type == CustomWorkflow, $"{where}: type must be {CustomWorkflow}.");
+            Require(workflow.Name != "", $"A workflow of '{owner.FullName}' has no name.");
+            CheckSteps(workflow.Steps, menus, where);
+        }
+    }
+
+    private static void CheckSteps(List<UiWorkflowStep> steps, MenuResolver menus, string where)
+    {
+        void Variable(string? name, string at)
+            => Require(name is { Length: > 0 } && (char.IsLetter(name[0]) || name[0] == '_') && name.All(c => char.IsLetterOrDigit(c) || c == '_')
+                       && !Reserved.Contains(name), $"{at}: '{name}' is no name for a variable (letters, digits, _; not {string.Join(", ", Reserved)}).");
+        UiEntityDefinition Model(string entity, string at)
+        {
+            var ui = menus.Models.GetValueOrDefault(entity);
+            var plain = ui == null ? menus.Models.Values.Where(e => e.Name == entity).Select(e => e.FullName).ToList() : [];
+            Require(ui != null, $"{at}: unknown entity '{entity}'" + (plain.Count > 0 ? $"; use the full name ({string.Join(" or ", plain)})." : "."));
+            return ui!;
+        }
+
+        for (var i = 0; i < steps.Count; i++)
+        {
+            var step = steps[i];
+            var kinds = new (string Kind, object? Value)[]
+            {
+                ("script", step.Script), ("set", step.Set), ("create", step.Create), ("save", step.Save), ("delete", step.Delete),
+                ("if", step.If), ("message", step.Message), ("question", step.Question), ("selectObject", step.SelectObject),
+                ("showForm", step.ShowForm), ("run", step.Run),
+            }.Where(k => k.Value != null).Select(k => k.Kind).ToList();
+            var at = $"{where}, step {i + 1}";
+            Require(kinds.Count == 1, $"{at}: a step is exactly one of script, set, create, save, delete, if, message, question, selectObject, showForm or run.");
+            at = $"{at} ({kinds[0]})";
+            switch (step)
+            {
+                case { Script: "" }:
+                    Require(false, $"{at}: needs an expression.");
+                    break;
+                case { Run: { } run }:
+                    Require(run.Name != "", $"{at}: needs the name of a step registered in code.");
+                    if (run.Variable != null) Variable(run.Variable, at);
+                    break;
+                case { Set: { } set }:
+                    Require((set.Feature == null) != (set.Variable == null), $"{at}: sets either a feature or a variable.");
+                    Require(set.Object == null || set.Feature != null, $"{at}: an object only goes with a feature.");
+                    Require(set.Value != "", $"{at}: needs a value.");
+                    if (set.Variable != null) Variable(set.Variable, at);
+                    break;
+                case { Create: { } create }:
+                    Model(create.Entity, at);
+                    Variable(create.Variable, at);
+                    break;
+                case { If: { } branch }:
+                    Require(branch.Test != "", $"{at}: needs a test.");
+                    CheckSteps(branch.Then, menus, $"{at}, then");
+                    CheckSteps(branch.Else ?? [], menus, $"{at}, else");
+                    break;
+                case { Message: { } message }:
+                    Require(message.Text != null, $"{at}: needs a text.");
+                    Require(message.Severity == null || Severities.Contains(message.Severity), $"{at}: severity must be {string.Join(", ", Severities)}.");
+                    break;
+                case { Question: { } question }:
+                    Require(question.Text != null, $"{at}: needs a text.");
+                    if (question.Variable != null) Variable(question.Variable, at);
+                    break;
+                case { SelectObject: { } select }:
+                    var ui = Model(select.Entity, at);
+                    Variable(select.Variable, at);
+                    Require(select.Lookup == null || ui.Lookups.ContainsKey(select.Lookup), $"{at}: '{ui.Name}' has no lookup '{select.Lookup}'.");
+                    Require(select.List == null || ui.Lists.ContainsKey(select.List), $"{at}: '{ui.Name}' has no list '{select.List}'.");
+                    break;
+            }
+        }
+    }
+
     private static void CheckMenuItems(List<UiMenuItem> items, UiEntityDefinition owner, MenuResolver menus, string where)
     {
         foreach (var item in items)
@@ -509,6 +600,16 @@ internal static class UiMerger
                 var at = $"{where}, command '{command.Name}'";
                 Require(command.Name != "", $"{where}: a command has no name.");
                 Require(WorkflowTypes.Contains(command.WorkflowType), $"{at}: workflowType must be {string.Join(" or ", WorkflowTypes)}.");
+                if (command.WorkflowType == CustomWorkflow)
+                {
+                    Require(!string.IsNullOrEmpty(command.WorkflowName), $"{at}: a Custom command needs a workflowName.");
+                    Require(command.ContextObject is null or "this", $"{at}: contextObject must be 'this' (the object the menu is shown for) or left out.");
+                    var on = command.WorkflowEntity == null ? owner : menus.Entity(command.WorkflowEntity);
+                    Require(on != null, $"{at}: unknown workflowEntity '{command.WorkflowEntity}'.");
+                    Require(menus.FindWorkflow(on!, CustomWorkflow, command.WorkflowName!) != null,
+                        $"{at}: '{on!.FullName}' has no workflow '{command.WorkflowName}' (nor have its base entities or System.Object).");
+                    continue;
+                }
                 // The full name only: a plain name could turn ambiguous once another layer adds a class of that name.
                 var ui = command.WorkflowEntity == null ? null : menus.Models.GetValueOrDefault(command.WorkflowEntity);
                 var plain = ui == null ? menus.Models.Values.Where(e => e.Name == command.WorkflowEntity).Select(e => e.FullName).ToList() : [];
@@ -556,6 +657,11 @@ internal static class UiMerger
 
         /// <summary>A model entity (see <see cref="Model"/>), or any entity by its full name.</summary>
         public UiEntityDefinition? Entity(string name) => Model(name) ?? all.FirstOrDefault(e => e.FullName == name);
+
+        /// <summary>A workflow as the server finds it: of the entity (which holds its base entities' ones), else of System.Object.</summary>
+        public UiWorkflow? FindWorkflow(UiEntityDefinition owner, string type, string name)
+            => owner.Workflows.FirstOrDefault(w => w.Type == type && w.Name == name)
+               ?? Entity($"{UiNames.RootPackage}.{UiNames.RootEntity}")?.Workflows.FirstOrDefault(w => w.Type == type && w.Name == name);
 
         public (UiEntityDefinition Owner, UiMenuDefinition Menu)? Find(UiEntityDefinition owner, string name)
         {
@@ -632,6 +738,8 @@ internal static class UiMerger
             {
                 foreach (var menu in e.Menus.Values)
                     ResolveItems(menu.Items, e.FullName);
+                foreach (var workflow in e.Workflows)
+                    ResolveSteps(workflow.Steps, e.FullName);
                 ResolveStyle(e.Style, e.FullName);
                 foreach (var name in e.Texts.Keys.ToList())
                     e.Texts[name] = Resolve(e.Texts[name], e.FullName);
@@ -689,6 +797,21 @@ internal static class UiMerger
                 }
                 if (item.Command is { } command)
                     command.Title = command.Title == null ? null : Resolve(Text(null, command.Title), owner);
+            }
+        }
+
+        private void ResolveSteps(List<UiWorkflowStep> steps, string owner)
+        {
+            foreach (var step in steps)
+            {
+                if (step.Message is { } message) message.Text = Resolve(message.Text, owner);
+                if (step.Question is { } question) question.Text = Resolve(question.Text, owner);
+                if (step.SelectObject is { } select) select.Title = Resolve(select.Title, owner);
+                if (step.If is { } branch)
+                {
+                    ResolveSteps(branch.Then, owner);
+                    ResolveSteps(branch.Else ?? [], owner);
+                }
             }
         }
 

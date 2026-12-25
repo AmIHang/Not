@@ -11,11 +11,13 @@ namespace Not.Web;
 /// The merged UI declaration for C# code: titles, descriptions, named texts, styles and display texts, resolved for
 /// the current UI culture. Reads the current <see cref="UiSource"/>, so a reload shows up here as well.
 /// </summary>
-public sealed class UiRepository(UiSource source, UiLookupFilters filters) : IService
+public sealed class UiRepository(UiSource source, UiLookupFilters filters, UiWorkflowSteps steps) : IService
 {
     public UiSource Source { get; } = source;
 
     public UiLookupFilters LookupFilters { get; } = filters;
+
+    public UiWorkflowSteps WorkflowSteps { get; } = steps;
 
     /// <summary>The merged UI declaration of an entity: a model class, or any type the UI files declare (e.g. System.DateTime).</summary>
     public UiEntityDefinition GetEntity(Type type)

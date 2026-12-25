@@ -23,3 +23,13 @@
 }
 
 .not-tile { height: 100%; }
+
+// An object to choose in a workflow's selection.
+.not-choice {
+  padding: 0.35rem 0.6rem;
+  border-radius: var(--mantine-radius-sm);
+  &:hover { background: var(--mantine-color-gray-1); }
+  &[data-chosen] { background: var(--mantine-primary-color-light); }
+}
+
+.not-toolbar { flex-wrap: wrap; }

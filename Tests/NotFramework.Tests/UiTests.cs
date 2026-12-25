@@ -41,7 +41,8 @@ public sealed class UiTests : IAsyncLifetime
         builder.WebHost.UseTestServer();
         builder.Services.AddNotFramework<ProductModel>(o => _db.Configure(o));
         builder.Services.AddNotUi(source ?? UiSource.FromJson(ProductUi.Json))
-            .AddLookupFilter<Station>("WithRegion", stations => stations.Where(s => s.Region != null));
+            .AddLookupFilter<Station>("WithRegion", stations => stations.Where(s => s.Region != null))
+            .AddWorkflowStep("countContacts", c => c.Session.Query<Contact>().Count());
         var app = builder.Build();
         app.UseRequestLocalization(o => o.AddSupportedUICultures("en", "de").SetDefaultCulture("en"));
         app.MapNotUi();
@@ -118,7 +119,7 @@ public sealed class UiTests : IAsyncLifetime
         var open = masterData["items"]![0]!["open"]!;
         Assert.Equal(("Sample.Base.Contact", "complete", "default"), ((string?)open["list"], (string?)open["name"], (string?)open["lookup"]));
         var create = items[1]!["items"]!;
-        Assert.Equal(["newStation", "newContact", "shortContacts"], Names(create));   // the referenced menu's commands in place, by priority
+        Assert.Equal(["newStation", "newContact", "shortContacts", "countContacts"], Names(create));   // the referenced menu's commands in place, by priority
         var newContact = Item(create, "newContact");
         Assert.Equal(("Neuer Kontakt", "Ctrl+N"), ((string?)newContact["title"], (string?)newContact["shortcut"]));
         Assert.Equal(("Sample.Base.Contact", "add", "new"), ((string?)newContact["open"]!["form"], (string?)newContact["open"]!["name"], (string?)newContact["open"]!["oid"]));
@@ -329,7 +330,7 @@ public sealed class UiTests : IAsyncLifetime
 
     [Fact]
     public void Messages_HaveEnglishDefaultsWithoutAUi()
-        => Assert.Equal("At most 5 characters.", new UiRepository(UiSource.FromJson("{}"), new UiLookupFilters()).GetMessage(UiMessages.MaxLength, 5));
+        => Assert.Equal("At most 5 characters.", new UiRepository(UiSource.FromJson("{}"), new UiLookupFilters(), new UiWorkflowSteps()).GetMessage(UiMessages.MaxLength, 5));
 
     [Fact]
     public async Task Save_RefusesReferencesOutsideTheFeaturesLookupFilter()
@@ -476,6 +477,110 @@ public sealed class UiTests : IAsyncLifetime
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
         Assert.Contains("expression 'Activ' does not work", await response.Content.ReadAsStringAsync());
+    }
+
+    // ── Workflows ─────────────────────────────────────────────────────────────
+
+    private static async Task<(HttpStatusCode Status, JsonNode? Body)> Post(HttpClient client, string url, object? body = null)
+    {
+        var response = body == null ? await client.PostAsync(url, null) : await client.PostAsJsonAsync(url, body);
+        return (response.StatusCode, response.Content.Headers.ContentLength == 0 ? null : await response.Content.ReadFromJsonAsync<JsonNode>());
+    }
+
+    private static async Task<JsonNode> Answer(HttpClient client, JsonNode asked, object? answer)
+    {
+        var (status, body) = await Post(client, $"/ui/workflow/run/{(string?)asked["run"]}", new { answer });
+        Assert.True(status == HttpStatusCode.OK, $"{status}: {body}");
+        return body!;
+    }
+
+    private static JsonNode Command(JsonNode menu, string name) => menu["items"]!.AsArray().Single(i => (string?)i!["name"] == name)!;
+
+    [Fact]
+    public async Task Workflow_AsksFirst_AndKeepsOnlyWhatItSaves()
+    {
+        var client = await Start();
+        var toolbar = $"/ui/menu/toolbar?entity=Contact&oid={_adaOid}";
+        Assert.False((bool)Command(await Get(client, toolbar), "deactivate")["available"]!);           // condition: Active
+        Assert.Equal(HttpStatusCode.Conflict, (await Post(client, $"/ui/workflow/Contact/deactivate?oid={_adaOid}")).Status);
+        await Save(client, $"/ui/form/Contact/{_adaOid}", new { Active = true });
+        var command = Command(await Get(client, toolbar), "deactivate");
+        Assert.Equal((true, "Sample.Base.Contact", true), ((bool)command["available"]!, (string?)command["run"]!["entity"], (bool)command["run"]!["forObject"]!));
+
+        var (_, asked) = await Post(client, $"/ui/workflow/Contact/deactivate?oid={_adaOid}");
+        Assert.Equal(("question", "Deactivate Ada? The home station is removed too.", "Yes"),
+            ((string?)asked!["ask"]!["kind"], (string?)asked["ask"]!["text"], (string?)asked["ask"]!["buttons"]!["yes"]));
+        Assert.True((bool)(await Answer(client, asked, false))["cancelled"]!);   // "no" ends it
+
+        (_, asked) = await Post(client, $"/ui/workflow/Contact/deactivate?oid={_adaOid}");
+        var told = await Answer(client, asked!, true);
+        Assert.Equal(("message", "Ada is not active any more."), ((string?)told["ask"]!["kind"], (string?)told["ask"]!["text"]));
+        var done = await Answer(client, told, null);
+        Assert.Equal((true, true), ((bool)done["done"]!, (bool)done["saved"]!));
+
+        var ada = await Get(client, $"/ui/form/Contact/{_adaOid}");
+        Assert.Equal((false, null), ((bool?)Feature(ada, "Active")["value"], Feature(ada, "HomeStation")["value"]));   // what Contact.Deactivate() did
+    }
+
+    [Fact]
+    public async Task Workflow_LetsTheUserChooseFromALookup()
+    {
+        var client = await Start();
+        var bob = (int)(await Get(client, "/ui/lookup/Contact?q=BO"))["items"]![0]!["oid"]!;
+
+        var (_, asked) = await Post(client, $"/ui/workflow/Contact/moveHome?oid={bob}");
+        Assert.Equal(("selectObject", "Sample.Product.Station", "withRegion"),
+            ((string?)asked!["ask"]!["kind"], (string?)asked["ask"]!["entity"], (string?)asked["ask"]!["lookup"]));
+        var (refused, problem) = await Post(client, $"/ui/workflow/run/{(string?)asked["run"]}", new { answer = _bareStationOid });
+        Assert.Equal((HttpStatusCode.BadRequest, $"Station {_bareStationOid} is not one of the choices."), (refused, (string?)problem!["detail"]));
+        var question = await Answer(client, asked, _stationOid);                                    // the run still waits
+        Assert.Equal("Move Bob to S1?", (string?)question["ask"]!["text"]);
+        Assert.True((bool)(await Answer(client, question, true))["saved"]!);
+
+        var moved = await Get(client, $"/ui/form/Contact/{bob}");
+        Assert.Equal(("S1", true), ((string?)Feature(moved, "HomeStation")["value"]!["text"], (bool?)Feature(moved, "Active")["value"]));
+    }
+
+    [Fact]
+    public async Task Workflow_ForNoObject_RunsStepsWrittenInCode_AndCanBeCancelled()
+    {
+        var client = await Start();
+        var command = Command((await Get(client, "/ui/menu/extras")), "countContacts");
+        Assert.Equal(("System.Object", false, true), ((string?)command["run"]!["entity"], (bool)command["run"]!["forObject"]!, (bool)command["available"]!));
+
+        var (_, asked) = await Post(client, "/ui/workflow/System.Object/countContacts");
+        Assert.Equal("There are 2 contacts.", (string?)asked!["ask"]!["text"]);
+
+        Assert.Equal(HttpStatusCode.NoContent, (await client.DeleteAsync($"/ui/workflow/run/{(string?)asked["run"]}")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await Post(client, $"/ui/workflow/run/{(string?)asked["run"]}", new { answer = (object?)null })).Status);
+        Assert.Equal(HttpStatusCode.NotFound, (await Post(client, "/ui/workflow/System.Object/nope")).Status);
+    }
+
+    [Fact]
+    public async Task Workflow_ThatFails_StopsWithoutSaving()
+    {
+        var client = await Start(FilesSource());
+        Edit("product.workflows.yaml", "- script: context.Deactivate()", "- script: context.Deactivate()\n              - script: 1 / (Name.Length - 3)");
+        Assert.Equal(HttpStatusCode.NoContent, (await client.PostAsync("/ui/reload", null)).StatusCode);
+        await Save(client, $"/ui/form/Contact/{_adaOid}", new { Active = true });
+
+        var (_, asked) = await Post(client, $"/ui/workflow/Contact/deactivate?oid={_adaOid}");
+        var (status, problem) = await Post(client, $"/ui/workflow/run/{(string?)asked!["run"]}", new { answer = true });
+
+        Assert.Equal((HttpStatusCode.BadRequest, "Workflow 'deactivate' stopped: Attempted to divide by zero."), (status, (string?)problem!["detail"]));
+        Assert.True((bool?)Feature(await Get(client, $"/ui/form/Contact/{_adaOid}"), "Active")["value"]);   // Deactivate() was not saved
+    }
+
+    [Fact]
+    public async Task Reload_RejectsAWorkflowThatDoesNotWork()
+    {
+        var client = await Start(FilesSource());
+        Edit("product.workflows.yaml", "script: context.Deactivate()", "script: context.Retire()");
+
+        var response = await client.PostAsync("/ui/reload", null);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Contains("Workflow 'deactivate' of 'Sample.Base.Contact', step 2: expression 'context.Retire()' does not work", await response.Content.ReadAsStringAsync());
     }
 
     // ── Lookups ───────────────────────────────────────────────────────────────
@@ -638,7 +743,8 @@ public sealed class UiTests : IAsyncLifetime
         foreach (var file in Directory.GetFiles(SampleDirectory(), "*.yaml"))
             File.Copy(file, Path.Combine(_files.FullName, Path.GetFileName(file)), overwrite: true);
         string In(string file) => Path.Combine(_files.FullName, file);
-        return UiSource.FromFiles("Product", [In("product.yaml"), In("base.yaml")], [In("base.ui.yaml"), In("product.ui.yaml")]);
+        return UiSource.FromFiles("Product", [In("product.yaml"), In("base.yaml")], [In("base.ui.yaml"), In("product.ui.yaml")],
+            [In("product.workflows.yaml")]);
     }
 
     private void Edit(string file, string from, string to)

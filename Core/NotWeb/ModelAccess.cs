@@ -44,6 +44,9 @@ internal sealed class ModelAccess
 
     public ClassInfo ClassOf(BusinessObject item) => _byType[item.GetType()];
 
+    /// <summary>The classes of the model.</summary>
+    public IEnumerable<Type> Types => _byType.Keys;
+
     /// <summary>Creates an object that the next commit saves.</summary>
     public BusinessObject Create(Type type) => (BusinessObject)_session.Broker.Create(type);
 

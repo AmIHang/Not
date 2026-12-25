@@ -6,3 +6,4 @@ export { api, setLanguage, ValidationError } from './api';
 export type * from './api';
 export { display } from './display';
 export { navigate, useRoute, href, type Route } from './route';
+export { useWorkflows } from './views/Workflow';
