@@ -10,6 +10,7 @@
 
   <ItemGroup>
     <NotLayer Include="product.yaml;base.yaml" />
+    <NotUi Include="base.ui.yaml;product.ui.yaml" />
     <ProjectReference Include="..\..\Core\NotEFCore\NotEFCore.csproj" />
   </ItemGroup>
 

@@ -1,3 +1,7 @@
+using System.Globalization;
+using YamlDotNet.Core;
+using YamlDotNet.Core.Events;
+using YamlDotNet.RepresentationModel;
 using YamlDotNet.Serialization;
 using YamlDotNet.Serialization.NamingConventions;
 
@@ -8,13 +12,113 @@ public static class LayerLoader
     // Unknown keys throw (YamlDotNet default), so typos in model files fail loudly.
     private static readonly IDeserializer Deserializer = new DeserializerBuilder()
         .WithNamingConvention(CamelCaseNamingConvention.Instance)
+        .WithNodeDeserializer(new UntypedScalars(), s => s.OnTop())
         .Build();
+
+    /// <summary>
+    /// Values without a declared type (open styles): a plain scalar becomes null, a boolean, a whole or a decimal
+    /// number when it reads as one; a quoted scalar stays text, so <c>mask: "000"</c> keeps its zeros.
+    /// </summary>
+    private sealed class UntypedScalars : INodeDeserializer
+    {
+        public bool Deserialize(IParser reader, Type expectedType, Func<IParser, Type, object?> nestedObjectDeserializer,
+            out object? value, ObjectDeserializer rootDeserializer)
+        {
+            value = null;
+            if (expectedType != typeof(object) || !reader.TryConsume<Scalar>(out var scalar))
+                return false;
+            var text = scalar.Value;
+            value = scalar.Style != ScalarStyle.Plain ? text
+                : text is "" or "~" or "null" ? null
+                : bool.TryParse(text, out var b) ? b
+                : long.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var n) ? n
+                : double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var d) ? d
+                : text;
+            return true;
+        }
+    }
 
     public static LayerDefinition Parse(string yaml)
         => Deserializer.Deserialize<LayerDefinition?>(yaml)
            ?? throw new ModelDefinitionException("Model file is empty.");
 
     public static LayerDefinition Load(string path) => Parse(File.ReadAllText(path));
+
+    /// <summary>A UI file; it belongs to no layer: the configured order of the UI files decides what overlays what.</summary>
+    public static UiDefinition ParseUi(string yaml) => Deserializer.Deserialize<UiDefinition?>(InlineStyles(yaml)) ?? new UiDefinition();
+
+    public static UiDefinition LoadUi(string path) => ParseUi(File.ReadAllText(path));
+
+    private static readonly (string Placed, string Styles)[] Placements =
+        [("columns", "columnStyles")];
+
+    /// <summary>
+    /// A column may carry its style inline: <c>columns: [Name, { name: Phone, style: { width: 120 } }]</c> is read as
+    /// <c>columns: [Name, Phone]</c> plus <c>columnStyles: { Phone: { width: 120 } }</c>, so merging only knows names;
+    /// <c>columnStyles</c> itself is not written in files. A lookup's <c>filterFeatures</c> are elements of their own:
+    /// a plain name there is read as <c>{ name: ... }</c>.
+    /// </summary>
+    private static string InlineStyles(string yaml)
+    {
+        var stream = new YamlStream();
+        stream.Load(new StringReader(yaml));
+        if (stream.Documents is not [{ RootNode: YamlMappingNode ui }])
+            return yaml;
+
+        var changed = false;
+        Walk(ui);
+        if (!changed)
+            return yaml; // untouched files keep their own line numbers in errors
+        var text = new StringWriter();
+        stream.Save(text, assignAnchors: false);
+        return text.ToString();
+
+        void Walk(YamlNode node)
+        {
+            if (node is YamlSequenceNode sequence)
+                foreach (var child in sequence)
+                    Walk(child);
+            if (node is not YamlMappingNode map)
+                return;
+            foreach (var (placed, styles) in Placements)
+            {
+                if (map.Children.TryGetValue(styles, out var given))
+                    throw new ModelDefinitionException(
+                        $"Line {given.Start.Line}: set a feature's style where it is placed: {placed}: [{{ name: <feature>, style: {{ ... }} }}].");
+                if (map.Children.TryGetValue(placed, out var entries) && entries is YamlSequenceNode list)
+                    Inline(map, list, styles);
+            }
+            if (map.Children.TryGetValue("filterFeatures", out var filters) && filters is YamlSequenceNode filterList)
+                for (var i = 0; i < filterList.Children.Count; i++)
+                    if (filterList.Children[i] is YamlScalarNode name)
+                    {
+                        filterList.Children[i] = new YamlMappingNode(new YamlScalarNode("name"), new YamlScalarNode(name.Value));
+                        changed = true;
+                    }
+            foreach (var child in map.Children.Values.ToList())
+                Walk(child);
+        }
+
+        void Inline(YamlMappingNode owner, YamlSequenceNode list, string stylesKey)
+        {
+            for (var i = 0; i < list.Children.Count; i++)
+            {
+                if (list.Children[i] is not YamlMappingNode entry)
+                    continue;
+                var at = $"Line {entry.Start.Line}";
+                if (!entry.Children.TryGetValue("name", out var f) || f is not YamlScalarNode { Value: { Length: > 0 } field }
+                    || entry.Children.Keys.Any(k => k.ToString() is not ("name" or "style")))
+                    throw new ModelDefinitionException($"{at}: a placed feature is a name or {{ name: <feature>, style: {{ ... }} }}.");
+                list.Children[i] = new YamlScalarNode(field);
+                changed = true;
+                if (!entry.Children.TryGetValue("style", out var style))
+                    continue;
+                if (!owner.Children.TryGetValue(stylesKey, out var byField))
+                    owner.Children[stylesKey] = byField = new YamlMappingNode();
+                ((YamlMappingNode)byField).Children[field] = style; // a field placed twice: the later style wins
+            }
+        }
+    }
 }
 
 public class ModelDefinitionException(string message) : Exception(message);

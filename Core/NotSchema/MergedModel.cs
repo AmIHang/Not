@@ -9,6 +9,8 @@ public class MergedModel
     public required IReadOnlyList<ModelInterface> Interfaces { get; init; }
     public required IReadOnlyList<ModelClass> Classes { get; init; }
     public required IReadOnlyList<ModelAssociation> Associations { get; init; }
+    /// <summary>UI of all layers merged, with an entry (defaults filled in) for every class.</summary>
+    public required UiDefinition Ui { get; init; }
 
     public ModelClass GetClass(string name) => Classes.Single(c => c.Name == name);
 }

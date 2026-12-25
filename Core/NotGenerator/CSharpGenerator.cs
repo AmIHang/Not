@@ -1,4 +1,5 @@
 using System.Text;
+using System.Text.Json;
 using Not.Schema;
 
 namespace Not.Generator;
@@ -63,10 +64,17 @@ public static class CSharpGenerator
         sb.Append($"        protected override global::System.Collections.Generic.IEnumerable<{Model}.Metadata.ClassInfo> GetClassInfos()\n        {{\n");
         foreach (var c in model.Classes)
             sb.Append($"            yield return {TypeName(classes, c.Name)}.ClassInfo;\n");
-        sb.Append("        }\n    }\n}\n");
+        sb.Append("        }\n    }\n\n");
+
+        // The merged UI travels as JSON, so the model assembly needs no UI dependency.
+        sb.Append($"    public static class {UiName(top)}\n    {{\n");
+        sb.Append($"        public const string Json = @\"{JsonSerializer.Serialize(model.Ui).Replace("\"", "\"\"")}\";\n");
+        sb.Append("    }\n}\n");
 
         return sb.ToString();
     }
+
+    public static string UiName(string topLayer) => topLayer + "Ui";
 
     private sealed class ClassMembers
     {

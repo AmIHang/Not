@@ -1,0 +1,568 @@
+using System.Globalization;
+using System.Net;
+using System.Net.Http.Json;
+using System.Text.Json.Nodes;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.DependencyInjection;
+using Not.Core.EF;
+using Not.Core.Persistence;
+using Not.Sqlite.Persistence;
+using Not.Web;
+using Sample.Base;
+using Sample.Product;
+using Xunit;
+
+namespace Not.Core.Tests;
+
+/// <summary>Drives the UI endpoints over the generated sample model and its UI declaration.</summary>
+public sealed class UiTests : IAsyncLifetime
+{
+    private readonly SqliteMemoryDatabase _db = new();
+    private readonly List<WebApplication> _apps = [];
+    private readonly DirectoryInfo _files = Directory.CreateTempSubdirectory();
+    private int _stationOid, _bareStationOid, _adaOid;
+
+    public Task InitializeAsync() => Task.CompletedTask;
+
+    public async Task DisposeAsync()
+    {
+        foreach (var app in _apps)
+            await app.DisposeAsync();
+        _db.Dispose();
+        _files.Delete(recursive: true);
+    }
+
+    /// <summary>Starts a server over the shared database, serving <paramref name="source"/> (default: the compiled UI).</summary>
+    private async Task<HttpClient> Start(UiSource? source = null)
+    {
+        var builder = WebApplication.CreateBuilder();
+        builder.WebHost.UseTestServer();
+        builder.Services.AddNotFramework<ProductModel>(o => _db.Configure(o));
+        builder.Services.AddNotUi(source ?? UiSource.FromJson(ProductUi.Json))
+            .AddLookupFilter<Station>("WithRegion", stations => stations.Where(s => s.Region != null));
+        var app = builder.Build();
+        app.UseRequestLocalization(o => o.AddSupportedUICultures("en", "de").SetDefaultCulture("en"));
+        app.MapNotUi();
+        await app.StartAsync();
+        _apps.Add(app);
+
+        if (_apps.Count == 1)
+            Seed(app);
+        return app.GetTestClient();
+    }
+
+    private UiRepository Repository => _apps[0].Services.GetRequiredService<UiRepository>();
+
+    private void Seed(WebApplication app)
+    {
+        using var session = app.Services.GetRequiredService<ISessionFactory>().Create();
+        ((Session)session)._dbc.Database.EnsureCreated();
+        var region = session.Broker.Create<Region>();
+        region.Name = "North";
+        var station = session.Broker.Create<Station>();
+        station.Code = "S1";
+        station.Region = region;
+        var bare = session.Broker.Create<Station>();
+        bare.Code = "S2";
+        var ada = session.Broker.Create<Contact>();
+        ada.Name = "Ada";
+        ada.Phone = "123";
+        ada.HomeStation = station;
+        var bob = session.Broker.Create<Contact>();
+        bob.Name = "Bob";
+        bob.Phone = "456";
+        session.Commit();
+        (_stationOid, _bareStationOid, _adaOid) = (station.OID, bare.OID, ada.OID);
+    }
+
+    private static async Task<JsonNode> Get(HttpClient client, string url, string language = "en")
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, url);
+        request.Headers.AcceptLanguage.ParseAdd(language);
+        var response = await client.SendAsync(request);
+        Assert.True(response.StatusCode == HttpStatusCode.OK, $"{response.StatusCode}: {await response.Content.ReadAsStringAsync()}");
+        return (await response.Content.ReadFromJsonAsync<JsonNode>())!;
+    }
+
+    private static IEnumerable<JsonNode> AllFeatures(JsonNode items)
+        => items.AsArray().SelectMany(i => (string?)i!["kind"] == "feature" ? [i] : AllFeatures(i["items"]!));
+
+    private static JsonNode Feature(JsonNode form, string name) => AllFeatures(form["items"]!).First(f => (string?)f["name"] == name);
+
+    private static IEnumerable<string?> Names(JsonNode array, string key = "name") => array.AsArray().Select(n => (string?)n![key]);
+
+    private static JsonNode Item(JsonNode array, string name) => array.AsArray().First(n => (string?)n!["name"] == name)!;
+
+    private static async Task<(HttpStatusCode, JsonNode?)> Save(HttpClient client, string url, object values)
+    {
+        var response = await client.PostAsJsonAsync(url, values);
+        return (response.StatusCode, await response.Content.ReadFromJsonAsync<JsonNode>());
+    }
+
+    // ── Menus ─────────────────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task MainMenu_HasGroupsCommandsAndReferencedMenusFromAllLayers()
+    {
+        var client = await Start();
+
+        var items = (await Get(client, "/ui/menu/main", "de"))["items"]!;
+
+        Assert.Equal(["Stammdaten", "Neu"], Names(items, "title"));
+        var masterData = items[0]!;
+        Assert.Equal(["Kontakte", "Bahnhöfe", "Region"], Names(masterData["items"]!, "title"));  // default: the plural of the entity
+        Assert.Equal(("database", "person"), ((string?)masterData["icon"], (string?)masterData["items"]![0]!["icon"]));
+        Assert.Equal("Ctrl+K", (string?)masterData["items"]![0]!["shortcut"]);      // a later file changed only this of the command
+        var open = masterData["items"]![0]!["open"]!;
+        Assert.Equal(("Contact", "complete", "default"), ((string?)open["list"], (string?)open["name"], (string?)open["lookup"]));
+        var create = items[1]!["items"]!;
+        Assert.Equal(["newStation", "newContact", "shortContacts"], Names(create));   // the referenced menu's commands in place, by priority
+        var newContact = Item(create, "newContact");
+        Assert.Equal(("Neuer Kontakt", "Ctrl+N"), ((string?)newContact["title"], (string?)newContact["shortcut"]));
+        Assert.Equal(("Contact", "add", "new"), ((string?)newContact["open"]!["form"], (string?)newContact["open"]!["name"], (string?)newContact["open"]!["oid"]));
+        Assert.Equal("Kontakte (kurz)", (string?)Item(create, "shortContacts")["title"]);
+    }
+
+    [Fact]
+    public async Task EntityMenu_IsFoundByEntity()
+    {
+        var client = await Start();
+
+        var toolbar = await Get(client, "/ui/menu/toolbar?entity=Contact");
+
+        Assert.Equal(("Sample.Base.Contact", "New contact"), ((string?)toolbar["entity"], (string?)toolbar["items"]![0]!["title"]));
+        var main = await Get(client, "/ui/menu/main?entity=Contact");                     // the entity has none: System.Object's
+        Assert.Equal("System.Object", (string?)main["entity"]);
+        Assert.Equal("System.Object", (string?)(await Get(client, "/ui/menu/main?entity=System.Object"))["entity"]);
+    }
+
+    [Theory]
+    [InlineData("/ui/menu/nope")]
+    [InlineData("/ui/menu/toolbar")]                  // only the entity has one
+    [InlineData("/ui/menu/main?entity=Nope")]
+    [InlineData("/ui/menu/nope?entity=Contact")]
+    public async Task UnknownMenu_IsNotFound(string url)
+        => Assert.Equal(HttpStatusCode.NotFound, (await (await Start()).GetAsync(url)).StatusCode);
+
+    // ── Lists ─────────────────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task CompleteList_HasColumnsOrderAndReferencesAsText()
+    {
+        var client = await Start();
+
+        var list = await Get(client, "/ui/list/Contact", "de");
+
+        Assert.Equal(("complete", "Kontakte", 2, true), ((string?)list["list"], (string?)list["title"], (int)list["total"]!, (bool)list["searchable"]!));
+        Assert.Equal(["Name", "Telefon", "Heimatbahnhof"], Names(list["columns"]!, "title"));
+        Assert.Equal(("reference", "lookup"), ((string?)list["columns"]![2]!["type"], (string?)list["columns"]![2]!["gui"]));
+        Assert.Equal(["Ada", "Bob"], Names(list["rows"]!, "text"));   // orderBy: Name
+        var ada = list["rows"]![0]!;
+        Assert.Equal(("123", "S1"), ((string?)ada["values"]!["Phone"], (string?)ada["values"]!["HomeStation"]!["text"]));
+    }
+
+    [Fact]
+    public async Task List_SearchesSortsAndPages()
+    {
+        var client = await Start();
+
+        Assert.Equal(["Bob"], Names((await Get(client, "/ui/list/Contact?q=45"))["rows"]!, "text"));     // Phone, text filter of the default lookup
+        Assert.Equal(["Bob", "Ada"], Names((await Get(client, "/ui/list/Contact?orderBy=Name desc"))["rows"]!, "text"));
+        var page = await Get(client, "/ui/list/Contact?skip=1&take=1");
+        Assert.Equal((2, "Bob"), ((int)page["total"]!, (string?)Assert.Single(page["rows"]!.AsArray())!["text"]));
+    }
+
+    [Fact]
+    public async Task NamedList_HasItsOwnColumnsAndStyle()
+    {
+        var client = await Start();
+
+        var list = await Get(client, "/ui/list/Contact?list=short");
+
+        Assert.Equal(["Name", "Phone"], Names(list["columns"]!));
+        Assert.Equal((false, 10, "Phone"), ((bool)list["sortable"]!, (int)list["pageSize"]!, (string?)list["groupBy"]![0]));
+        Assert.Equal(["Ada", "Bob"], Names(list["rows"]!, "text"));   // grouped by Phone: 123 before 456
+    }
+
+    [Fact]
+    public async Task List_ColumnsCarryFeatureAndColumnStyles()
+    {
+        var client = await Start();
+
+        var phone = (await Get(client, "/ui/list/Contact"))["columns"]![1]!;
+
+        Assert.Equal(("+00 000 0000", 120, "phone"), ((string?)phone["style"]!["mask"], (int)phone["style"]!["width"]!, (string?)phone["gui"]));
+    }
+
+    [Fact]
+    public async Task ControlSource_ComesFromTheNearestLevel()
+    {
+        var client = await Start();
+
+        var complete = (await Get(client, "/ui/list/Contact"))["columns"]!;
+        var shortList = (await Get(client, "/ui/list/Contact?list=short"))["columns"]!;
+
+        string? Source(JsonNode column) => (string?)column["style"]!["control-source"];
+        Assert.Equal(("TextBox", "Name"), (Source(complete[0]!), (string?)complete[0]!["title"]));   // the type's (System.String), not its title
+        Assert.Equal("PhoneBox", Source(complete[1]!));                                                // the feature's
+        Assert.Equal("StationPicker", Source(complete[2]!));                                           // the referenced entity's
+        Assert.Equal("Label", Source(shortList[1]!));                                                  // the column's
+    }
+
+    [Theory]
+    [InlineData("/ui/list/Contact?list=short&orderBy=Name")]           // not sortable
+    [InlineData("/ui/list/Contact?orderBy=HomeStation")]               // references cannot be sorted by
+    [InlineData("/ui/list/Contact?orderBy=Nope")]
+    [InlineData("/ui/list/Contact?take=0")]
+    [InlineData("/ui/list/Contact?lookup=search&f.Phone=1")]           // not a filter feature of the lookup
+    [InlineData("/ui/list/Contact?lookup=search&f.HomeStation=x")]     // no OID
+    [InlineData("/ui/lookup/Contact?f.Name=x")]                        // the default lookup has no filter features
+    [InlineData("/ui/lookup/Station?lookup=withRegion&take=0")]
+    public async Task InvalidRequests_AreRejected(string url)
+        => Assert.Equal(HttpStatusCode.BadRequest, (await (await Start()).GetAsync(url)).StatusCode);
+
+    // ── Forms ─────────────────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task Form_MixesFeaturesSectionsTilesAndTabsInOrder()
+    {
+        var client = await Start();
+
+        var form = await Get(client, $"/ui/form/Contact/{_adaOid}", "de");
+
+        Assert.Equal(("default", "Kontakt", "Ada", "blue"), ((string?)form["form"], (string?)form["title"], (string?)form["text"], (string?)form["entityStyle"]!["accent"]));
+        var items = form["items"]!;
+        Assert.Equal(["feature", "section", "tabs"], Names(items, "kind"));
+        var name = items[0]!;
+        Assert.Equal((true, 80, "Ada", "text", 200), ((bool)name["required"]!, (int)name["maxLength"]!, (string?)name["value"], (string?)name["gui"], (int)name["style"]!["width"]!));
+        var general = items[1]!;
+        Assert.Equal(("general", "Allgemein"), ((string?)general["name"], (string?)general["title"]));
+        var phone = general["items"]![0]!;
+        Assert.Equal(("+00 000 0000", "left", "phone"),   // feature style + placement style, custom control
+            ((string?)phone["style"]!["mask"], (string?)phone["style"]!["title-placement"], (string?)phone["gui"]));
+        var location = items[2]!["items"]![0]!;
+        Assert.Equal(("section", "Heimatbahnhof"), ((string?)location["kind"], (string?)location["title"]));   // title: { ref: HomeStation }
+        var tiles = location["items"]!;
+        Assert.Equal(["tile", "tile"], Names(tiles, "kind"));
+        var summary = tiles[1]!["items"]![0]!;
+        Assert.Equal(("add", true), ((string?)summary["ref"], (bool)summary["style"]!["readOnly"]!));
+        Assert.Equal(["Name", "Phone"], AllFeatures(summary["items"]!).Select(f => (string?)f["name"]));   // the "add" form's items, shown here
+        var home = Feature(form, "HomeStation");
+        Assert.Equal(("Station", "S1"), ((string?)home["target"], (string?)home["value"]!["text"]));
+    }
+
+    [Fact]
+    public async Task NewForm_UsesInitialValuesAndCreatesNothing()
+    {
+        var client = await Start();
+
+        var contact = await Get(client, "/ui/form/Contact/new?form=add");
+        Assert.Equal(("add", null), ((string?)contact["form"], (int?)contact["oid"]));
+        Assert.Equal(["Name", "Phone"], AllFeatures(contact["items"]!).Select(f => (string?)f["name"]));
+
+        Assert.Equal("NEW", (string?)Feature(await Get(client, "/ui/form/Station/new"), "Code")["value"]);
+        Assert.Equal(2, (int)(await Get(client, "/ui/list/Station"))["total"]!);
+    }
+
+    [Fact]
+    public async Task Form_DefaultsToTheDefaultForm()
+    {
+        var client = await Start();
+
+        Assert.Equal("default", (string?)(await Get(client, "/ui/form/Contact/new"))["form"]);
+        Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync($"/ui/form/Contact/{_adaOid}?form=nope")).StatusCode);
+    }
+
+    [Fact]
+    public async Task Save_CreatesWithOneFormAndUpdatesWithAnother()
+    {
+        var client = await Start();
+
+        var (created, form) = await Save(client, "/ui/form/Contact/new?form=add", new { name = "Cy", phone = "9" });
+        Assert.Equal(HttpStatusCode.Created, created);
+        var oid = (int)form!["oid"]!;
+
+        var (updated, _) = await Save(client, $"/ui/form/Contact/{oid}", new { HomeStation = _stationOid });
+        Assert.Equal(HttpStatusCode.OK, updated);
+
+        var saved = await Get(client, $"/ui/form/Contact/{oid}");
+        Assert.Equal(("Cy", "9", "S1"),
+            ((string?)Feature(saved, "Name")["value"], (string?)Feature(saved, "Phone")["value"], (string?)Feature(saved, "HomeStation")["value"]!["text"]));
+    }
+
+    [Theory]
+    [InlineData("""{ "Name": "" }""", "Name", "Required.")]
+    [InlineData("""{ "Name": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx" }""", "Name", "At most 80 characters.")]
+    [InlineData("""{ "Nope": 1 }""", "Nope", "Not a feature of this form.")]
+    [InlineData("""{ "HomeStation": 999 }""", "HomeStation", "Station 999 does not exist.")]
+    public async Task Save_ReturnsErrorsPerFeature(string body, string feature, string error)
+    {
+        var client = await Start();
+
+        var response = await client.PostAsync($"/ui/form/Contact/{_adaOid}",
+            new StringContent(body, System.Text.Encoding.UTF8, "application/json"));
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Equal(error, (string?)(await response.Content.ReadFromJsonAsync<JsonNode>())!["errors"]![feature]![0]);
+    }
+
+    [Fact]
+    public async Task Save_RefusesReferencesOutsideTheFeaturesLookupFilter()
+    {
+        var client = await Start();
+
+        var (status, problem) = await Save(client, $"/ui/form/Contact/{_adaOid}", new { HomeStation = _bareStationOid });
+
+        Assert.Equal(HttpStatusCode.BadRequest, status);
+        Assert.Equal($"Station {_bareStationOid} is not one of the choices.", (string?)problem!["errors"]!["HomeStation"]![0]);
+    }
+
+    [Fact]
+    public async Task EditAdd_AllowsEditingOnlyWhileNew()
+    {
+        var client = await Start();
+
+        Assert.False((bool)Feature(await Get(client, "/ui/form/Station/new"), "Code")["readOnly"]!);
+        Assert.True((bool)Feature(await Get(client, $"/ui/form/Station/{_stationOid}"), "Code")["readOnly"]!);
+        var (status, problem) = await Save(client, $"/ui/form/Station/{_stationOid}", new { Code = "X" });
+        Assert.Equal((HttpStatusCode.BadRequest, "This feature is read-only."), (status, (string?)problem!["errors"]!["Code"]![0]));
+    }
+
+    [Fact]
+    public async Task Delete_RemovesTheObject()
+    {
+        var client = await Start();
+
+        var bob = (await Get(client, "/ui/lookup/Contact?q=BO"))["items"]![0]!;
+        Assert.Equal(HttpStatusCode.NoContent, (await client.DeleteAsync($"/ui/form/Contact/{(int)bob["oid"]!}")).StatusCode);
+        Assert.Equal(1, (int)(await Get(client, "/ui/list/Contact"))["total"]!);
+    }
+
+    // ── Lookups ───────────────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task Lookup_SearchesSeveralFeaturesIgnoringCaseAndShowsItsList()
+    {
+        var client = await Start();
+
+        var byName = await Get(client, "/ui/lookup/Contact?q=AD");
+        var byPhone = await Get(client, "/ui/lookup/Contact?q=456");
+
+        Assert.Equal(("choices", "Phone"), ((string?)byName["list"], Names(byName["columns"]!).Single()));
+        Assert.Equal(("Ada", "123"), ((string?)Assert.Single(byName["items"]!.AsArray())!["text"], (string?)byName["items"]![0]!["values"]!["Phone"]));
+        Assert.Equal("Bob", (string?)Assert.Single(byPhone["items"]!.AsArray())!["text"]);
+    }
+
+    [Fact]
+    public async Task List_IsSearchedAndFilteredByALookup()
+    {
+        var client = await Start();
+
+        var open = Item((await Get(client, "/ui/menu/extras"))["items"]!, "shortContacts")["open"]!;
+        Assert.Equal(("short", "search"), ((string?)open["name"], (string?)open["lookup"]));
+        Assert.Empty((await Get(client, "/ui/list/Contact?list=short&lookup=search&q=AD"))["rows"]!.AsArray());   // Name is not searched
+        var byPhone = await Get(client, "/ui/list/Contact?list=short&lookup=search&q=12");
+        Assert.Equal(["Ada"], Names(byPhone["rows"]!, "text"));
+        Assert.Equal("search", (string?)byPhone["lookup"]);
+    }
+
+    [Fact]
+    public async Task List_IsFilteredByTheLookupsFilterFeatures()
+    {
+        var client = await Start();
+
+        var all = await Get(client, "/ui/list/Contact?lookup=search");
+        Assert.Equal(["Name", "HomeStation"], Names(all["filters"]!));
+        Assert.Equal(("reference", 200), ((string?)all["filters"]![1]!["type"], (int)all["filters"]![1]!["style"]!["width"]!));
+        Assert.Equal(["Bob"], Names((await Get(client, "/ui/list/Contact?lookup=search&f.Name=OB"))["rows"]!, "text"));            // contains, ignoring case
+        Assert.Equal(["Ada"], Names((await Get(client, $"/ui/list/Contact?lookup=search&f.HomeStation={_stationOid}"))["rows"]!, "text"));
+        Assert.Empty((await Get(client, $"/ui/list/Contact?lookup=search&f.HomeStation={_stationOid}&f.Name=bob"))["rows"]!.AsArray()); // all must match
+        Assert.Equal(2, (int)(await Get(client, "/ui/list/Contact?lookup=search&f.Name="))["total"]!);                                  // empty: not filtered
+        Assert.Equal(["Bob"], Names((await Get(client, "/ui/lookup/Contact?lookup=search&f.Name=b"))["items"]!, "text"));
+    }
+
+    [Fact]
+    public async Task ReferenceFeature_ChoosesWithItsOwnLookupAndList()
+    {
+        var client = await Start();
+
+        var choices = await Get(client, "/ui/lookup/Contact/HomeStation");
+
+        Assert.Equal(("Contact.HomeStation", "complete"), ((string?)choices["lookup"], (string?)choices["list"]));
+        Assert.Equal(["Code", "Region"], Names(choices["columns"]!));
+        Assert.Equal(["S1"], Names(choices["items"]!, "text"));                                          // the feature's filter
+        Assert.Equal(["S1"], Names((await Get(client, "/ui/lookup/Contact/HomeStation?q=s1"))["items"]!, "text"));   // text filter of Station's default lookup
+    }
+
+    [Fact]
+    public async Task FilterFeature_HasItsOwnGuiAndChoices()
+    {
+        var client = await Start();
+
+        var filter = (await Get(client, "/ui/list/Contact?lookup=search"))["filters"]![1]!;
+        Assert.Equal(("HomeStation", "dropdown", false), ((string?)filter["name"], (string?)filter["gui"], (bool)filter["readOnly"]!));
+
+        var choices = await Get(client, "/ui/lookup/Contact/HomeStation?lookup=search");
+        Assert.Equal(["S1"], Names(choices["items"]!, "text"));                                     // its own lookup's filter
+        Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/ui/lookup/Contact/Phone?lookup=search")).StatusCode);   // no filter feature
+    }
+
+    [Fact]
+    public async Task ValueFeature_ChoosesFromItems()
+    {
+        var client = await Start();
+
+        Assert.Equal(["North", "South", "East", "West"], Names((await Get(client, "/ui/lookup/Region/Name"))["items"]!, "value"));
+        var region = (int)(await Get(client, "/ui/list/Region"))["rows"]![0]!["oid"]!;
+        var (status, problem) = await Save(client, $"/ui/form/Region/{region}", new { Name = "Nowhere" });
+        Assert.Equal((HttpStatusCode.BadRequest, "'Nowhere' is not one of the choices."), (status, (string?)problem!["errors"]!["Name"]![0]));
+        Assert.Equal(HttpStatusCode.OK, (await Save(client, $"/ui/form/Region/{region}", new { Name = "South" })).Item1);
+    }
+
+    [Fact]
+    public async Task NamedLookup_AppliesItsFilterAndList()
+    {
+        var client = await Start();
+
+        var all = await Get(client, "/ui/lookup/Station");
+        Assert.Equal("short", (string?)all["list"]);
+        Assert.Equal(["S1", "S2"], Names(all["items"]!, "text"));
+        var filtered = await Get(client, "/ui/lookup/Station?lookup=withRegion");
+        Assert.Equal(("S1", "North"), ((string?)Assert.Single(filtered["items"]!.AsArray())!["text"], (string?)filtered["items"]![0]!["values"]!["Region"]!["text"]));
+    }
+
+    [Theory]
+    [InlineData("/ui/list/Nope")]
+    [InlineData("/ui/list/Contact?list=nope")]
+    [InlineData("/ui/list/Contact?lookup=nope")]
+    [InlineData("/ui/lookup/Contact?lookup=nope")]
+    [InlineData("/ui/lookup/Station?list=nope")]
+    [InlineData("/ui/lookup/Contact/Nope")]
+    [InlineData("/ui/lookup/Contact/Phone")]             // not a reference
+    [InlineData("/ui/form/Contact/999")]
+    [InlineData("/ui/form/Contact/abc")]
+    public async Task Unknown_IsNotFound(string url)
+        => Assert.Equal(HttpStatusCode.NotFound, (await (await Start()).GetAsync(url)).StatusCode);
+
+    // ── Repository for C# code ────────────────────────────────────────────────
+
+    private static T InCulture<T>(string culture, Func<T> read)
+    {
+        var previous = CultureInfo.CurrentUICulture;
+        CultureInfo.CurrentUICulture = new CultureInfo(culture);
+        try { return read(); }
+        finally { CultureInfo.CurrentUICulture = previous; }
+    }
+
+    [Fact]
+    public async Task Repository_GivesTitlesTextsAndFeaturesToCode()
+    {
+        await Start();
+        var ui = Repository;
+
+        Assert.Equal(("Bahnhof", "Kontakte", "Telefon", "Name"),
+            InCulture("de", () => (ui.GetTitle<Station>(), ui.GetPlural<Contact>(), ui.GetTitle(Contact.PhoneInfo), ui.GetTitle(Contact.NameInfo))));
+        Assert.Equal(("Station", "Phone", "Region"), InCulture("en", () => (ui.GetTitle<Station>(), ui.GetTitle(Contact.PhoneInfo), ui.GetPlural<Region>())));
+        Assert.Equal("Bahnhof S1 ist geschlossen.", InCulture("de", () => string.Format(ui.GetText<Station>("Closed"), "S1")));
+        Assert.Throws<KeyNotFoundException>(() => ui.GetText<Station>("Nope"));
+        Assert.Equal("fallback", ui.GetTextOrDefault(typeof(Station), "Nope", "fallback"));
+        Assert.Equal(("WithRegion", "complete"), (ui.GetFeature(Contact.HomeStationInfo).Lookup!.Filter, ui.GetStyle(Contact.HomeStationInfo)["list"]));
+    }
+
+    [Fact]
+    public async Task Repository_GivesDisplayTextsAndIsReachableFromTheSession()
+    {
+        await Start();
+        using var session = _apps[0].Services.GetRequiredService<ISessionFactory>().Create();
+        var ui = session.GetRequiredService<UiRepository>();
+        var ada = session.Query<Contact>().Single(c => c.Name == "Ada");
+
+        Assert.Equal("Ada", ui.GetDisplayText(ada));
+        Assert.Equal("S1", ui.GetDisplayText(ada, Contact.HomeStationInfo));   // loads the reference
+        Assert.Same(Repository, ui);
+    }
+
+    // ── Reload ────────────────────────────────────────────────────────────────
+
+    private static string SampleDirectory()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (!File.Exists(Path.Combine(dir.FullName, "NotFramework.slnx")))
+            dir = dir.Parent!;
+        return Path.Combine(dir.FullName, "Tests", "NotFramework.Sample.Model");
+    }
+
+    /// <summary>Copies the sample's layer files, so a test can change them.</summary>
+    private UiSource FilesSource()
+    {
+        foreach (var file in Directory.GetFiles(SampleDirectory(), "*.yaml"))
+            File.Copy(file, Path.Combine(_files.FullName, Path.GetFileName(file)), overwrite: true);
+        string In(string file) => Path.Combine(_files.FullName, file);
+        return UiSource.FromFiles("Product", [In("product.yaml"), In("base.yaml")], [In("base.ui.yaml"), In("product.ui.yaml")]);
+    }
+
+    private void Edit(string file, string from, string to)
+    {
+        var path = Path.Combine(_files.FullName, file);
+        var text = File.ReadAllText(path);
+        Assert.Contains(from, text);
+        File.WriteAllText(path, text.Replace(from, to));
+    }
+
+    [Fact]
+    public async Task Reload_ShowsChangedUiWithoutRestart()
+    {
+        var client = await Start(FilesSource());
+        Edit("product.ui.yaml", "de: Telefon", "de: Handy");
+
+        Assert.Equal(HttpStatusCode.NoContent, (await client.PostAsync("/ui/reload", null)).StatusCode);
+
+        Assert.Contains("Handy", Names((await Get(client, "/ui/list/Contact", "de"))["columns"]!, "title"));
+        Assert.Equal("Handy", InCulture("de", () => Repository.GetTitle(Contact.PhoneInfo)));
+    }
+
+    [Fact]
+    public async Task Reload_KeepsTheCurrentUiWhenTheNewOneIsInvalid()
+    {
+        var client = await Start(FilesSource());
+        Edit("product.ui.yaml", "{ width: 120 } }, HomeStation]", "{ width: 120 } }, Nope]");
+
+        var response = await client.PostAsync("/ui/reload", null);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Contains("'Nope' is no property", await response.Content.ReadAsStringAsync());
+        Assert.Equal(3, (await Get(client, "/ui/list/Contact"))["columns"]!.AsArray().Count);
+    }
+
+    [Fact]
+    public async Task Reload_RejectsUiThatNeedsAModelChange()
+    {
+        var client = await Start(FilesSource());
+        // The files gain a property the compiled model does not have yet; the UI must not use it before a rebuild.
+        Edit("product.yaml", "      - { id: 1, name: Phone, type: string }", "      - { id: 1, name: Phone, type: string }\n      - { id: 2, name: Email, type: string }");
+        Edit("product.ui.yaml", "{ width: 120 } }, HomeStation]", "{ width: 120 } }, HomeStation, Email]");
+
+        var response = await client.PostAsync("/ui/reload", null);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Contains("compiled model has no member 'Email'", await response.Content.ReadAsStringAsync());
+    }
+
+    [Fact]
+    public async Task Reload_RejectsUnregisteredLookupFilter()
+    {
+        var client = await Start(FilesSource());
+        Edit("product.ui.yaml", "filter: WithRegion", "filter: Nope");
+
+        var response = await client.PostAsync("/ui/reload", null);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Contains("filter 'Nope' is registered", await response.Content.ReadAsStringAsync());
+    }
+
+    [Fact]
+    public async Task Reload_IsNotPossibleForTheCompiledUi()
+        => Assert.Equal(HttpStatusCode.Conflict, (await (await Start()).PostAsync("/ui/reload", null)).StatusCode);
+}

@@ -1,0 +1,44 @@
+# UI of the Base layer. Kept apart from base.yaml, so UI changes need no model change; the project file sets the
+# order the UI files are loaded in (each overlays the ones before it).
+packages:
+  System:
+    entities:
+      # Global things: every entity derives from System.Object.
+      Object:
+        menus:
+          main:
+            items:
+              - group:
+                  name: masterData
+                  title: { "": Master data, de: Stammdaten }
+                  icon: database
+                  items:
+                    - command: { name: contacts, workflowType: View, workflowEntity: Contact, icon: person }
+  Sample.Base:
+    entities:
+      Contact:
+        style:
+          title: { "": Contact, de: Kontakt }
+          text: Name
+          accent: blue
+        texts:
+          Plural: { "": Contacts, de: Kontakte }
+        features:
+          Name: { style: { title: Name, width: 200 } }
+        lists:
+          complete:
+            columns: [Name]
+            orderBy: [Name]
+        forms:
+          default:
+            items:
+              - feature: Name
+        lookups:
+          default:
+            textFilter: [Name]
+
+# An entity can also be named in full instead of within its package.
+entities:
+  # What every text feature starts from.
+  System.String:
+    style: { control-source: TextBox, title: Text }

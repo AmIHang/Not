@@ -159,8 +159,19 @@ public class SchemaTests
         => Assert.Contains("depends on itself", MergeError("name: A\ndependsOn: [B]", "name: B\ndependsOn: [A]"));
 
     [Fact]
-    public void Merge_DuplicateLayer()
-        => Assert.Contains("defined twice", MergeError("name: A", "name: A"));
+    public void Merge_LayerSplitOverFiles_IsCombined()
+    {
+        var model = LayerLoader.Parse("name: A\nnamespace: N\ncidPrefix: 9\nclasses: [{ cid: 1, name: X }]");
+        var more = LayerLoader.Parse("name: A\nclasses: [{ cid: 2, name: Y }]");
+
+        var merged = ModelMerger.Merge([model, more], "A");
+
+        Assert.Equal(("N", "N"), (merged.GetClass("X").Namespace, merged.GetClass("Y").Namespace));
+    }
+
+    [Fact]
+    public void Merge_LayerFilesWithDifferentNamespaces()
+        => Assert.Contains("different namespaces", MergeError("name: A\nnamespace: N1", "name: A\nnamespace: N2"));
 
     [Fact]
     public void Merge_FullCidCombinesLayerPrefixAndLocalCid()

@@ -1,0 +1,124 @@
+# UI of the Product layer: adds its entities and menus and extends the Contact UI of the Base layer.
+packages:
+  System:
+    entities:
+      Object:
+        menus:
+          main:
+            items:
+              - group:
+                  name: masterData
+                  items:
+                    # Changes only the shortcut of the Base layer's command.
+                    - command: { name: contacts, shortcut: Ctrl+K }
+                    - command: { name: stations, workflowType: View, workflowEntity: Station }
+                    - command: { name: regions, workflowType: View, workflowEntity: Region }
+              - group:
+                  name: create
+                  title: { "": New, de: Neu }
+                  items:
+                    - command:
+                        name: newContact
+                        title: { ref: Sample.Base.Contact/New }
+                        shortcut: Ctrl+N
+                        workflowType: Add
+                        workflowEntity: Contact
+                        style: { form-name: add }
+                    - reference: { name: more, menu: extras }
+          extras:
+            items:
+              - command:
+                  name: shortContacts
+                  title: { "": Contacts (short), de: Kontakte (kurz) }
+                  workflowType: View
+                  workflowEntity: Contact
+                  style: { list: short, lookup: search }
+              - command: { name: newStation, workflowType: Add, workflowEntity: Station, priority: 1 }
+  Sample.Base:
+    entities:
+      Contact:
+        texts:
+          New: { "": New contact, de: Neuer Kontakt }
+        features:
+          Phone: { gui: phone, style: { title: { "": Phone, de: Telefon }, mask: "+00 000 0000", control-source: PhoneBox } }
+          HomeStation:
+            style: { title: { "": Home station, de: Heimatbahnhof }, list: complete }
+            lookup: { filter: WithRegion }
+        lists:
+          # Replaces the Base layer's list as a whole.
+          complete:
+            columns: [Name, { name: Phone, style: { width: 120 } }, HomeStation]
+            orderBy: [Name]
+          short:
+            style: { sortable: false, list-page-length: 10 }
+            columns: [Name, { name: Phone, style: { control-source: Label } }]
+            groupBy: [Phone]
+          choices:
+            columns: [Phone]
+            orderBy: [Name]
+        forms:
+          default:
+            items:
+              - feature: Name
+              - section:
+                  name: general
+                  style: { title: { "": General, de: Allgemein } }
+                  items:
+                    - { feature: Phone, style: { title-placement: left } }
+              - tabs:
+                  name: details
+                  items:
+                    - section:
+                        name: location
+                        style: { title: { ref: HomeStation } }
+                        items:
+                          - tile: { name: station, items: [{ feature: HomeStation }] }
+                          - tile:
+                              name: summary
+                              items:
+                                - section: { ref: add, style: { readOnly: true } }
+          add:
+            items:
+              - feature: Name
+              - feature: Phone
+        lookups:
+          default:
+            overlay: true
+            textFilter: [Name, Phone]
+            style: { list: choices }
+          search:
+            textFilter: [Phone]
+            filterFeatures:
+              - Name
+              - name: HomeStation
+                gui: dropdown
+                style: { width: 200 }
+                lookup: { filter: WithRegion }
+        menus:
+          toolbar:
+            items:
+              - command: { name: newContact, title: { ref: Contact/New }, workflowType: Add, workflowEntity: Contact }
+  Sample.Product:
+    entities:
+      Station:
+        style:
+          title: { "": Station, de: Bahnhof }
+          text: Code
+          control-source: StationPicker
+        texts:
+          Plural: { "": Stations, de: Bahnhöfe }
+          Closed: { "": "Station {0} is closed.", de: "Bahnhof {0} ist geschlossen." }
+        features:
+          Code: { edit: add, style: { title: { "": Code, de: Kürzel }, initial-value: NEW } }
+        lists:
+          choices:
+            columns: [Region]
+            orderBy: [Code]
+        lookups:
+          withRegion:
+            filter: WithRegion
+            textFilter: [Code]
+            style: { list: choices }
+      Region:
+        features:
+          Name: { lookup: { items: [North, South, East, West] } }

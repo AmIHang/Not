@@ -2,14 +2,18 @@ namespace Not.Schema;
 
 public static class ModelMerger
 {
-    /// <summary>Merges <paramref name="top"/> and all layers it depends on (transitively) into one model.</summary>
-    public static MergedModel Merge(IEnumerable<LayerDefinition> layers, string top)
+    /// <summary>
+    /// Merges <paramref name="top"/> and all layers it depends on (transitively) into one model.
+    /// A layer may be split over several files; files with the same layer name are combined. <paramref name="ui"/>
+    /// are the UI files in their configured load order.
+    /// </summary>
+    public static MergedModel Merge(IEnumerable<LayerDefinition> layers, string top, IEnumerable<UiDefinition>? ui = null)
     {
         var byName = new Dictionary<string, LayerDefinition>();
         foreach (var layer in layers)
         {
             Require(layer.Name != "", "A layer has no name.");
-            Require(byName.TryAdd(layer.Name, layer), $"Layer '{layer.Name}' is defined twice.");
+            byName[layer.Name] = byName.TryGetValue(layer.Name, out var other) ? Combine(other, layer) : layer;
         }
 
         var order = new List<LayerDefinition>();
@@ -73,13 +77,34 @@ public static class ModelMerger
             CheckBase(c, classes);
         MoveRedeclaredPropertiesToBase(classes, navigations);
 
+        var classList = classes.Values.ToList();
         return new MergedModel
         {
             Layers = order.Select(l => l.Name).ToList(),
             Namespace = order[^1].Namespace,
             Interfaces = interfaces.Values.ToList(),
-            Classes = classes.Values.ToList(),
+            Classes = classList,
             Associations = associations,
+            Ui = UiMerger.Merge(ui ?? [], classList, associations),
+        };
+    }
+
+    private static LayerDefinition Combine(LayerDefinition a, LayerDefinition b)
+    {
+        Require(a.Namespace == "" || b.Namespace == "" || a.Namespace == b.Namespace,
+            $"Layer '{a.Name}': its files declare different namespaces.");
+        Require(a.CidPrefix == 0 || b.CidPrefix == 0 || a.CidPrefix == b.CidPrefix,
+            $"Layer '{a.Name}': its files declare different cidPrefixes.");
+        return new LayerDefinition
+        {
+            Name = a.Name,
+            Namespace = a.Namespace != "" ? a.Namespace : b.Namespace,
+            CidPrefix = a.CidPrefix != 0 ? a.CidPrefix : b.CidPrefix,
+            DependsOn = [.. a.DependsOn.Union(b.DependsOn)],
+            Interfaces = [.. a.Interfaces, .. b.Interfaces],
+            Classes = [.. a.Classes, .. b.Classes],
+            Extensions = [.. a.Extensions, .. b.Extensions],
+            Associations = [.. a.Associations, .. b.Associations],
         };
     }
 

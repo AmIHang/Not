@@ -1,0 +1,678 @@
+using System.Text.Json;
+
+namespace Not.Schema;
+
+/// <summary>
+/// Overlays the UI declarations of all layers, applies entity inheritance, fills in defaults, resolves text
+/// references and checks the result against the model.
+/// </summary>
+internal static class UiMerger
+{
+    private enum MemberKind { Text, LocalizedText, Scalar, Reference, Collection }
+
+    private static readonly string[] EditModes = ["none", "add"];
+    private static readonly string[] WorkflowTypes = ["View", "Add"];
+
+    /// <summary>Merges the UI files, in their configured order, over the model.</summary>
+    public static UiDefinition Merge(IEnumerable<UiDefinition> files, IReadOnlyList<ModelClass> classes,
+        IReadOnlyList<ModelAssociation> associations)
+    {
+        var declared = new UiDefinition();
+        foreach (var file in files)
+            Overlay(declared, file);
+
+        var byName = classes.ToDictionary(c => c.Name);
+        var modelPackages = classes.Select(c => c.Namespace).ToHashSet();
+        var declarations = new Dictionary<string, UiEntityDefinition>();
+        var external = new List<UiEntityDefinition>();
+        foreach (var (package, definition) in declared.Packages)
+            foreach (var (name, entity) in definition.Entities)
+            {
+                if (byName.TryGetValue(name, out var c))
+                {
+                    Require(c.Namespace == package, $"The UI declares entity '{name}' in package '{package}', but it lives in '{c.Namespace}'.");
+                    declarations[name] = entity;
+                    continue;
+                }
+                // Not a model class: a type of the platform (System.Object) or of code; the server checks it exists.
+                Require(!modelPackages.Contains(package), $"The UI declares unknown entity '{package}.{name}'.");
+                (entity.Name, entity.Package) = (name, package);
+                external.Add(entity);
+            }
+
+        // Base entities first: a derived entity starts from its base entity's finished UI.
+        var merged = new Dictionary<string, UiEntityDefinition>();
+        var generated = new Dictionary<string, HashSet<string>>();
+        var membersOf = new Dictionary<string, Dictionary<string, MemberKind>>();
+        foreach (var c in classes.OrderBy(c => Depth(c, byName)))
+        {
+            var ui = c.Definition.Base == null
+                ? new UiEntityDefinition()
+                : Inherit(merged[c.Definition.Base], generated[c.Definition.Base]);
+            (ui.Name, ui.Package) = (c.Name, c.Namespace);
+            if (declarations.TryGetValue(c.Name, out var declaration))
+                OverlayEntity(ui, declaration);
+            membersOf[c.Name] = Members(c, byName, associations);
+            generated[c.Name] = Complete(ui, membersOf[c.Name]);
+            merged[c.Name] = ui;
+        }
+
+        var result = new UiDefinition();
+        foreach (var entity in classes.Select(c => merged[c.Name]).Concat(external))
+        {
+            if (!result.Packages.TryGetValue(entity.Package, out var package))
+                result.Packages[entity.Package] = package = new UiPackageDefinition();
+            package.Entities[entity.Name] = entity;
+        }
+        var all = result.AllEntities().ToList();
+        new TextResolver(all).ResolveAll();
+
+        (UiEntityDefinition, Dictionary<string, MemberKind>)? Targets(string entity, string feature)
+            => byName.TryGetValue(entity, out var c) && TargetOf(c, feature, byName, associations) is { } t ? (merged[t], membersOf[t]) : null;
+        foreach (var c in classes)
+            Check(merged[c.Name], membersOf[c.Name], Targets);
+        foreach (var entity in external)
+            Check(entity, null, Targets);
+        var menus = new MenuResolver(all, merged);
+        foreach (var entity in all)
+            CheckMenus(entity, menus);
+        return result;
+    }
+
+    /// <summary>Overlays the UI file <paramref name="file"/> onto <paramref name="target"/>.</summary>
+    private static void Overlay(UiDefinition target, UiDefinition file)
+    {
+        var entities = file.Packages.SelectMany(p => p.Value.Entities.Select(e => (Package: p.Key, Name: e.Key, Ui: e.Value)))
+            .Concat(file.Entities.Select(e =>
+            {
+                var dot = e.Key.LastIndexOf('.');
+                Require(dot > 0, $"Entity '{e.Key}' needs its full name (Namespace.Name) outside a package.");
+                return (Package: e.Key[..dot], Name: e.Key[(dot + 1)..], Ui: e.Value);
+            }));
+        foreach (var (package, name, ui) in entities)
+        {
+            if (!target.Packages.TryGetValue(package, out var existing))
+                target.Packages[package] = existing = new UiPackageDefinition();
+            if (!existing.Entities.TryGetValue(name, out var current))
+                existing.Entities[name] = current = new UiEntityDefinition();
+            OverlayEntity(current, ui);
+        }
+    }
+
+    private static int Depth(ModelClass c, Dictionary<string, ModelClass> classes)
+        => c.Definition.Base == null ? 0 : 1 + Depth(classes[c.Definition.Base], classes);
+
+    /// <summary>The class a reference of <paramref name="c"/> (or one of its base classes) points to.</summary>
+    private static string? TargetOf(ModelClass c, string reference, Dictionary<string, ModelClass> classes,
+        IReadOnlyList<ModelAssociation> associations)
+    {
+        for (var x = c; x != null; x = x.Definition.Base == null ? null : classes[x.Definition.Base])
+            foreach (var a in associations)
+            {
+                if (a.Source.Class == x.Name && a.Source.Property == reference) return a.Target.Class;
+                if (a.Target.Class == x.Name && a.Target.Property == reference) return a.Source.Class;
+            }
+        return null;
+    }
+
+    // ── Overlay ───────────────────────────────────────────────────────────────
+
+    private static void OverlayEntity(UiEntityDefinition target, UiEntityDefinition ui)
+    {
+        Style(target.Style, ui.Style);
+        foreach (var (name, text) in ui.Texts)
+            if (text == null) target.Texts.Remove(name);
+            else target.Texts[name] = Text(target.Texts.GetValueOrDefault(name), text);
+        foreach (var (name, feature) in ui.Features)
+            OverlayFeature(target.Features.TryGetValue(name, out var f) ? f : target.Features[name] = new UiFeatureDefinition(), feature);
+        foreach (var (name, list) in ui.Lists)
+            target.Lists[name] = Copy(list);
+        foreach (var (name, form) in ui.Forms)
+            target.Forms[name] = Copy(form);
+        foreach (var (name, lookup) in ui.Lookups)
+            target.Lookups[name] = OverlayLookup(target.Lookups.GetValueOrDefault(name), lookup);
+        foreach (var (name, menu) in ui.Menus)
+            OverlayMenu(target.Menus, name, menu);
+    }
+
+    private static void OverlayFeature(UiFeatureDefinition target, UiFeatureDefinition feature)
+    {
+        target.Gui = feature.Gui ?? target.Gui;
+        target.Edit = feature.Edit ?? target.Edit;
+        Style(target.Style, feature.Style);
+        if (feature.Lookup != null)
+            target.Lookup = OverlayLookup(target.Lookup, feature.Lookup);
+    }
+
+    /// <summary>A lookup replaces the current one, or overlays it if it says so (lists in it are replaced as a whole).</summary>
+    private static UiLookupDefinition OverlayLookup(UiLookupDefinition? current, UiLookupDefinition lookup)
+    {
+        if (current == null || !lookup.Overlay)
+            return Normalized(Copy(lookup));
+        var added = Normalized(Copy(lookup));
+        Style(current.Style, added.Style);
+        current.Filter = added.Filter ?? current.Filter;
+        current.TextFilter = added.TextFilter ?? current.TextFilter;
+        current.FilterFeatures = added.FilterFeatures ?? current.FilterFeatures;
+        current.Items = added.Items ?? current.Items;
+        current.OrderBy = added.OrderBy ?? current.OrderBy;
+        return current;
+
+        static UiLookupDefinition Normalized(UiLookupDefinition l)
+        {
+            l.Overlay = false;
+            l.Style = NormalizedStyle(l.Style);
+            foreach (var feature in l.FilterFeatures ?? [])
+            {
+                feature.Style = NormalizedStyle(feature.Style);
+                if (feature.Lookup != null)
+                    feature.Lookup = Normalized(feature.Lookup);
+            }
+            return l;
+        }
+
+        static Dictionary<string, object?> NormalizedStyle(Dictionary<string, object?> style)
+        {
+            var result = new Dictionary<string, object?>();
+            Style(result, style);
+            return result;
+        }
+    }
+
+    private static void OverlayMenu(Dictionary<string, UiMenuDefinition> menus, string name, UiMenuDefinition menu)
+    {
+        if (!menus.TryGetValue(name, out var current) || !menu.Merge)
+            menus[name] = current = new UiMenuDefinition();
+        Style(current.Style, menu.Style);
+        OverlayItems(current.Items, menu.Items);
+    }
+
+    private static string NameOf(UiMenuItem item) => item.Group?.Name ?? item.Command?.Name ?? item.Reference?.Name ?? "";
+
+    private static string KindOf(UiMenuItem item) => item.Group != null ? "group" : item.Command != null ? "command" : "reference";
+
+    /// <summary>
+    /// Matches items by name: a group or command is overlaid (only what is set changes), a reference is replaced,
+    /// an item with a new name is added at the end.
+    /// </summary>
+    private static void OverlayItems(List<UiMenuItem> target, List<UiMenuItem> items)
+    {
+        var names = new HashSet<string>();
+        foreach (var item in items)
+        {
+            Require(new object?[] { item.Group, item.Command, item.Reference }.Count(x => x != null) == 1,
+                "A menu item is exactly one of group, command or reference.");
+            var name = NameOf(item);
+            Require(name != "", $"A menu {KindOf(item)} has no name.");
+            Require(names.Add(name), $"Menu item '{name}' is declared twice in the same place.");
+
+            var index = target.FindIndex(t => NameOf(t) == name);
+            if (index < 0)
+                target.Add(item.Reference != null ? Copy(item) : new UiMenuItem
+                {
+                    Group = item.Group == null ? null : new UiMenuGroup { Name = name },
+                    Command = item.Command == null ? null : new UiMenuCommand { Name = name },
+                });
+            else
+                Require(KindOf(target[index]) == KindOf(item), $"Menu item '{name}' is a {KindOf(target[index])} and cannot become a {KindOf(item)}.");
+            var existing = target[index < 0 ? ^1 : index];
+
+            if (item.Group is { } group)
+            {
+                existing.Group!.Title = group.Title == null ? existing.Group.Title : Text(existing.Group.Title, group.Title);
+                existing.Group.Icon = group.Icon ?? existing.Group.Icon;
+                Style(existing.Group.Style, group.Style);
+                OverlayItems(existing.Group.Items, group.Items);
+            }
+            else if (item.Command is { } command)
+            {
+                var c = existing.Command!;
+                c.Title = command.Title == null ? c.Title : Text(c.Title, command.Title);
+                c.Icon = command.Icon ?? c.Icon;
+                c.Shortcut = command.Shortcut ?? c.Shortcut;
+                c.Priority = command.Priority ?? c.Priority;
+                c.WorkflowType = command.WorkflowType ?? c.WorkflowType;
+                c.WorkflowEntity = command.WorkflowEntity ?? c.WorkflowEntity;
+                Style(c.Style, command.Style);
+            }
+            else if (index >= 0)
+                target[index] = Copy(item);
+        }
+    }
+
+    /// <summary>Overlays style keys; text keys per culture. A key set to null (~) is removed.</summary>
+    private static void Style(Dictionary<string, object?> target, Dictionary<string, object?> added)
+    {
+        foreach (var (key, value) in added)
+            if (value == null) target.Remove(key);
+            else target[key] = UiStyles.TextKeys.Contains(key) ? Text(target.GetValueOrDefault(key), value) : Normalize(value);
+    }
+
+    /// <summary>Overlays a text per culture; a plain text is the fallback (""), a reference replaces the text.</summary>
+    private static object Text(object? current, object added)
+    {
+        var texts = Normalize(added) is IDictionary<string, object?> map ? map : new Dictionary<string, object?> { [""] = added.ToString() };
+        if (current is not Dictionary<string, object?> old || old.ContainsKey(TextResolver.RefKey) || texts.ContainsKey(TextResolver.RefKey))
+            return new Dictionary<string, object?>(texts);
+        var result = new Dictionary<string, object?>(old);
+        foreach (var (culture, text) in texts)
+            result[culture] = text;
+        return result;
+    }
+
+    /// <summary>YAML gives object-keyed maps; turn them into JSON-friendly values (scalars are typed when loading).</summary>
+    private static object? Normalize(object? value) => value switch
+    {
+        IDictionary<object, object?> map => map.ToDictionary(kv => kv.Key.ToString()!, kv => Normalize(kv.Value)),
+        IDictionary<string, object?> map => map.ToDictionary(kv => kv.Key, kv => Normalize(kv.Value)),
+        string s => s,
+        IEnumerable<object?> list => list.Select(Normalize).ToList(),
+        _ => value,
+    };
+
+    /// <summary>A deep copy, so later overlays never change a declaration of another layer or entity.</summary>
+    private static T Copy<T>(T value) => JsonSerializer.Deserialize<T>(JsonSerializer.Serialize(value), UiJson.Options)!;
+
+    // ── Inheritance and defaults ──────────────────────────────────────────────
+
+    /// <summary>A derived entity's start: everything of the base entity but its title, description, plural and generated defaults.</summary>
+    private static UiEntityDefinition Inherit(UiEntityDefinition b, HashSet<string> generated)
+    {
+        var ui = Copy(b);
+        ui.Style.Remove(UiStyles.Title);
+        ui.Style.Remove(UiStyles.Description);
+        ui.Texts.Remove(UiNames.Plural);
+        foreach (var key in generated)
+            switch (key.Split('/'))
+            {
+                case ["lists", var name]: ui.Lists.Remove(name); break;
+                case ["forms", var name]: ui.Forms.Remove(name); break;
+                case ["lookups", var name]: ui.Lookups.Remove(name); break;
+            }
+        return ui;
+    }
+
+    /// <summary>
+    /// Defaults: the class name as title (and plural), a string property as text, a "complete" list with every
+    /// property and reference, a "short" list with the text, a "default" form with every property and reference
+    /// and a "default" lookup searching the text. Returns what was generated.
+    /// </summary>
+    private static HashSet<string> Complete(UiEntityDefinition ui, Dictionary<string, MemberKind> members)
+    {
+        if (!ui.Style.ContainsKey(UiStyles.Title))
+            ui.Style[UiStyles.Title] = new Dictionary<string, object?> { [""] = ui.Name };
+        if (!ui.Texts.ContainsKey(UiNames.Plural))
+            ui.Texts[UiNames.Plural] = Copy(ui.Style[UiStyles.Title]);
+        if (!ui.Style.ContainsKey(UiStyles.Text)
+            && members.FirstOrDefault(m => m.Value is MemberKind.Text or MemberKind.LocalizedText).Key is { } text)
+            ui.Style[UiStyles.Text] = text;
+        var textFeature = ui.Style.GetValueOrDefault(UiStyles.Text) as string;
+
+        var generated = new HashSet<string>();
+        var features = members.Where(m => m.Value != MemberKind.Collection).Select(m => m.Key).ToList();
+        if (ui.Lists.TryAdd(UiNames.CompleteList, new UiListDefinition { Columns = features }))
+            generated.Add($"lists/{UiNames.CompleteList}");
+        if (ui.Lists.TryAdd(UiNames.ShortList, new UiListDefinition { Columns = textFeature == null ? [] : [textFeature] }))
+            generated.Add($"lists/{UiNames.ShortList}");
+        if (ui.Forms.TryAdd(UiNames.DefaultForm, new UiFormDefinition { Items = [.. features.Select(f => new UiFormItem { Feature = f })] }))
+            generated.Add($"forms/{UiNames.DefaultForm}");
+        var searchable = textFeature != null && members.GetValueOrDefault(textFeature) == MemberKind.Text;
+        if (ui.Lookups.TryAdd(UiNames.DefaultLookup, new UiLookupDefinition { TextFilter = searchable ? [textFeature!] : [] }))
+            generated.Add($"lookups/{UiNames.DefaultLookup}");
+        return generated;
+    }
+
+    // ── Checks ────────────────────────────────────────────────────────────────
+
+    /// <summary>
+    /// Checks an entity. <paramref name="members"/> is null for entities that are no model classes: their members
+    /// are only known at runtime, where the server checks them.
+    /// </summary>
+    private static void Check(UiEntityDefinition ui, Dictionary<string, MemberKind>? members, Targets targetOf)
+    {
+        var where = $"UI of '{ui.FullName}'";
+        var text = ui.Style.GetValueOrDefault(UiStyles.Text);
+        Require(members == null || text == null || (text is string t && members.GetValueOrDefault(t) is MemberKind.Text or MemberKind.LocalizedText),
+            $"{where}: text '{text}' must be a string property.");
+
+        foreach (var (name, feature) in ui.Features)
+        {
+            var at = $"{where}, feature '{name}'";
+            Require(members == null || members.ContainsKey(name), $"{at}: no such property or reference.");
+            Require(feature.Edit == null || EditModes.Contains(feature.Edit), $"{at}: unknown edit '{feature.Edit}' (use {string.Join(" or ", EditModes)}).");
+            CheckChoices(ui, name, feature.Lookup, feature.Style, members, targetOf, at);
+        }
+        foreach (var (name, list) in ui.Lists)
+        {
+            var at = $"{where}, list '{name}'";
+            Features(list.Columns, members, at);
+            Order(list.GroupBy, members, at);
+            Order(list.OrderBy, members, at);
+            Require(list.Style.GetValueOrDefault(UiStyles.PageLength) is null or (long and > 0L and <= 1000L),
+                $"{at}: {UiStyles.PageLength} must be a number between 1 and 1000.");
+        }
+        foreach (var (name, form) in ui.Forms)
+        {
+            CheckItems(form.Items, ui, members, "section", $"{where}, form '{name}'");
+            CheckRefs(ui, name, [], $"{where}, form '{name}'");
+        }
+        foreach (var (name, lookup) in ui.Lookups)
+            CheckLookup(lookup, ui, members, targetOf, $"{where}, lookup '{name}'");
+    }
+
+    /// <summary>The target entity (and its members) a reference feature of an entity points to, or null.</summary>
+    private delegate (UiEntityDefinition Ui, Dictionary<string, MemberKind> Members)? Targets(string entity, string feature);
+
+    /// <summary>
+    /// How a feature (or filter feature) of <paramref name="ui"/> offers its values: a reference chooses objects with a
+    /// lookup of its target and a list (style <c>list</c>); a value feature may only have a lookup with fixed items.
+    /// </summary>
+    private static void CheckChoices(UiEntityDefinition ui, string feature, UiLookupDefinition? lookup, Dictionary<string, object?> style,
+        Dictionary<string, MemberKind>? members, Targets targetOf, string where)
+    {
+        var list = style.GetValueOrDefault(UiStyles.List);
+        if (members == null || (lookup == null && list == null))
+            return;
+        if (members.GetValueOrDefault(feature) != MemberKind.Reference)
+        {
+            Require(lookup is { Items: not null, TextFilter: null, FilterFeatures: null, Filter: null } && list == null && lookup.Style.Count == 0,
+                $"{where}: only references have a lookup or a list of choices; a value feature\x27s lookup has items only.");
+            return;
+        }
+        var (target, targetMembers) = targetOf(ui.Name, feature)!.Value;
+        Require(list == null || target.Lists.ContainsKey(list.ToString()!), $"{where}: '{target.Name}' has no list '{list}'.");
+        Require(lookup?.Items == null, $"{where}: a reference chooses objects, not items.");
+        if (lookup != null)
+            CheckLookup(lookup, target, targetMembers, targetOf, $"{where}, lookup");
+    }
+
+    private static void CheckLookup(UiLookupDefinition lookup, UiEntityDefinition ui, Dictionary<string, MemberKind>? members, Targets targetOf, string where)
+    {
+        var list = lookup.Style.GetValueOrDefault(UiStyles.List);
+        Require(list == null || ui.Lists.ContainsKey(list.ToString()!), $"{where}: '{ui.Name}' has no list '{list}' to show the choices.");
+        var names = new HashSet<string>();
+        foreach (var feature in lookup.FilterFeatures ?? [])
+        {
+            var at = $"{where}, filter feature '{feature.Name}'";
+            Require(names.Add(feature.Name), $"{at}: is there twice.");
+            Features([feature.Name], members, where);
+            Require(members == null || members[feature.Name] != MemberKind.LocalizedText, $"{where}: cannot filter by the localized string '{feature.Name}'.");
+            CheckChoices(ui, feature.Name, feature.Lookup, feature.Style, members, targetOf, at);
+        }
+        if (members == null)
+            return;
+        foreach (var field in lookup.TextFilter ?? [])
+            Require(members.GetValueOrDefault(field, MemberKind.Collection) == MemberKind.Text,
+                $"{where}: text filter feature '{field}' must be a (not localized) string property of '{ui.Name}'.");
+        Order(lookup.OrderBy, members, where);
+    }
+
+    /// <summary>Checks the items of a section ("section"), a tile ("tile") or tabs ("tabs").</summary>
+    private static void CheckItems(List<UiFormItem> items, UiEntityDefinition ui, Dictionary<string, MemberKind>? members, string container, string where)
+    {
+        foreach (var item in items)
+        {
+            var kinds = new (string Kind, object? Value)[] { ("feature", item.Feature), ("section", item.Section), ("tile", item.Tile), ("tabs", item.Tabs) }
+                .Where(k => k.Value != null).Select(k => k.Kind).ToList();
+            Require(kinds.Count == 1, $"{where}: a form item is exactly one of feature, section, tile or tabs.");
+            var kind = kinds[0];
+            var allowed = container switch { "tile" => ["feature", "section"], "tabs" => ["section"], _ => new[] { "feature", "section", "tile", "tabs" } };
+            Require(allowed.Contains(kind), $"{where}: a {container} cannot contain a {kind}.");
+            if (item.Feature != null)
+            {
+                Features([item.Feature], members, where);
+                Require(item.Edit == null || EditModes.Contains(item.Edit), $"{where}, feature '{item.Feature}': unknown edit '{item.Edit}'.");
+                continue;
+            }
+            var part = (item.Section ?? item.Tile ?? item.Tabs)!;
+            var at = $"{where}, {kind}{(part.Name == null ? "" : $" '{part.Name}'")}";
+            if (part.Ref != null)
+            {
+                Require(kind == "section", $"{at}: only a section shows another form.");
+                Require(ui.Forms.ContainsKey(part.Ref), $"{at}: there is no form '{part.Ref}' to show.");
+                Require(part.Items.Count == 0, $"{at}: a section that shows another form has no items of its own.");
+            }
+            CheckItems(part.Items, ui, members, kind, at);
+        }
+    }
+
+    /// <summary>A form must not show itself through its sections' references, directly or indirectly.</summary>
+    private static void CheckRefs(UiEntityDefinition ui, string form, List<string> path, string where)
+    {
+        Require(!path.Contains(form), $"{where}: the forms show each other in a circle ({string.Join(" -> ", path.Append(form))}).");
+        foreach (var target in Refs(ui.Forms[form].Items))
+            CheckRefs(ui, target, [.. path, form], where);
+    }
+
+    private static IEnumerable<string> Refs(IEnumerable<UiFormItem> items)
+        => items.Select(i => i.Section ?? i.Tile ?? i.Tabs).OfType<UiFormPart>()
+            .SelectMany(p => (p.Ref == null ? [] : new[] { p.Ref }).Concat(Refs(p.Items)));
+
+    private static void CheckMenus(UiEntityDefinition owner, MenuResolver menus)
+    {
+        foreach (var (name, menu) in owner.Menus)
+        {
+            var where = $"UI of '{owner.FullName}', menu '{name}'";
+            CheckMenuItems(menu.Items, owner, menus, where);
+            CheckReferences(menus, owner, name, [], where);
+        }
+    }
+
+    private static void CheckMenuItems(List<UiMenuItem> items, UiEntityDefinition owner, MenuResolver menus, string where)
+    {
+        foreach (var item in items)
+        {
+            if (item.Group is { } group)
+            {
+                Require(group.Name != "", $"{where}: a group has no name.");
+                CheckMenuItems(group.Items, owner, menus, $"{where}, group '{group.Name}'");
+            }
+            if (item.Command is { } command)
+            {
+                var at = $"{where}, command '{command.Name}'";
+                Require(command.Name != "", $"{where}: a command has no name.");
+                Require(WorkflowTypes.Contains(command.WorkflowType), $"{at}: workflowType must be {string.Join(" or ", WorkflowTypes)}.");
+                Require(command.WorkflowEntity != null && menus.Models.ContainsKey(command.WorkflowEntity), $"{at}: unknown workflowEntity '{command.WorkflowEntity}'.");
+                var ui = menus.Models[command.WorkflowEntity!];
+                foreach (var (key, names) in new (string, IEnumerable<string>)[] { (UiStyles.List, ui.Lists.Keys), (UiStyles.Lookup, ui.Lookups.Keys), (UiStyles.FormName, ui.Forms.Keys) })
+                    if (command.Style.GetValueOrDefault(key) is { } name)
+                        Require(names.Contains(name.ToString()), $"{at}: '{ui.Name}' has no {key.Replace("-name", "")} '{name}'.");
+            }
+            if (item.Reference is { } reference)
+            {
+                var target = reference.Entity == null ? owner : menus.Entity(reference.Entity);
+                Require(target != null, $"{where}: unknown entity '{reference.Entity}'.");
+                Require(menus.Find(target!, reference.Menu) != null, $"{where}: there is no menu '{reference.Menu}' of '{target!.FullName}' to show.");
+            }
+        }
+    }
+
+    private static void CheckReferences(MenuResolver menus, UiEntityDefinition owner, string name, List<string> path, string where)
+    {
+        var (menuOwner, menu) = menus.Find(owner, name)!.Value;
+        var key = $"{menuOwner.FullName}/{name}";
+        Require(!path.Contains(key), $"{where}: the menus show each other in a circle ({string.Join(" -> ", path.Append(key))}).");
+        foreach (var reference in References(menu.Items))
+            CheckReferences(menus, reference.Entity == null ? owner : menus.Entity(reference.Entity)!, reference.Menu, [.. path, key], where);
+    }
+
+    private static IEnumerable<UiMenuReference> References(IEnumerable<UiMenuItem> items)
+        => items.SelectMany(i => i.Reference != null ? [i.Reference] : References(i.Group?.Items ?? []));
+
+    /// <summary>Finds menus as the server does: of the entity, else of its base entities, else of System.Object.</summary>
+    private sealed class MenuResolver(List<UiEntityDefinition> all, Dictionary<string, UiEntityDefinition> models)
+    {
+        public Dictionary<string, UiEntityDefinition> Models { get; } = models;
+
+        /// <summary>A model entity by name, or any entity by its full name.</summary>
+        public UiEntityDefinition? Entity(string name) => Models.GetValueOrDefault(name) ?? all.FirstOrDefault(e => e.FullName == name);
+
+        public (UiEntityDefinition Owner, UiMenuDefinition Menu)? Find(UiEntityDefinition owner, string name)
+        {
+            // A model entity holds its base entities' menus already (inherited when merging).
+            if (owner.Menus.TryGetValue(name, out var menu))
+                return (owner, menu);
+            var root = Entity($"{UiNames.RootPackage}.{UiNames.RootEntity}");
+            return root != null && root.Menus.TryGetValue(name, out menu) ? (root, menu) : null;
+        }
+    }
+
+    private static void Features(IEnumerable<string> features, Dictionary<string, MemberKind>? members, string where)
+    {
+        foreach (var feature in features)
+        {
+            if (members == null)
+                return;
+            Require(members.TryGetValue(feature, out var kind), $"{where}: '{feature}' is no property or reference of the entity.");
+            Require(kind != MemberKind.Collection, $"{where}: '{feature}' is a collection and cannot be shown here.");
+        }
+    }
+
+    private static void Order(List<string>? orderBy, Dictionary<string, MemberKind>? members, string where)
+    {
+        foreach (var entry in orderBy ?? [])
+        {
+            if (members == null)
+                return;
+            var (field, _) = UiNames.ParseOrder(entry);
+            Require(members.GetValueOrDefault(field, MemberKind.Collection) is MemberKind.Text or MemberKind.Scalar,
+                $"{where}: cannot order by '{entry}'; use a property, optionally followed by ' desc'.");
+        }
+    }
+
+    /// <summary>Properties and navigations of a class including inherited ones, base class first.</summary>
+    private static Dictionary<string, MemberKind> Members(ModelClass c, Dictionary<string, ModelClass> classes,
+        IReadOnlyList<ModelAssociation> associations)
+    {
+        var chain = new List<ModelClass>();
+        for (var x = c; x != null; x = x.Definition.Base == null ? null : classes[x.Definition.Base])
+            chain.Insert(0, x);
+
+        var members = new Dictionary<string, MemberKind>();
+        foreach (var level in chain)
+        {
+            foreach (var p in level.Properties)
+                members[p.Definition.Name] = p.Definition.Type switch
+                {
+                    PropertyType.String => MemberKind.Text,
+                    PropertyType.LocalizedString => MemberKind.LocalizedText,
+                    _ => MemberKind.Scalar,
+                };
+            foreach (var end in associations.SelectMany(a => new[] { a.Source, a.Target }).Where(e => e.Class == level.Name))
+                members[end.Property] = end.Multiplicity == Multiplicity.Many ? MemberKind.Collection : MemberKind.Reference;
+        }
+        return members;
+    }
+
+    private static void Require(bool condition, string message)
+    {
+        if (!condition) throw new ModelDefinitionException(message);
+    }
+
+    // ── Text references ───────────────────────────────────────────────────────
+
+    /// <summary>Replaces every <c>{ ref: ... }</c> text with the texts it points to, following chains of references.</summary>
+    private sealed class TextResolver(List<UiEntityDefinition> entities)
+    {
+        public const string RefKey = "ref";
+
+        public void ResolveAll()
+        {
+            foreach (var e in entities)
+            {
+                foreach (var menu in e.Menus.Values)
+                    ResolveItems(menu.Items, e.Name);
+                ResolveStyle(e.Style, e.Name);
+                foreach (var name in e.Texts.Keys.ToList())
+                    e.Texts[name] = Resolve(e.Texts[name], e.Name);
+                foreach (var feature in e.Features.Values)
+                    ResolveStyle(feature.Style, e.Name);
+                foreach (var list in e.Lists.Values)
+                {
+                    ResolveStyle(list.Style, e.Name);
+                    foreach (var style in list.ColumnStyles.Values)
+                        ResolveStyle(style, e.Name);
+                }
+                foreach (var form in e.Forms.Values)
+                {
+                    ResolveStyle(form.Style, e.Name);
+                    ResolveFormItems(form.Items, e.Name);
+                }
+                foreach (var lookup in e.Lookups.Values.Concat(e.Features.Values.Select(f => f.Lookup)).OfType<UiLookupDefinition>())
+                {
+                    ResolveStyle(lookup.Style, e.Name);
+                    foreach (var filter in lookup.FilterFeatures ?? [])
+                        ResolveStyle(filter.Style, e.Name);
+                }
+            }
+        }
+
+        private void ResolveStyle(Dictionary<string, object?> style, string? owner)
+        {
+            foreach (var key in UiStyles.TextKeys.Where(style.ContainsKey))
+                style[key] = Resolve(style[key], owner);
+        }
+
+        private void ResolveFormItems(List<UiFormItem> items, string owner)
+        {
+            foreach (var item in items)
+            {
+                ResolveStyle(item.Style, owner);
+                if ((item.Section ?? item.Tile ?? item.Tabs) is { } part)
+                {
+                    ResolveStyle(part.Style, owner);
+                    ResolveFormItems(part.Items, owner);
+                }
+            }
+        }
+
+        private void ResolveItems(List<UiMenuItem> items, string? owner)
+        {
+            foreach (var item in items)
+            {
+                if (item.Group is { } group)
+                {
+                    group.Title = group.Title == null ? null : Resolve(Text(null, group.Title), owner);
+                    ResolveItems(group.Items, owner);
+                }
+                if (item.Command is { } command)
+                    command.Title = command.Title == null ? null : Resolve(Text(null, command.Title), owner);
+            }
+        }
+
+        private object? Resolve(object? texts, string? owner) => Resolve(texts, owner, []);
+
+        private object? Resolve(object? texts, string? owner, List<string> path)
+        {
+            if (texts is not Dictionary<string, object?> map || !map.TryGetValue(RefKey, out var value))
+                return texts;
+            var target = value?.ToString() ?? "";
+            Require(map.Count == 1, $"Text reference '{target}' cannot be combined with texts.");
+            Require(!path.Contains(target), $"Text references form a circle ({string.Join(" -> ", path.Append(target))}).");
+
+            // "Entity/Text", "Entity.Feature" or "Feature"; the entity may carry its namespace.
+            var slash = target.IndexOf('/');
+            var dot = target.LastIndexOf('.');
+            string? entity;
+            string rest;
+            if (slash > 0) (entity, rest) = (target[..slash], target[(slash + 1)..]);
+            else if (dot > 0) (entity, rest) = (target[..dot], target[(dot + 1)..]);
+            else (entity, rest) = (owner, target);
+            Require(entity != null, $"Text reference '{target}' needs an entity here (Entity.Feature or Entity/Text).");
+            var package = entity!.Contains('.') ? entity[..entity.LastIndexOf('.')] : null;
+            entity = entity[(entity.LastIndexOf('.') + 1)..];
+            var ui = entities.FirstOrDefault(e => e.Name == entity && (package == null || e.Package == package));
+            Require(ui != null,
+                $"Text reference '{target}': unknown entity '{(package == null ? "" : package + ".")}{entity}'.");
+
+            object? found;
+            if (slash > 0)
+                Require(ui!.Texts.TryGetValue(rest, out found), $"Text reference '{target}': '{entity}' has no text '{rest}'.");
+            else
+                // Any feature of the entity may be referenced; one without a title shows its name.
+                found = ui!.Features.GetValueOrDefault(rest)?.Style.GetValueOrDefault(UiStyles.Title)
+                        ?? new Dictionary<string, object?> { [""] = rest };
+            return Resolve(found, entity, [.. path, target]);
+        }
+    }
+}

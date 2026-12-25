@@ -12,6 +12,8 @@ namespace Not.Core.Model.Metadata.Property
         public string PropertyName { get =>  _propertyInfo.Name; }
         public bool IsRequired { get; set; }
         public Type PropertyType { get => _propertyInfo.PropertyType; }
+        /// <summary>The class this metadata belongs to.</summary>
+        public Type ClassType { get => _propertyInfo.ReflectedType!; }
 
         private string? _columnName = null;
         public string ColumnName
