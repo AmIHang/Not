@@ -85,7 +85,7 @@ function LookupControl(p: ControlProps) {
     if (p.readOnly || !loaded) return;
     let cancelled = false;
     const q = searchable && debounced !== (current?.text ?? '') ? debounced : undefined;
-    api.choices(p.owner.entity, p.field.name, { lookup: p.owner.lookup, q, take: 20 })
+    api.choices(p.owner.entity, p.field.name, { lookup: p.owner.lookup, oid: p.owner.oid, q, take: 20 })
       .then(choices => {
         if (cancelled || !('lookup' in choices)) return;
         setSearchable(choices.searchable);

@@ -391,6 +391,33 @@ public class UiMergeTests
     // ── Forms ─────────────────────────────────────────────────────────────────
 
     [Fact]
+    public void Forms_HaveConditionsChooseAndCustomFeatures()
+    {
+        var ui = Ui("Contact", BaseUiYaml, Entity("""
+                  customFeatures:
+                    Label: { expression: 'Name + "!"', style: { title: Label } }
+                    Older: { data-type: bool, expression: Age > 30 }
+                  features:
+                    Age: { edit-condition: Name != null }
+                  forms:
+                    x:
+                      items:
+                        - { feature: Label, visibility-condition: Older }
+                        - section: { name: s, edit-condition: Older, items: [{ feature: Age }] }
+                        - choose:
+                            when: [{ test: Older, items: [{ feature: Name }] }]
+                            else: [{ feature: Label }]
+            """));
+
+        Assert.Equal(("Name + \"!\"", "bool"), (ui.CustomFeatures["Label"].Expression, ui.CustomFeatures["Older"].DataType));
+        Assert.Equal("Name != null", ui.Features["Age"].EditCondition);
+        var items = ui.Forms["x"].Items;
+        Assert.Equal(("Older", "Older", "Older"), (items[0].VisibilityCondition, items[1].Section!.EditCondition, items[2].Choose!.When[0].Test));
+        Assert.Equal("Label", Assert.Single(items[2].Choose!.Else!).Feature);
+        Assert.DoesNotContain("Label", ui.Lists["complete"].Columns);           // custom features are not in the defaults
+    }
+
+    [Fact]
     public void Forms_MixFeaturesSectionsTilesAndTabsInOrder()
     {
         var form = Ui("Contact", BaseUiYaml).Forms["default"];
@@ -477,16 +504,25 @@ public class UiMergeTests
     [InlineData("lookups: { x: { filterFeatures: [Age, Age] } }", "filter feature 'Age': is there twice")]
     [InlineData("lookups: { x: { filterFeatures: [{ name: Age, lookup: { textFilter: [Name] } }] } }", "a value feature's lookup has items only")]
     [InlineData("lookups: { x: { filterFeatures: [{ name: Boss, lookup: { textFilter: [Age] } }] } }", "text filter feature 'Age' must be")]
-    [InlineData("forms: { x: { items: [{ feature: Name, section: { items: [] } }] } }", "exactly one of feature, section, tile or tabs")]
+    [InlineData("forms: { x: { items: [{ feature: Name, section: { items: [] } }] } }", "exactly one of feature, section, tile, tabs or choose")]
     [InlineData("forms: { x: { items: [{ tabs: { items: [{ feature: Name }] } }] } }", "a tabs cannot contain a feature")]
     [InlineData("forms: { x: { items: [{ tile: { items: [{ tabs: { items: [] } }] } }] } }", "a tile cannot contain a tabs")]
     [InlineData("forms: { x: { items: [{ section: { ref: nope } }] } }", "there is no form 'nope' to show")]
     [InlineData("forms: { x: { items: [{ section: { ref: extra, items: [{ feature: Name }] } }] } }", "has no items of its own")]
     [InlineData("forms: { x: { items: [{ section: { ref: y } }] }, y: { items: [{ section: { ref: x } }] } }", "forms show each other in a circle")]
     [InlineData("lookups: { x: { textFilter: [Age] } }", "text filter feature 'Age' must be a (not localized) string")]
-    [InlineData("lookups: { x: { filterFeatures: [Title] } }", "cannot filter by the localized string 'Title'")]
+    [InlineData("lookups: { x: { filterFeatures: [Title] } }", "cannot filter by 'Title', a localized string")]
     [InlineData("lookups: { x: { filterFeatures: [Team] } }", "'Team' is a collection")]
     [InlineData("lookups: { x: { style: { list: nope } } }", "has no list 'nope' to show the choices")]
+    [InlineData("customFeatures: { Name: { expression: Name } }", "custom feature 'Name' has the name of a property")]
+    [InlineData("customFeatures: { X: { expression: Name, data-type: money } }", "unknown data-type 'money'")]
+    [InlineData("customFeatures: { X: { expression: \"\" } }", "custom feature 'X' has no expression")]
+    [InlineData("customFeatures: { session: { expression: Name } }", "custom feature 'session' has a name that expressions reserve")]
+    [InlineData("customFeatures: { X: { expression: Name, style: { auto-update: maybe } } }", "custom feature 'X': auto-update must be true or false")]
+    [InlineData("forms: { x: { items: [{ feature: Name, style: { auto-update: 1 } }] } }", "feature 'Name': auto-update must be true or false")]
+    [InlineData("forms: { x: { items: [{ choose: { when: [] } }] } }", "a choose needs at least one when")]
+    [InlineData("forms: { x: { items: [{ choose: { when: [{ test: \"\", items: [] }] } }] } }", "a when needs a test")]
+    [InlineData("forms: { x: { items: [{ tabs: { items: [{ choose: { when: [{ test: Age > 1 }] } }] } }] } }", "a tabs cannot contain a choose")]
     [InlineData("features: { Age: { style: { title: { ref: Nope/X } } } }", "unknown entity 'Nope'")]
     [InlineData("features: { Age: { style: { title: { ref: Contact/Nope } } } }", "'Contact' has no text 'Nope'")]
     [InlineData("features: { Age: { style: { title: { ref: Boss } } }, Boss: { style: { title: { ref: Age } } } }", "Text references form a circle")]

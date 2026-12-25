@@ -8,7 +8,8 @@ namespace Not.Schema;
 /// </summary>
 internal static class UiMerger
 {
-    private enum MemberKind { Text, LocalizedText, Scalar, Reference, Collection }
+    /// <summary>Computed: a custom feature; not stored, but computed in the database for lists, so it can be ordered and filtered by.</summary>
+    private enum MemberKind { Text, LocalizedText, Scalar, Reference, Collection, Computed }
 
     private static readonly string[] EditModes = ["none", "add"];
     private static readonly string[] WorkflowTypes = ["View", "Add"];
@@ -53,6 +54,16 @@ internal static class UiMerger
             if (declarations.TryGetValue(c.FullName, out var declaration))
                 OverlayEntity(ui, declaration);
             membersOf[c.FullName] = Members(c, byName, associations);
+            foreach (var (name, feature) in ui.CustomFeatures)
+            {
+                Require(!membersOf[c.FullName].ContainsKey(name), $"UI of '{c.FullName}': custom feature '{name}' has the name of a property or reference.");
+                Require(name is not ("context" or "session" or "it"), $"UI of '{c.FullName}': custom feature '{name}' has a name that expressions reserve.");
+                Require(feature.Expression != "", $"UI of '{c.FullName}': custom feature '{name}' has no expression.");
+                Require(feature.Style.GetValueOrDefault(UiStyles.AutoUpdate) is null or bool, $"UI of '{c.FullName}': custom feature '{name}': {UiStyles.AutoUpdate} must be true or false.");
+                Require(feature.DataType == null || (Enum.TryParse<PropertyType>(feature.DataType, true, out var type) && type != PropertyType.LocalizedString),
+                    $"UI of '{c.FullName}': custom feature '{name}' has unknown data-type '{feature.DataType}' (use string, int, decimal, bool, dateTime, ...).");
+                membersOf[c.FullName][name] = MemberKind.Computed;
+            }
             generated[c.FullName] = Complete(ui, membersOf[c.FullName]);
             merged[c.FullName] = ui;
         }
@@ -131,6 +142,15 @@ internal static class UiMerger
             target.Forms[name] = Copy(form);
         foreach (var (name, lookup) in ui.Lookups)
             target.Lookups[name] = OverlayLookup(target.Lookups.GetValueOrDefault(name), lookup);
+        foreach (var (name, feature) in ui.CustomFeatures)
+        {
+            if (!target.CustomFeatures.TryGetValue(name, out var current))
+                target.CustomFeatures[name] = current = new UiCustomFeature();
+            current.Expression = feature.Expression != "" ? feature.Expression : current.Expression;
+            current.DataType = feature.DataType ?? current.DataType;
+            current.Gui = feature.Gui ?? current.Gui;
+            Style(current.Style, feature.Style);
+        }
         foreach (var (name, menu) in ui.Menus)
             OverlayMenu(target.Menus, name, menu);
     }
@@ -138,6 +158,7 @@ internal static class UiMerger
     private static void OverlayFeature(UiFeatureDefinition target, UiFeatureDefinition feature)
     {
         target.Gui = feature.Gui ?? target.Gui;
+        target.EditCondition = feature.EditCondition ?? target.EditCondition;
         target.Edit = feature.Edit ?? target.Edit;
         Style(target.Style, feature.Style);
         if (feature.Lookup != null)
@@ -152,6 +173,7 @@ internal static class UiMerger
         var added = Normalized(Copy(lookup));
         Style(current.Style, added.Style);
         current.Filter = added.Filter ?? current.Filter;
+        current.FilterExpression = added.FilterExpression ?? current.FilterExpression;
         current.TextFilter = added.TextFilter ?? current.TextFilter;
         current.FilterFeatures = added.FilterFeatures ?? current.FilterFeatures;
         current.Items = added.Items ?? current.Items;
@@ -309,7 +331,7 @@ internal static class UiMerger
         var textFeature = ui.Style.GetValueOrDefault(UiStyles.Text) as string;
 
         var generated = new HashSet<string>();
-        var features = members.Where(m => m.Value != MemberKind.Collection).Select(m => m.Key).ToList();
+        var features = members.Where(m => m.Value is not (MemberKind.Collection or MemberKind.Computed)).Select(m => m.Key).ToList();
         if (ui.Lists.TryAdd(UiNames.CompleteList, new UiListDefinition { Columns = features }))
             generated.Add($"lists/{UiNames.CompleteList}");
         if (ui.Lists.TryAdd(UiNames.ShortList, new UiListDefinition { Columns = textFeature == null ? [] : [textFeature] }))
@@ -396,7 +418,8 @@ internal static class UiMerger
             var at = $"{where}, filter feature '{feature.Name}'";
             Require(names.Add(feature.Name), $"{at}: is there twice.");
             Features([feature.Name], members, where);
-            Require(members == null || members[feature.Name] != MemberKind.LocalizedText, $"{where}: cannot filter by the localized string '{feature.Name}'.");
+            Require(members == null || members[feature.Name] != MemberKind.LocalizedText,
+                $"{where}: cannot filter by '{feature.Name}', a localized string.");
             CheckChoices(ui, feature.Name, feature.Lookup, feature.Style, members, targetOf, at);
         }
         if (members == null)
@@ -412,16 +435,29 @@ internal static class UiMerger
     {
         foreach (var item in items)
         {
-            var kinds = new (string Kind, object? Value)[] { ("feature", item.Feature), ("section", item.Section), ("tile", item.Tile), ("tabs", item.Tabs) }
+            var kinds = new (string Kind, object? Value)[] { ("feature", item.Feature), ("section", item.Section), ("tile", item.Tile), ("tabs", item.Tabs), ("choose", item.Choose) }
                 .Where(k => k.Value != null).Select(k => k.Kind).ToList();
-            Require(kinds.Count == 1, $"{where}: a form item is exactly one of feature, section, tile or tabs.");
+            Require(kinds.Count == 1, $"{where}: a form item is exactly one of feature, section, tile, tabs or choose.");
             var kind = kinds[0];
-            var allowed = container switch { "tile" => ["feature", "section"], "tabs" => ["section"], _ => new[] { "feature", "section", "tile", "tabs" } };
+            var allowed = container switch { "tile" => ["feature", "section", "choose"], "tabs" => ["section"], _ => new[] { "feature", "section", "tile", "tabs", "choose" } };
             Require(allowed.Contains(kind), $"{where}: a {container} cannot contain a {kind}.");
+            if (item.Choose is { } choose)
+            {
+                // The items of every branch stand where the choose stands.
+                Require(choose.When.Count > 0, $"{where}: a choose needs at least one when.");
+                foreach (var when in choose.When)
+                {
+                    Require(!string.IsNullOrWhiteSpace(when.Test), $"{where}: a when needs a test.");
+                    CheckItems(when.Items, ui, members, container, $"{where}, when '{when.Test}'");
+                }
+                CheckItems(choose.Else ?? [], ui, members, container, $"{where}, else");
+                continue;
+            }
             if (item.Feature != null)
             {
                 Features([item.Feature], members, where);
                 Require(item.Edit == null || EditModes.Contains(item.Edit), $"{where}, feature '{item.Feature}': unknown edit '{item.Edit}'.");
+                Require(item.Style.GetValueOrDefault(UiStyles.AutoUpdate) is null or bool, $"{where}, feature '{item.Feature}': {UiStyles.AutoUpdate} must be true or false.");
                 continue;
             }
             var part = (item.Section ?? item.Tile ?? item.Tabs)!;
@@ -445,8 +481,9 @@ internal static class UiMerger
     }
 
     private static IEnumerable<string> Refs(IEnumerable<UiFormItem> items)
-        => items.Select(i => i.Section ?? i.Tile ?? i.Tabs).OfType<UiFormPart>()
-            .SelectMany(p => (p.Ref == null ? [] : new[] { p.Ref }).Concat(Refs(p.Items)));
+        => items.SelectMany(i => i.Choose is { } choose
+            ? Refs(choose.When.SelectMany(w => w.Items).Concat(choose.Else ?? []))
+            : (i.Section ?? i.Tile ?? i.Tabs) is { } p ? (p.Ref == null ? [] : new[] { p.Ref }).Concat(Refs(p.Items)) : []);
 
     private static void CheckMenus(UiEntityDefinition owner, MenuResolver menus)
     {
@@ -548,8 +585,8 @@ internal static class UiMerger
             if (members == null)
                 return;
             var (field, _) = UiNames.ParseOrder(entry);
-            Require(members.GetValueOrDefault(field, MemberKind.Collection) is MemberKind.Text or MemberKind.Scalar,
-                $"{where}: cannot order by '{entry}'; use a property, optionally followed by ' desc'.");
+            Require(members.GetValueOrDefault(field, MemberKind.Collection) is MemberKind.Text or MemberKind.Scalar or MemberKind.Computed,
+                $"{where}: cannot order by '{entry}'; use a property or custom feature, optionally followed by ' desc'.");
         }
     }
 
@@ -598,6 +635,8 @@ internal static class UiMerger
                 ResolveStyle(e.Style, e.FullName);
                 foreach (var name in e.Texts.Keys.ToList())
                     e.Texts[name] = Resolve(e.Texts[name], e.FullName);
+                foreach (var feature in e.CustomFeatures.Values)
+                    ResolveStyle(feature.Style, e.FullName);
                 foreach (var feature in e.Features.Values)
                     ResolveStyle(feature.Style, e.FullName);
                 foreach (var list in e.Lists.Values)
@@ -685,7 +724,7 @@ internal static class UiMerger
                 Require(ui!.Texts.TryGetValue(rest, out found), $"Text reference '{target}': '{entity}' has no text '{rest}'.");
             else
                 // Any feature of the entity may be referenced; one without a title shows its name.
-                found = ui!.Features.GetValueOrDefault(rest)?.Style.GetValueOrDefault(UiStyles.Title)
+                found = (ui!.Features.GetValueOrDefault(rest)?.Style ?? ui.CustomFeatures.GetValueOrDefault(rest)?.Style)?.GetValueOrDefault(UiStyles.Title)
                         ?? new Dictionary<string, object?> { [""] = rest };
             return Resolve(found, ui.FullName, [.. path, target]);
         }

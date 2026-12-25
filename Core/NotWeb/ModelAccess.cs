@@ -23,6 +23,8 @@ internal sealed class ModelAccess
     private readonly Dictionary<string, ClassInfo> _byName;
     private readonly Dictionary<Type, ClassInfo> _byType;
 
+    public ISession Session => _session;
+
     public ModelAccess(ISession session)
     {
         _session = session;
@@ -79,49 +81,80 @@ internal sealed class ModelAccess
         IReadOnlyList<(string Field, bool Descending)> Order,
         IEnumerable<string> Includes,
         int Skip,
-        int Take);
+        int Take)
+    {
+        /// <summary>A filter expression (an Expression of Func of the type and bool), run in the database.</summary>
+        public LambdaExpression? Condition { get; init; }
+
+        /// <summary>Custom features computed in the database: shown with each object, and fields to filter and order by.</summary>
+        public Computed? Computed { get; init; }
+    }
+
+    /// <summary>Values computed on <see cref="It"/> (the queried object), by name.</summary>
+    public sealed record Computed(ParameterExpression It, IReadOnlyDictionary<string, Expression> Values);
+
+    /// <summary>An object a query found, with the values of the query's computed features.</summary>
+    public sealed record Found(BusinessObject Item, IReadOnlyDictionary<string, object?> Values);
+
+    private static readonly IReadOnlyDictionary<string, object?> NoValues = new Dictionary<string, object?>();
 
     /// <summary>One page of matching objects (ordered, then by OID) and the number of all matching objects.</summary>
-    public Task<(List<BusinessObject> Items, int Total)> QueryAsync(Type type, Query query)
-        => Invoke<(List<BusinessObject>, int)>(nameof(QueryOf), type, query);
+    public Task<(List<Found> Items, int Total)> QueryAsync(Type type, Query query)
+        => Invoke<(List<Found>, int)>(nameof(QueryOf), type, query);
 
     public Task<BusinessObject?> FindAsync(Type type, int oid, IEnumerable<string> includes)
         => Invoke<BusinessObject?>(nameof(FindOf), type, includes, oid);
 
-    /// <summary>Whether the object passes the filter (a Func of IQueryable of the type), e.g. to check a chosen reference.</summary>
-    public Task<bool> PassesAsync(Type type, int oid, Delegate filter)
-        => Invoke<bool>(nameof(PassesOf), type, filter, oid);
+    /// <summary>Whether the object passes the filter (a Func of IQueryable of the type) and the condition, e.g. to check a chosen reference.</summary>
+    public Task<bool> PassesAsync(Type type, int oid, Delegate? filter, LambdaExpression? condition = null)
+        => Invoke<bool>(nameof(PassesOf), type, filter, condition, oid);
 
     private Task<T> Invoke<T>(string method, Type type, params object?[] args)
         => (Task<T>)typeof(ModelAccess).GetMethod(method, BindingFlags.NonPublic | BindingFlags.Static)!
             .MakeGenericMethod(type).Invoke(null, [_session, .. args])!;
 
-    private static async Task<(List<BusinessObject>, int)> QueryOf<T>(ISession session, Query query) where T : BusinessObject
+    private static async Task<(List<Found>, int)> QueryOf<T>(ISession session, Query query) where T : BusinessObject
     {
-        var matching = Matching(Search(Filtered(session.Query<T>(), query.Filter), query.SearchFields, query.SearchText), query.FieldFilters);
+        var x = query.Computed?.It ?? Expression.Parameter(typeof(T));
+        var matching = Matching(Search(Restricted(Filtered(session.Query<T>(), query.Filter), query.Condition),
+            query.SearchFields, query.SearchText, x, query.Computed), query.FieldFilters, x, query.Computed);
         var total = await matching.CountAsync();
-        var page = Ordered(query.Includes.Aggregate(matching, (q, path) => q.Include(path)), query.Order)
+        var page = Ordered(query.Includes.Aggregate(matching, (q, path) => q.Include(path)), query.Order, x, query.Computed)
             .Skip(query.Skip).Take(query.Take);
-        return ([.. await page.ToListAsync()], total);
+        if (query.Computed is not { Values.Count: > 0 } computed)
+            return ([.. (await page.ToListAsync()).Select(item => new Found(item, NoValues))], total);
+
+        // One query for the objects and their computed values: nothing is loaded per row for what the values use.
+        var names = computed.Values.Keys.ToList();
+        var row = Expression.NewArrayInit(typeof(object), [x, .. names.Select(n => Expression.Convert(computed.Values[n], typeof(object)))]);
+        var rows = await page.Select(Expression.Lambda<Func<T, object?[]>>(row, x)).ToListAsync();
+        return ([.. rows.Select(r => new Found((BusinessObject)r[0]!, names.Select((n, i) => (n, r[i + 1])).ToDictionary()))], total);
     }
+
+    /// <summary>A field of the object for a query: the computed value of that name, else the property.</summary>
+    private static Expression Member(ParameterExpression x, string field, Computed? computed)
+        => computed != null && computed.Values.TryGetValue(field, out var value) ? value : Expression.Property(x, field);
 
     private static async Task<BusinessObject?> FindOf<T>(ISession session, IEnumerable<string> includes, int oid)
         where T : BusinessObject
         => await includes.Aggregate(session.Query<T>(), (q, path) => q.Include(path)).FirstOrDefaultAsync(x => x.OID == oid);
 
-    private static Task<bool> PassesOf<T>(ISession session, Delegate filter, int oid) where T : BusinessObject
-        => Filtered(session.Query<T>(), filter).AnyAsync(x => x.OID == oid);
+    private static Task<bool> PassesOf<T>(ISession session, Delegate? filter, LambdaExpression? condition, int oid) where T : BusinessObject
+        => Restricted(Filtered(session.Query<T>(), filter), condition).AnyAsync(x => x.OID == oid);
+
+    private static IQueryable<T> Restricted<T>(IQueryable<T> query, LambdaExpression? condition)
+        => condition == null ? query : query.Where((Expression<Func<T, bool>>)condition);
 
     private static IQueryable<T> Filtered<T>(IQueryable<T> query, Delegate? filter)
         => filter == null ? query : ((Func<IQueryable<T>, IQueryable<T>>)filter)(query);
 
     /// <summary>Objects where any of the fields contains the text, ignoring case.</summary>
-    private static IQueryable<T> Search<T>(IQueryable<T> query, IReadOnlyList<string> fields, string? text)
+    private static IQueryable<T> Search<T>(IQueryable<T> query, IReadOnlyList<string> fields, string? text, ParameterExpression x,
+        Computed? computed)
     {
         if (string.IsNullOrEmpty(text) || fields.Count == 0)
             return query;
-        var x = Expression.Parameter(typeof(T));
-        var any = fields.Select(f => Contains(Expression.Property(x, f), text)).Aggregate(Expression.OrElse);
+        var any = fields.Select(f => Contains(Member(x, f, computed), text)).Aggregate(Expression.OrElse);
         return query.Where(Expression.Lambda<Func<T, bool>>(any, x));
     }
 
@@ -131,12 +164,12 @@ internal sealed class ModelAccess
             Expression.Constant(part.ToLowerInvariant()));
 
     /// <summary>Objects matching every filter field: strings contain the value (ignoring case), references are the object with the OID, others are equal.</summary>
-    private static IQueryable<T> Matching<T>(IQueryable<T> query, IReadOnlyList<(string Field, object Value)> filters)
+    private static IQueryable<T> Matching<T>(IQueryable<T> query, IReadOnlyList<(string Field, object Value)> filters, ParameterExpression x,
+        Computed? computed)
     {
         foreach (var (field, value) in filters)
         {
-            var x = Expression.Parameter(typeof(T));
-            var member = Expression.Property(x, field);
+            var member = Member(x, field, computed);
             var test = value is string text && member.Type == typeof(string) ? Contains(member, text)
                 : typeof(BusinessObject).IsAssignableFrom(member.Type)
                     ? Expression.Equal(Expression.Property(member, nameof(BusinessObject.OID)), Expression.Constant(value))
@@ -148,10 +181,13 @@ internal sealed class ModelAccess
 
     /// <summary>The value a filter field is compared with, from its text in a request; null if the text does not fit.</summary>
     public static object? FilterValue(MetaProperty p, string text)
+        => IsReference(p) ? (int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out var oid) ? oid : null)
+            : FilterValue(p.PropertyType, text);
+
+    /// <summary>A filter value of a (possibly nullable) value type or string, from its text; null if the text does not fit.</summary>
+    public static object? FilterValue(Type valueType, string text)
     {
-        if (IsReference(p))
-            return int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out var oid) ? oid : null;
-        var type = Nullable.GetUnderlyingType(p.PropertyType) ?? p.PropertyType;
+        var type = Nullable.GetUnderlyingType(valueType) ?? valueType;
         try
         {
             return type == typeof(string) ? text : TypeDescriptor.GetConverter(type).ConvertFromInvariantString(text);
@@ -162,14 +198,13 @@ internal sealed class ModelAccess
         }
     }
 
-    private static IQueryable<T> Ordered<T>(IQueryable<T> query, IReadOnlyList<(string Field, bool Descending)> order)
-        where T : BusinessObject
+    private static IQueryable<T> Ordered<T>(IQueryable<T> query, IReadOnlyList<(string Field, bool Descending)> order, ParameterExpression x,
+        Computed? computed) where T : BusinessObject
     {
         var ordered = (IOrderedQueryable<T>?)null;
         foreach (var (field, descending) in order)
         {
-            var x = Expression.Parameter(typeof(T));
-            var key = Expression.Property(x, field);
+            var key = Member(x, field, computed);
             var method = (ordered == null ? "OrderBy" : "ThenBy") + (descending ? "Descending" : "");
             ordered = (IOrderedQueryable<T>)typeof(Queryable).GetMethods()
                 .Single(m => m.Name == method && m.GetParameters().Length == 2)

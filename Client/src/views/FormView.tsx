@@ -1,5 +1,6 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Alert, Button, Fieldset, Group, Paper, SimpleGrid, Stack, Tabs, Text, Title } from '@mantine/core';
+import { useDebouncedValue } from '@mantine/hooks';
 import { api, ValidationError, type FormItem, type FormPart, type FormView as Form, type Value } from '../api';
 import { resolveControl } from '../registry';
 import { navigate } from '../route';
@@ -11,25 +12,39 @@ export function FormView({ entity, oid, form }: { entity: string; oid: number | 
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [problem, setProblem] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [pending] = useDebouncedValue(changes, 300);
+  // Custom features with auto-update false keep the value they were first shown with, until the form is loaded or saved again.
+  const fixed = useRef(new Map<string, Value>());
+  const show = (f: Form, fresh: boolean) => {
+    if (fresh) fixed.current = new Map();
+    setData({ ...f, items: keep(f.items, fixed.current) });
+  };
 
   useEffect(() => {
     let cancelled = false;
     setChanges({}); setErrors({}); setProblem(null);
-    api.form(entity, oid, form).then(f => !cancelled && setData(f)).catch(e => !cancelled && setProblem(e.message));
+    api.form(entity, oid, form).then(f => !cancelled && show(f, true)).catch(e => !cancelled && setProblem(e.message));
     return () => { cancelled = true; };
   }, [entity, oid, form]);
+
+  // A dynamic form shows what its conditions and custom features make of the unsaved values.
+  useEffect(() => {
+    if (!data?.dynamic || Object.keys(pending).length === 0) return;
+    let cancelled = false;
+    api.evaluate(entity, oid, toServer(pending), form).then(f => !cancelled && show(f, false)).catch(() => {});
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only unsaved values trigger it
+  }, [pending]);
 
   if (!data) return problem ? <Alert color="red">{problem}</Alert> : null;
 
   const save = async () => {
     setSaving(true); setProblem(null);
     try {
-      // References go to the server as their OID.
-      const values = Object.fromEntries(Object.entries(changes).map(([k, v]) => [k, v !== null && typeof v === 'object' ? v.oid : v]));
-      const saved = await api.save(entity, oid, values, form);
+      const saved = await api.save(entity, oid, toServer(changes), form);
       setChanges({}); setErrors({});
       if (oid === 'new') navigate({ view: 'form', entity: saved.entity, oid: saved.oid!, form });
-      else setData(saved);
+      else show(saved, true);
     } catch (e) {
       if (e instanceof ValidationError) setErrors(Object.fromEntries(Object.entries(e.errors).map(([k, v]) => [k, v.join(' ')])));
       else setProblem((e as Error).message);
@@ -49,6 +64,7 @@ export function FormView({ entity, oid, form }: { entity: string; oid: number | 
 
   const context: Context = {
     entity: data.entity,
+    oid: data.oid ?? undefined,
     readOnly: false,
     value: (name, initial) => (name in changes ? changes[name] : initial),
     change: (name, value) => { setChanges(c => ({ ...c, [name]: value })); setErrors(e => ({ ...e, [name]: '' })); },
@@ -73,8 +89,23 @@ export function FormView({ entity, oid, form }: { entity: string; oid: number | 
   );
 }
 
+/** The items with the kept values of features that do not auto-update; values seen for the first time are kept from now on. */
+function keep(items: FormItem[], kept: Map<string, Value>): FormItem[] {
+  return items.map(i => {
+    if (i.kind !== 'feature') return { ...i, items: keep(i.items, kept) };
+    if (i.style['auto-update'] !== false) return i;
+    if (!kept.has(i.name)) kept.set(i.name, i.value);
+    return { ...i, value: kept.get(i.name)! };
+  });
+}
+
+/** Values as the server takes them: references as their OID. */
+const toServer = (values: Record<string, Value>) =>
+  Object.fromEntries(Object.entries(values).map(([k, v]) => [k, v !== null && typeof v === 'object' ? v.oid : v]));
+
 interface Context {
   entity: string;
+  oid?: number;
   readOnly: boolean;
   value: (name: string, initial: Value) => Value;
   change: (name: string, value: Value) => void;
@@ -112,7 +143,7 @@ function renderItem(item: FormItem, context: Context, key: number): ReactNode {
     const Control = resolveControl(item);
     const placement = item.style['title-placement'];
     const control = (
-      <Control field={item} mode="form" owner={{ entity: context.entity }} readOnly={item.readOnly || context.readOnly}
+      <Control field={item} mode="form" owner={{ entity: context.entity, oid: context.oid }} readOnly={item.readOnly || context.readOnly}
         label={placement === 'left' || placement === 'none' ? undefined : item.title}
         value={context.value(item.name, item.value)} onChange={v => context.change(item.name, v)}
         error={context.errors[item.name] || undefined} />

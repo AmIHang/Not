@@ -85,6 +85,8 @@ public static class UiStyles
     public const string Sortable = "sortable";
     /// <summary>List: rows per page.</summary>
     public const string PageLength = "list-page-length";
+    /// <summary>Custom feature or its placement: false computes it once, when the form shows it, not again on every change.</summary>
+    public const string AutoUpdate = "auto-update";
 
     public static readonly string[] TextKeys = [Title, Description, "sub-title"];
 }
@@ -113,6 +115,8 @@ public class UiEntityDefinition
     public Dictionary<string, UiLookupDefinition> Lookups { get; set; } = [];
     /// <summary>Menus of the entity by name; a request for an entity's menu falls back to its base entities, up to System.Object.</summary>
     public Dictionary<string, UiMenuDefinition> Menus { get; set; } = [];
+    /// <summary>Features computed by an expression on the object, by name; shown like properties, never edited.</summary>
+    public Dictionary<string, UiCustomFeature> CustomFeatures { get; set; } = [];
 
     [YamlIgnore, JsonIgnore] public string FullName => Package == "" ? Name : $"{Package}.{Name}";
 }
@@ -126,6 +130,8 @@ public class UiFeatureDefinition
     public string? Gui { get; set; }
     /// <summary>"none": never editable; "add": editable only while the object is new.</summary>
     public string? Edit { get; set; }
+    /// <summary>An expression on the object: the feature is editable only while it is true.</summary>
+    [YamlMember(Alias = "edit-condition", ApplyNamingConventions = false)] public string? EditCondition { get; set; }
     public Dictionary<string, object?> Style { get; set; } = [];
     /// <summary>For references: how the choices are found; parts it leaves out come from the target's default lookup.</summary>
     public UiLookupDefinition? Lookup { get; set; }
@@ -167,6 +173,12 @@ public class UiFormItem
     public UiFormPart? Section { get; set; }
     public UiFormPart? Tile { get; set; }
     public UiFormPart? Tabs { get; set; }
+    /// <summary>Shows the items of the first <c>when</c> whose test is true, else those of <c>else</c>.</summary>
+    public UiChoose? Choose { get; set; }
+    /// <summary>An expression on the object: a feature is shown only while it is true.</summary>
+    [YamlMember(Alias = "visibility-condition", ApplyNamingConventions = false)] public string? VisibilityCondition { get; set; }
+    /// <summary>An expression on the object: a feature is editable only while it is true.</summary>
+    [YamlMember(Alias = "edit-condition", ApplyNamingConventions = false)] public string? EditCondition { get; set; }
 }
 
 public class UiFormPart
@@ -175,8 +187,35 @@ public class UiFormPart
     /// <summary>Sections only: a form of the same entity whose content this section shows instead of its own.</summary>
     public string? Ref { get; set; }
     public Dictionary<string, object?> Style { get; set; } = [];
+    /// <summary>An expression on the object: the part is shown only while it is true.</summary>
+    [YamlMember(Alias = "visibility-condition", ApplyNamingConventions = false)] public string? VisibilityCondition { get; set; }
+    /// <summary>An expression on the object: the part's features are editable only while it is true.</summary>
+    [YamlMember(Alias = "edit-condition", ApplyNamingConventions = false)] public string? EditCondition { get; set; }
     /// <summary>Section: features, sections, tiles and tabs; tile: features and sections; tabs: sections.</summary>
     public List<UiFormItem> Items { get; set; } = [];
+}
+
+public class UiChoose
+{
+    public List<UiWhen> When { get; set; } = [];
+    public List<UiFormItem>? Else { get; set; }
+}
+
+public class UiWhen
+{
+    /// <summary>An expression on the object.</summary>
+    public string Test { get; set; } = "";
+    public List<UiFormItem> Items { get; set; } = [];
+}
+
+/// <summary>A feature computed by an expression on the object, e.g. <c>Name + " (" + np(HomeStation.Code) + ")"</c>.</summary>
+public class UiCustomFeature
+{
+    /// <summary>Type of the value, as for properties: string (default), int, decimal, bool, dateTime, ...</summary>
+    [YamlMember(Alias = "data-type", ApplyNamingConventions = false)] public string? DataType { get; set; }
+    public string Expression { get; set; } = "";
+    public string? Gui { get; set; }
+    public Dictionary<string, object?> Style { get; set; } = [];
 }
 
 // ── Lookups ───────────────────────────────────────────────────────────────────
@@ -193,6 +232,11 @@ public class UiLookupDefinition
     public Dictionary<string, object?> Style { get; set; } = [];
     /// <summary>Name of a filter registered in code that restricts the objects (see the web layer's AddLookupFilter).</summary>
     public string? Filter { get; set; }
+    /// <summary>
+    /// An expression the objects must match, run in the database, e.g. <c>Region != null</c>; in a feature's lookup,
+    /// <c>context</c> is the object the choice is made for.
+    /// </summary>
+    public string? FilterExpression { get; set; }
     /// <summary>String properties a quick search text is looked for in (ignoring case); a match in one is enough.</summary>
     public List<string>? TextFilter { get; set; }
     /// <summary>

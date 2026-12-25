@@ -45,7 +45,16 @@ packages:
           Active: { style: { title: { "": Active, de: Aktiv } } }
           HomeStation:
             style: { title: { "": Home station, de: Heimatbahnhof }, list: complete }
-            lookup: { filter: WithRegion }
+            # Runs in the database, as the filter WithRegion registered in code would; HasRegion is a custom feature of Station.
+            lookup: { filterExpression: HasRegion }
+        # Computed on the object: shown like properties, never edited.
+        customFeatures:
+          Summary:
+            expression: 'Name + " (" + (HomeStation == null ? "-" : HomeStation.Code) + ")"'
+            style: { title: { "": Summary, de: Übersicht } }
+          StationRegion:
+            expression: np(HomeStation.Region.Name)
+            style: { title: { "": Region of the station, de: Region des Bahnhofs } }
         lists:
           # Replaces the Base layer's list as a whole.
           complete:
@@ -58,6 +67,9 @@ packages:
           choices:
             columns: [Phone]
             orderBy: [Name]
+          overview:
+            columns: [Name, Summary, StationRegion, HomeStation]
+            orderBy: [Name]
         forms:
           default:
             items:
@@ -67,8 +79,16 @@ packages:
                   style: { title: { "": General, de: Allgemein } }
                   items:
                     - { feature: Phone, style: { title-placement: left } }
-                    - tile: { name: personal, items: [{ feature: Birthday }] }
                     - tile: { name: state, items: [{ feature: Active }] }
+                    # Only for active contacts; shows and hides while the user ticks Active.
+                    - tile: { name: personal, visibility-condition: Active, items: [{ feature: Birthday }] }
+              # The station's region if there is a home station, else the summary.
+              - choose:
+                  when:
+                    - test: HomeStation != null
+                      items: [{ feature: StationRegion }]
+                  else:
+                    - feature: Summary
               - tabs:
                   name: details
                   items:
@@ -85,6 +105,8 @@ packages:
             items:
               - feature: Name
               - feature: Phone
+              # Computed once when the form shows it; changes in the form do not update it (and need no evaluate).
+              - { feature: Summary, style: { auto-update: false } }
         lookups:
           default:
             overlay: true
@@ -98,6 +120,7 @@ packages:
                 gui: dropdown
                 style: { width: 200 }
                 lookup: { filter: WithRegion }
+              - StationRegion   # a custom feature: computed and filtered in the database
         menus:
           toolbar:
             items:
@@ -114,6 +137,8 @@ packages:
           Closed: { "": "Station {0} is closed.", de: "Bahnhof {0} ist geschlossen." }
         features:
           Code: { edit: add, style: { title: { "": Code, de: Kürzel }, initial-value: NEW } }
+        customFeatures:
+          HasRegion: { data-type: bool, expression: Region != null }
         lists:
           choices:
             columns: [Region]

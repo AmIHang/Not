@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Linq.Expressions;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Builder;
@@ -23,9 +24,10 @@ namespace Not.Web;
 /// GET    {prefix}/list/{entity}?list=&amp;lookup=&amp;skip=&amp;take=&amp;q=&amp;f.Feature=&amp;orderBy=  columns and one page of rows
 /// GET    {prefix}/form/{entity}/{oid|new}?form=                           the form's items and values
 /// POST   {prefix}/form/{entity}/{oid|new}?form=                           save form values, 400 with errors per feature
+/// POST   {prefix}/form/{entity}/{oid|new}/evaluate?form=                  the form with unsaved values (conditions, custom features)
 /// DELETE {prefix}/form/{entity}/{oid}
 /// GET    {prefix}/lookup/{entity}?lookup=&amp;list=&amp;q=&amp;f.Feature=&amp;take=         objects found by a lookup of the entity
-/// GET    {prefix}/lookup/{entity}/{feature}?lookup=&amp;q=&amp;f.Feature=&amp;take=    choices for a feature (or a lookup's filter feature)
+/// GET    {prefix}/lookup/{entity}/{feature}?lookup=&amp;oid=&amp;q=&amp;f.Feature=&amp;take=    choices for a feature (or a lookup's filter feature)
 /// POST   {prefix}/reload                                                  read the UI files again (UiSource.FromFiles only)
 /// </code>
 /// Without a name, a list is "complete", a form "default" and a lookup "default"; a lookup shows its objects with the
@@ -61,6 +63,7 @@ public static class NotUi
         group.MapGet("/list/{entity}", List);
         group.MapGet("/form/{entity}/{oid}", GetForm);
         group.MapPost("/form/{entity}/{oid}", SaveForm);
+        group.MapPost("/form/{entity}/{oid}/evaluate", EvaluateForm);
         group.MapDelete("/form/{entity}/{oid:int}", Delete);
         group.MapGet("/lookup/{entity}", Lookup);
         group.MapGet("/lookup/{entity}/{feature}", Choices);
@@ -93,25 +96,32 @@ public static class NotUi
     /// </summary>
     private static void Check(UiDefinition ui, ModelAccess model, UiLookupFilters filters)
     {
+        var byName = ui.AllEntities().ToDictionary(e => e.FullName);
+        IReadOnlyDictionary<string, UiCustomFeature>? CustomFeaturesOf(Type t) => byName.GetValueOrDefault(t.FullName!)?.CustomFeatures;
         foreach (var view in ui.AllEntities())
         {
             var where = $"UI of '{view.FullName}'";
             var classInfo = model.FindClass(view.FullName);
             if (classInfo != null && classInfo.Type.Namespace == view.Package)
-                CheckModelEntity(view, classInfo.Type, model, filters, where);
+                CheckModelEntity(view, classInfo.Type, model, filters, CustomFeaturesOf, where);
             else if (FindType(view.FullName) is not { } type)
                 throw new ModelDefinitionException($"{where}: there is no such type in the model or the loaded assemblies.");
             else
+            {
                 foreach (var member in UsedMembers(view))
                     if (type.GetProperty(member) == null)
                         throw new ModelDefinitionException($"{where}: '{type.FullName}' has no property '{member}'.");
+                CheckExpressions(view, type, _ => null, CustomFeaturesOf, where);
+            }
         }
     }
 
-    private static void CheckModelEntity(UiEntityDefinition view, Type type, ModelAccess model, UiLookupFilters filters, string where)
+    private static void CheckModelEntity(UiEntityDefinition view, Type type, ModelAccess model, UiLookupFilters filters,
+        Func<Type, IReadOnlyDictionary<string, UiCustomFeature>?> customFeaturesOf, string where)
     {
         var properties = model.PropertiesOf(type).ToDictionary(p => p.PropertyName);
-        foreach (var feature in UsedMembers(view))
+        CheckExpressions(view, type, name => properties.TryGetValue(name, out var p) ? ModelAccess.ReferenceTarget(p) : null, customFeaturesOf, where);
+        foreach (var feature in UsedMembers(view).Where(f => !view.CustomFeatures.ContainsKey(f)))
             if (!properties.ContainsKey(feature))
                 throw new ModelDefinitionException($"{where}: the compiled model has no member '{feature}'.");
         foreach (var (name, feature) in view.Features)
@@ -123,7 +133,7 @@ public static class NotUi
                 continue;
             if (lookup.Filter != null && filters.Find(target, lookup.Filter) == null)
                 throw new ModelDefinitionException($"{where}, feature '{name}': no lookup filter '{lookup.Filter}' is registered (AddLookupFilter).");
-            foreach (var f in LookupFeatures(lookup))
+            foreach (var f in LookupFeatures(lookup).Where(f => customFeaturesOf(target)?.ContainsKey(f) != true))
                 if (model.PropertiesOf(target).All(p => p.PropertyName != f))
                     throw new ModelDefinitionException($"{where}, feature '{name}': the compiled model has no member '{f}'.");
         }
@@ -134,6 +144,56 @@ public static class NotUi
             foreach (var filter in (lookup.FilterFeatures ?? []).Where(f => f.Lookup?.Filter != null))
                 if (ModelAccess.ReferenceTarget(properties[filter.Name]) is { } target && filters.Find(target, filter.Lookup!.Filter!) == null)
                     throw new ModelDefinitionException($"{where}, lookup '{name}', filter feature '{filter.Name}': no lookup filter '{filter.Lookup.Filter}' is registered (AddLookupFilter).");
+    }
+
+    /// <summary>
+    /// Parses every expression of the entity's UI against its type: conditions, tests and custom features on the object,
+    /// filter expressions on the objects to choose (a feature's lookup with the entity as its context).
+    /// </summary>
+    private static void CheckExpressions(UiEntityDefinition view, Type type, Func<string, Type?> targetOf,
+        Func<Type, IReadOnlyDictionary<string, UiCustomFeature>?> customFeaturesOf, string where)
+    {
+        void Parse(Type on, string? expression, Type result, string at, Type? context = null)
+        {
+            if (expression != null && UiExpressions.Error(on, expression, result, context, customFeaturesOf(on)) is { } error)
+                throw new ModelDefinitionException($"{at}: expression '{expression}' does not work: {error}");
+        }
+        void Items(IEnumerable<UiFormItem> items, string at)
+        {
+            foreach (var i in items)
+            {
+                Parse(type, i.VisibilityCondition, typeof(bool), at);
+                Parse(type, i.EditCondition, typeof(bool), at);
+                if ((i.Section ?? i.Tile ?? i.Tabs) is { } part)
+                {
+                    Parse(type, part.VisibilityCondition, typeof(bool), at);
+                    Parse(type, part.EditCondition, typeof(bool), at);
+                }
+                foreach (var when in i.Choose?.When ?? [])
+                    Parse(type, when.Test, typeof(bool), at);
+                if (i.Feature == null)
+                    Items(Children(i), at);
+            }
+        }
+        void Lookup(UiLookupDefinition? lookup, Type? on, string at, Type? context = null)
+        {
+            if (lookup == null || on == null) return;
+            Parse(on, lookup.FilterExpression, typeof(bool), at, context);
+            foreach (var filter in lookup.FilterFeatures ?? [])
+                Lookup(filter.Lookup, on == type ? targetOf(filter.Name) : null, $"{at}, filter feature '{filter.Name}'");
+        }
+
+        foreach (var (name, custom) in view.CustomFeatures)
+            Parse(type, custom.Expression, UiExpressions.TypeOf(custom), $"{where}, custom feature '{name}'");
+        foreach (var (name, feature) in view.Features)
+        {
+            Parse(type, feature.EditCondition, typeof(bool), $"{where}, feature '{name}'");
+            Lookup(feature.Lookup, targetOf(name), $"{where}, feature '{name}', lookup", context: type);
+        }
+        foreach (var (name, lookup) in view.Lookups)
+            Lookup(lookup, type, $"{where}, lookup '{name}'");
+        foreach (var (name, form) in view.Forms)
+            Items(form.Items, $"{where}, form '{name}'");
     }
 
     /// <summary>Every member name the entity's UI uses.</summary>
@@ -154,13 +214,17 @@ public static class NotUi
     private static IEnumerable<string> Features(List<string>? orderBy) => (orderBy ?? []).Select(o => UiNames.ParseOrder(o).Field);
 
     private static IEnumerable<string> AllFeatures(IEnumerable<UiFormItem> items)
-        => items.SelectMany(i => i.Feature != null ? [i.Feature] : AllFeatures((i.Section ?? i.Tile ?? i.Tabs)!.Items));
+        => items.SelectMany(i => i.Feature != null ? [i.Feature] : AllFeatures(Children(i)));
 
-    /// <summary>Every feature a form shows, including those of the forms its sections refer to, with its placement.</summary>
+    /// <summary>The items in a part, or in every branch of a choose.</summary>
+    private static IEnumerable<UiFormItem> Children(UiFormItem i)
+        => i.Choose is { } choose ? choose.When.SelectMany(w => w.Items).Concat(choose.Else ?? []) : (i.Section ?? i.Tile ?? i.Tabs)!.Items;
+
+    /// <summary>Every feature a form can show (any branch), including those of the forms its sections refer to, with its placement.</summary>
     private static IEnumerable<UiFormItem> FormFeatures(UiEntityDefinition view, IEnumerable<UiFormItem> items)
         => items.SelectMany(i => i.Feature != null ? [i]
             : (i.Section ?? i.Tile ?? i.Tabs) is { Ref: { } form } ? FormFeatures(view, view.Forms[form].Items)
-            : FormFeatures(view, (i.Section ?? i.Tile ?? i.Tabs)!.Items));
+            : FormFeatures(view, Children(i)));
 
     /// <summary>Checks an initial value by setting it on a throwaway object; returns an error or null.</summary>
     private static string? InitialValue(ModelAccess model, MetaProperty p, string json)
@@ -306,18 +370,18 @@ public static class NotUi
         var pageSize = definition.Style.GetValueOrDefault(UiStyles.PageLength) is long length ? (int)length : DefaultPageSize;
         if (skip < 0 || take is < 1 or > MaxTake)
             return Problem(400, $"skip must be 0 or more and take between 1 and {MaxTake}.");
-        if (Filled(request, q, model, classInfo.Type, finder, lookup ?? UiNames.DefaultLookup, out var filled) is { } invalid)
+        if (Filled(request, q, model, view, classInfo.Type, finder, lookup ?? UiNames.DefaultLookup, out var filled) is { } invalid)
             return Problem(400, invalid);
 
-        var columns = definition.Columns.Select(name => model.Property(classInfo.Type, name)).ToList();
+        var columns = definition.Columns.Select(name => ShownOf(model, view, classInfo.Type, name)).ToList();
         var sortable = definition.Style.GetValueOrDefault(UiStyles.Sortable) is not false;
         var order = definition.GroupBy.Select(g => (g, false)).ToList();
         if (orderBy != null)
         {
             var (field, descending) = UiNames.ParseOrder(orderBy);
-            if (!sortable || columns.FirstOrDefault(c => c.PropertyName == field) is not { } column
+            if (!sortable || columns.FirstOrDefault(c => c.Name == field) is not { } column
                 || definition.ColumnStyles.GetValueOrDefault(field)?.GetValueOrDefault(UiStyles.Sortable) is false
-                || ModelAccess.IsReference(column) || column.PropertyType == typeof(LocalizedString))
+                || (column.Property is { } p && (ModelAccess.IsReference(p) || p.PropertyType == typeof(LocalizedString))))
                 return Problem(400, $"List '{list ?? UiNames.CompleteList}' of '{entity}' cannot be sorted by '{orderBy}'.");
             order.Add((field, descending));
         }
@@ -326,7 +390,11 @@ public static class NotUi
 
         var (items, total) = await model.QueryAsync(classInfo.Type, new ModelAccess.Query(
             Filter(ui, classInfo.Type, finder), finder.TextFilter ?? [], q, filled, order,
-            columns.Where(ModelAccess.IsReference).Select(c => c.PropertyName), skip ?? 0, take ?? pageSize));
+            columns.Where(c => c.IsReference).Select(c => c.Name), skip ?? 0, take ?? pageSize)
+            {
+                Condition = Condition(ui, model, classInfo.Type, finder.FilterExpression),
+                Computed = Computed(model, view, classInfo.Type, columns, order, filled),
+            });
 
         return Results.Ok(new JsonObject
         {
@@ -341,18 +409,41 @@ public static class NotUi
             ["pageSize"] = pageSize,
             ["total"] = total,
             ["style"] = Style(definition.Style),
-            ["columns"] = new JsonArray([.. columns.Select(c => Describe(ui, c, null, definition.ColumnStyles.GetValueOrDefault(c.PropertyName)))]),
+            ["columns"] = new JsonArray([.. columns.Select(c => Describe(ui, c, null, definition.ColumnStyles.GetValueOrDefault(c.Name)))]),
             ["rows"] = new JsonArray([.. items.Select(item => Row(ui, model, item, columns))]),
         });
     }
 
-    private static JsonObject Row(UiRepository ui, ModelAccess model, BusinessObject item, IEnumerable<MetaProperty> columns) => new()
+    /// <summary>A row of a list or of choices; the values of custom features come computed with the query.</summary>
+    private static JsonObject Row(UiRepository ui, ModelAccess model, ModelAccess.Found found, IEnumerable<Shown> columns) => new()
     {
-        ["entity"] = model.ClassOf(item).Type.FullName,
-        ["oid"] = item.OID,
-        ["text"] = ui.GetDisplayText(item),
-        ["values"] = new JsonObject(columns.Select(c => KeyValuePair.Create(c.PropertyName, FieldValue(ui, model, item, c)))),
+        ["entity"] = model.ClassOf(found.Item).Type.FullName,
+        ["oid"] = found.Item.OID,
+        ["text"] = ui.GetDisplayText(found.Item),
+        ["values"] = new JsonObject(columns.Select(c => KeyValuePair.Create(c.Name,
+            c.Custom != null ? ModelAccess.ScalarToJson(found.Values[c.Name]) : FieldValue(ui, model, found.Item, c)))),
     };
+
+    /// <summary>The custom features a list query shows, orders or filters by, computed in the database; null if there are none.</summary>
+    private static ModelAccess.Computed? Computed(ModelAccess model, UiEntityDefinition view, Type type, IEnumerable<Shown> columns,
+        IEnumerable<(string Field, bool Descending)> order, IEnumerable<(string Field, object Value)> filled)
+    {
+        var names = columns.Select(c => c.Name).Concat(order.Select(o => o.Field)).Concat(filled.Select(f => f.Field))
+            .Where(view.CustomFeatures.ContainsKey).ToList();
+        if (names.Count == 0)
+            return null;
+        var (it, values) = UiExpressions.Computed(type, names, view.CustomFeatures, model.Session);
+        return new ModelAccess.Computed(it, values);
+    }
+
+    /// <summary>A feature the endpoints show: a property of the model, or a custom feature computed on the object.</summary>
+    private sealed record Shown(string Name, MetaProperty? Property, UiCustomFeature? Custom)
+    {
+        public bool IsReference => Property != null && ModelAccess.IsReference(Property);
+    }
+
+    private static Shown ShownOf(ModelAccess model, UiEntityDefinition view, Type type, string name)
+        => view.CustomFeatures.TryGetValue(name, out var custom) ? new(name, null, custom) : new(name, model.Property(type, name), null);
 
     private static (Core.Model.Metadata.ClassInfo, UiEntityDefinition)? Find(ModelAccess model, UiRepository ui, string entity)
         => model.FindClass(entity) is { } classInfo && ui.FindEntity(classInfo.Type) is { } view ? (classInfo, view) : null;
@@ -376,17 +467,16 @@ public static class NotUi
         if (error != null)
             return error;
 
-        var placed = FormFeatures(ui.GetEntity(item!.GetType()), definition!.Items)
-            .GroupBy(i => i.Feature!, StringComparer.OrdinalIgnoreCase).ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
+        var view = ui.GetEntity(item!.GetType());
         var errors = new Dictionary<string, string[]>();
-        foreach (var (key, value) in values)
-        {
-            if (!placed.TryGetValue(key, out var placement))
-                errors[key] = [ui.GetMessage(UiMessages.NotAFeature)];
-            else if (await SetField(ui, model, item!, model.Property(item!.GetType(), placement.Feature!), placement, value) is { } message)
-                errors[placement.Feature!] = [message];
-        }
-        foreach (var placement in placed.Values.Where(p => !errors.ContainsKey(p.Feature!)))
+        var changed = await Apply(ui, model, item!, view, definition!, values, errors);
+
+        // Conditions see the new values: what is hidden or not editable now must not have been changed, and only
+        // what the form shows now must be valid.
+        var shown = Placements(ui, model, item!, view, definition!.Items, readOnly: false).ToList();
+        foreach (var feature in changed.Where(c => !shown.Any(s => s.Placement.Feature == c && s.Editable)))
+            errors[feature] = [ui.GetMessage(UiMessages.ReadOnly)];
+        foreach (var (placement, _) in shown.Where(s => !errors.ContainsKey(s.Placement.Feature!) && !view.CustomFeatures.ContainsKey(s.Placement.Feature!)))
             if (Validate(ui, item!, model.Property(item!.GetType(), placement.Feature!), placement) is { } message)
                 errors[placement.Feature!] = [message];
         if (errors.Count > 0)
@@ -404,6 +494,87 @@ public static class NotUi
         return oid == "new" ? Results.Created($"{entity}/{item!.OID}", result) : Results.Ok(result);
     }
 
+    /// <summary>
+    /// The form as it would be with the values set, without saving anything: conditions and custom features see the
+    /// unsaved values, so the client shows what they change while the user types.
+    /// </summary>
+    private static async Task<IResult> EvaluateForm(string entity, string oid, string? form, JsonObject values, UiRepository ui,
+        ISessionFactory sessions)
+    {
+        using var session = sessions.Create();
+        var model = new ModelAccess(session);
+        var (item, name, definition, error) = await Load(ui, model, entity, oid, form, forSave: false);
+        if (error != null)
+            return error;
+        // The session is never committed, so the changes go away with it.
+        await Apply(ui, model, item!, ui.GetEntity(item!.GetType()), definition!, values, []);
+        return Results.Ok(Form(ui, model, item!, name!, definition!));
+    }
+
+    /// <summary>Sets the values of features the form places (in any branch); returns the names set, errors go to <paramref name="errors"/>.</summary>
+    private static async Task<List<string>> Apply(UiRepository ui, ModelAccess model, BusinessObject item, UiEntityDefinition view,
+        UiFormDefinition form, JsonObject values, Dictionary<string, string[]> errors)
+    {
+        var known = FormFeatures(view, form.Items)
+            .GroupBy(i => i.Feature!, StringComparer.OrdinalIgnoreCase).ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
+        var set = new List<string>();
+        foreach (var (key, value) in values)
+        {
+            if (!known.TryGetValue(key, out var placement))
+                errors[key] = [ui.GetMessage(UiMessages.NotAFeature)];
+            else if (view.CustomFeatures.ContainsKey(placement.Feature!))
+                errors[placement.Feature!] = [ui.GetMessage(UiMessages.ReadOnly)];
+            else if (await SetField(ui, model, item, model.Property(item.GetType(), placement.Feature!), placement, value) is { } message)
+                errors[placement.Feature!] = [message];
+            else
+                set.Add(placement.Feature!);
+        }
+        return set;
+    }
+
+    /// <summary>The features a form shows for the object as it is (conditions and choose applied), and whether each is editable.</summary>
+    private static IEnumerable<(UiFormItem Placement, bool Editable)> Placements(UiRepository ui, ModelAccess model, BusinessObject item,
+        UiEntityDefinition view, IEnumerable<UiFormItem> items, bool readOnly)
+    {
+        foreach (var i in items)
+        {
+            if (i.Choose is { } choose)
+            {
+                foreach (var shown in Placements(ui, model, item, view, Branch(ui, model, item, choose), readOnly))
+                    yield return shown;
+                continue;
+            }
+            if (i.Feature != null)
+            {
+                if (Holds(ui, model, item, i.VisibilityCondition))
+                    yield return (i, !readOnly && Editable(ui, model, ShownOf(model, view, item.GetType(), i.Feature), i, item));
+                continue;
+            }
+            var part = (i.Section ?? i.Tile ?? i.Tabs)!;
+            if (!Holds(ui, model, item, part.VisibilityCondition))
+                continue;
+            foreach (var shown in Placements(ui, model, item, view, part.Ref == null ? part.Items : view.Forms[part.Ref].Items,
+                         readOnly || !Holds(ui, model, item, part.EditCondition)))
+                yield return shown;
+        }
+    }
+
+    /// <summary>Whether a condition holds for the object, with the request's session and the entity's custom features.</summary>
+    private static bool Holds(UiRepository ui, ModelAccess model, BusinessObject item, string? condition)
+        => UiExpressions.Holds(item, condition, model.Session, ui.FindEntity(item.GetType())?.CustomFeatures);
+
+    /// <summary>A filter expression on <paramref name="type"/> for the database, with <paramref name="context"/> as its <c>context</c>.</summary>
+    private static LambdaExpression? Condition(UiRepository ui, ModelAccess model, Type type, string? expression, object? context = null)
+        => expression == null ? null : UiExpressions.Filter(type, expression, context, model.Session, ui.FindEntity(type)?.CustomFeatures);
+
+    private static List<UiFormItem> Branch(UiRepository ui, ModelAccess model, BusinessObject item, UiChoose choose)
+        => choose.When.FirstOrDefault(w => Holds(ui, model, item, w.Test))?.Items ?? choose.Else ?? [];
+
+    /// <summary>Whether a placed feature can be edited now: a property, not read-only, its edit conditions true.</summary>
+    private static bool Editable(UiRepository ui, ModelAccess model, Shown shown, UiFormItem placement, BusinessObject item)
+        => shown.Property is { } p && !ReadOnly(ui, p, placement, item.OID == 0)
+           && Holds(ui, model, item, placement.EditCondition) && Holds(ui, model, item, ui.GetFeature(p).EditCondition);
+
     /// <summary>Whether a placed feature is read-only: the placement's edit mode, else the feature's; "add" allows new objects only.</summary>
     private static bool ReadOnly(UiRepository ui, MetaProperty p, UiFormItem? placement, bool isNew)
         => p is PrincipalPropertyInfo || (placement?.Edit ?? ui.GetFeature(p).Edit) switch { "none" => true, "add" => !isNew, _ => false };
@@ -419,8 +590,9 @@ public static class NotUi
             && !items.Contains(Convert.ToString(chosen, CultureInfo.InvariantCulture) ?? ""))
             return ui.GetMessage(UiMessages.NotAChoice, $"'{chosen}'");
         if (p is ReferencePropertyInfo reference && ModelAccess.Value(item, p) is BusinessObject target
-            && ChoicesOf(ui, p).Lookup is { Filter: { } filter }
-            && !await model.PassesAsync(reference.TargetType, target.OID, ui.LookupFilters.Find(reference.TargetType, filter)!))
+            && ChoicesOf(ui, p).Lookup is var lookup && (lookup.Filter != null || lookup.FilterExpression != null)
+            && !await model.PassesAsync(reference.TargetType, target.OID, Filter(ui, reference.TargetType, lookup),
+                Condition(ui, model, reference.TargetType, lookup.FilterExpression, item)))
             return ui.GetMessage(UiMessages.NotAChoice, $"{reference.TargetType.Name} {target.OID}");
         return null;
     }
@@ -472,7 +644,7 @@ public static class NotUi
                 return (null, null, null, Results.NotFound());
             // References of every form of the entity: which form applies is only known once the object's type is.
             var references = view.Forms.Values.SelectMany(f => AllFeatures(f.Items)).Distinct()
-                .Where(f => ModelAccess.IsReference(model.Property(classInfo.Type, f)));
+                .Where(f => !view.CustomFeatures.ContainsKey(f) && ModelAccess.IsReference(model.Property(classInfo.Type, f)));
             if (await model.FindAsync(classInfo.Type, id, references) is not { } found)
                 return (null, null, null, Results.NotFound());
             item = found;
@@ -496,34 +668,63 @@ public static class NotUi
             ["text"] = isNew ? null : ui.GetDisplayText(item),
             ["style"] = Style(form.Style),
             ["entityStyle"] = Style(view.Style),
-            ["items"] = FormItems(ui, model, item, view, form.Items, isNew),
+            // Conditions or custom features: the client asks again (evaluate) when values change.
+            ["dynamic"] = Dynamic(view, form.Items, []),
+            ["items"] = FormItems(ui, model, item, view, form.Items, isNew, readOnly: false),
         };
     }
 
-    /// <summary>A form's items in order; a section that refers to another form shows that form's items as its own.</summary>
+    /// <summary>Whether what the form shows depends on the object's values: conditions, choose or custom features that update.</summary>
+    private static bool Dynamic(UiEntityDefinition view, IEnumerable<UiFormItem> items, HashSet<string> seen)
+        => items.Any(i => i.Choose != null || i.VisibilityCondition != null || i.EditCondition != null
+            || (i.Feature != null && (Updates(view, i) || view.Features.GetValueOrDefault(i.Feature)?.EditCondition != null))
+            || ((i.Section ?? i.Tile ?? i.Tabs) is { } part && (part.VisibilityCondition != null || part.EditCondition != null
+                || (part.Ref == null ? Dynamic(view, part.Items, seen) : seen.Add(part.Ref) && Dynamic(view, view.Forms[part.Ref].Items, seen)))));
+
+    /// <summary>Whether a placed custom feature is computed again on every change: auto-update of the placement, else of the feature.</summary>
+    private static bool Updates(UiEntityDefinition view, UiFormItem placement)
+        => view.CustomFeatures.TryGetValue(placement.Feature!, out var custom)
+           && (placement.Style.GetValueOrDefault(UiStyles.AutoUpdate) ?? custom.Style.GetValueOrDefault(UiStyles.AutoUpdate)) is not false;
+
+    /// <summary>
+    /// A form's items in order, as the object is now: hidden ones left out, a choose replaced by its branch, a section
+    /// that refers to another form with that form's items.
+    /// </summary>
     private static JsonArray FormItems(UiRepository ui, ModelAccess model, BusinessObject item, UiEntityDefinition view,
-        List<UiFormItem> items, bool isNew)
-        => new([.. items.Select(i =>
+        List<UiFormItem> items, bool isNew, bool readOnly)
+        => new([.. items.SelectMany(i => FormItem(ui, model, item, view, i, isNew, readOnly))]);
+
+    private static IEnumerable<JsonNode> FormItem(UiRepository ui, ModelAccess model, BusinessObject item, UiEntityDefinition view,
+        UiFormItem i, bool isNew, bool readOnly)
+    {
+        if (i.Choose is { } choose)
+            return Branch(ui, model, item, choose).SelectMany(b => FormItem(ui, model, item, view, b, isNew, readOnly));
+        if (i.Feature != null)
         {
-            if (i.Feature != null)
-            {
-                var p = model.Property(item.GetType(), i.Feature);
-                var feature = Describe(ui, p, i, i.Style, isNew);
-                feature["kind"] = "feature";
-                feature["value"] = FieldValue(ui, model, item, p);
-                return (JsonNode)feature;
-            }
-            var (kind, part) = i.Section != null ? ("section", i.Section) : i.Tile != null ? ("tile", i.Tile) : ("tabs", i.Tabs!);
-            return new JsonObject
-            {
-                ["kind"] = kind,
-                ["name"] = part.Name,
-                ["ref"] = part.Ref,
-                ["title"] = UiRepository.Resolve(part.Style.GetValueOrDefault(UiStyles.Title), ""),
-                ["style"] = Style(part.Style),
-                ["items"] = FormItems(ui, model, item, view, part.Ref == null ? part.Items : view.Forms[part.Ref].Items, isNew),
-            };
-        })]);
+            if (!Holds(ui, model, item, i.VisibilityCondition))
+                return [];
+            var shown = ShownOf(model, view, item.GetType(), i.Feature);
+            var feature = Describe(ui, shown, i, i.Style, isNew);
+            if (readOnly || !Editable(ui, model, shown, i, item))
+                feature["readOnly"] = true;
+            feature["kind"] = "feature";
+            feature["value"] = FieldValue(ui, model, item, shown);
+            return [feature];
+        }
+        var (kind, part) = i.Section != null ? ("section", i.Section) : i.Tile != null ? ("tile", i.Tile) : ("tabs", i.Tabs!);
+        if (!Holds(ui, model, item, part.VisibilityCondition))
+            return [];
+        return [new JsonObject
+        {
+            ["kind"] = kind,
+            ["name"] = part.Name,
+            ["ref"] = part.Ref,
+            ["title"] = UiRepository.Resolve(part.Style.GetValueOrDefault(UiStyles.Title), ""),
+            ["style"] = Style(part.Style),
+            ["items"] = FormItems(ui, model, item, view, part.Ref == null ? part.Items : view.Forms[part.Ref].Items, isNew,
+                readOnly || !Holds(ui, model, item, part.EditCondition)),
+        }];
+    }
 
     // ── Lookup ────────────────────────────────────────────────────────────────
 
@@ -536,15 +737,16 @@ public static class NotUi
         if (Find(model, ui, entity) is not var (classInfo, view)
             || view.Lookups.GetValueOrDefault(lookup ?? UiNames.DefaultLookup) is not { } definition)
             return Results.NotFound();
-        return await Choose(ui, model, classInfo.Type, view, definition, lookup ?? UiNames.DefaultLookup, list, q, take, request);
+        return await Choose(ui, model, classInfo.Type, view, definition, lookup ?? UiNames.DefaultLookup, list, q, take, request, context: null);
     }
 
     /// <summary>
     /// Choices for a feature of the entity: for a reference, the objects its lookup finds (what the lookup leaves out
     /// comes from the target's default lookup), shown with its list; for a value feature, its lookup's items. With
-    /// <paramref name="lookup"/>, the choices for the filter feature of that lookup of the entity.
+    /// <paramref name="lookup"/>, the choices for the filter feature of that lookup of the entity. <paramref name="oid"/>
+    /// names the object the choice is made for: the <c>context</c> of a filter expression (else a new object).
     /// </summary>
-    private static async Task<IResult> Choices(string entity, string feature, string? lookup, string? q, int? take,
+    private static async Task<IResult> Choices(string entity, string feature, string? lookup, int? oid, string? q, int? take,
         HttpRequest request, UiRepository ui, ISessionFactory sessions)
     {
         using var session = sessions.Create();
@@ -572,8 +774,13 @@ public static class NotUi
         if (p is not ReferencePropertyInfo || ModelAccess.ReferenceTarget(p) is not { } targetType)
             return Results.NotFound();
         var (effective, list) = Effective(ui, targetType, own, style);
+        object? context = null;
+        if (lookup == null && effective.FilterExpression != null)
+            context = oid is { } id ? await model.FindAsync(classInfo.Type, id, []) : null;
+        if (lookup == null && effective.FilterExpression != null && context == null && !classInfo.Type.IsAbstract)
+            context = Activator.CreateInstance(classInfo.Type);
         return await Choose(ui, model, targetType, ui.GetEntity(targetType), effective,
-            lookup == null ? $"{entity}.{feature}" : $"{entity}/{lookup}.{feature}", list, q, take, request);
+            lookup == null ? $"{entity}.{feature}" : $"{entity}/{lookup}.{feature}", list, q, take, request, context);
     }
 
     /// <summary>The effective lookup of a reference feature and the list that shows its choices.</summary>
@@ -588,6 +795,7 @@ public static class NotUi
         {
             Style = own.Style.Count > 0 ? own.Style : fallback.Style,
             Filter = own.Filter ?? fallback.Filter,
+            FilterExpression = own.FilterExpression ?? fallback.FilterExpression,
             TextFilter = own.TextFilter ?? fallback.TextFilter,
             FilterFeatures = own.FilterFeatures ?? fallback.FilterFeatures,
             OrderBy = own.OrderBy ?? fallback.OrderBy,
@@ -596,23 +804,27 @@ public static class NotUi
     }
 
     private static async Task<IResult> Choose(UiRepository ui, ModelAccess model, Type type, UiEntityDefinition view,
-        UiLookupDefinition lookup, string lookupName, string? list, string? q, int? take, HttpRequest request)
+        UiLookupDefinition lookup, string lookupName, string? list, string? q, int? take, HttpRequest request, object? context)
     {
         if (take is < 1 or > MaxTake)
             return Problem(400, $"take must be between 1 and {MaxTake}.");
         var listName = list ?? lookup.Style.GetValueOrDefault(UiStyles.List)?.ToString() ?? UiNames.ShortList;
         if (view.Lists.GetValueOrDefault(listName) is not { } shown)
             return Results.NotFound();
-        if (Filled(request, q, model, type, lookup, lookupName, out var filled) is { } invalid)
+        if (Filled(request, q, model, view, type, lookup, lookupName, out var filled) is { } invalid)
             return Problem(400, invalid);
 
-        var columns = shown.Columns.Select(name => model.Property(type, name)).ToList();
+        var columns = shown.Columns.Select(name => ShownOf(model, view, type, name)).ToList();
         var text = view.Style.GetValueOrDefault(UiStyles.Text) as string;
         var order = (lookup.OrderBy ?? (shown.OrderBy.Count > 0 ? shown.OrderBy : null))?.Select(UiNames.ParseOrder).ToList()
             ?? (text != null && model.Property(type, text).PropertyType == typeof(string) ? [(text, false)] : []);
         var (items, total) = await model.QueryAsync(type, new ModelAccess.Query(
             Filter(ui, type, lookup), lookup.TextFilter ?? [], q, filled, order,
-            columns.Where(ModelAccess.IsReference).Select(c => c.PropertyName), 0, take ?? DefaultPageSize));
+            columns.Where(c => c.IsReference).Select(c => c.Name), 0, take ?? DefaultPageSize)
+            {
+                Condition = Condition(ui, model, type, lookup.FilterExpression, context),
+                Computed = Computed(model, view, type, columns, order, filled),
+            });
 
         return Results.Ok(new JsonObject
         {
@@ -623,7 +835,7 @@ public static class NotUi
             ["filters"] = Filters(ui, model, type, lookup),
             ["total"] = total,
             ["style"] = Style(lookup.Style),
-            ["columns"] = new JsonArray([.. columns.Select(c => Describe(ui, c, null, shown.ColumnStyles.GetValueOrDefault(c.PropertyName)))]),
+            ["columns"] = new JsonArray([.. columns.Select(c => Describe(ui, c, null, shown.ColumnStyles.GetValueOrDefault(c.Name)))]),
             ["items"] = new JsonArray([.. items.Select(item => Row(ui, model, item, columns))]),
         });
     }
@@ -634,10 +846,14 @@ public static class NotUi
     /// <summary>The filter features of a lookup, described like columns, for the client to build inputs from.</summary>
     private static JsonArray Filters(UiRepository ui, ModelAccess model, Type type, UiLookupDefinition lookup)
         => new([.. (lookup.FilterFeatures ?? []).Select(f =>
-            Describe(ui, model.Property(type, f.Name), new UiFormItem { Feature = f.Name, Gui = f.Gui, Edit = "" }, f.Style))]);  // a filter input is never read-only
+        {
+            var filter = Describe(ui, ShownOf(model, ui.GetEntity(type), type, f.Name), new UiFormItem { Feature = f.Name, Gui = f.Gui, Edit = "" }, f.Style);
+            filter["readOnly"] = false;   // a filter input is never read-only, even for a custom feature
+            return (JsonNode)filter;
+        })]);
 
     /// <summary>Checks the quick search and reads the filled filter features of a request ("f.Name=value"); returns an error or null.</summary>
-    private static string? Filled(HttpRequest request, string? q, ModelAccess model, Type type, UiLookupDefinition lookup, string name,
+    private static string? Filled(HttpRequest request, string? q, ModelAccess model, UiEntityDefinition view, Type type, UiLookupDefinition lookup, string name,
         out List<(string Field, object Value)> filled)
     {
         filled = [];
@@ -650,7 +866,8 @@ public static class NotUi
                 return $"Lookup '{name}' has no filter feature '{feature}'.";
             if (string.IsNullOrEmpty(text))
                 continue;
-            if (ModelAccess.FilterValue(model.Property(type, feature), text.ToString()) is not { } value)
+            if ((view.CustomFeatures.TryGetValue(feature, out var custom) ? ModelAccess.FilterValue(UiExpressions.TypeOf(custom), text.ToString())
+                    : ModelAccess.FilterValue(model.Property(type, feature), text.ToString())) is not { } value)
                 return $"'{text}' is no valid value for filter feature '{feature}'.";
             filled.Add((feature, value));
         }
@@ -659,7 +876,33 @@ public static class NotUi
 
     // ── Features ──────────────────────────────────────────────────────────────
 
-    /// <summary>Everything the client needs to show and edit a property: title, control, format, rules.</summary>
+    /// <summary>Everything the client needs to show and edit a feature: title, control, format, rules.</summary>
+    private static JsonObject Describe(UiRepository ui, Shown shown, UiFormItem? placement, Dictionary<string, object?>? placementStyle,
+        bool isNew = false)
+        => shown.Property is { } p ? Describe(ui, p, placement, placementStyle, isNew) : DescribeCustom(ui, shown.Name, shown.Custom!, placement, placementStyle);
+
+    /// <summary>A custom feature: computed, so never editable, required or sortable; its type comes from its data-type.</summary>
+    private static JsonObject DescribeCustom(UiRepository ui, string name, UiCustomFeature custom, UiFormItem? placement,
+        Dictionary<string, object?>? placementStyle)
+    {
+        var clr = UiExpressions.TypeOf(custom);
+        var style = new Dictionary<string, object?>(ui.GetTypeStyle(clr));
+        foreach (var (key, value) in custom.Style.Concat(placementStyle ?? []))
+            style[key] = value;
+        var type = TypeName(clr);
+        return new JsonObject
+        {
+            ["name"] = name,
+            ["title"] = UiRepository.Resolve(style.GetValueOrDefault(UiStyles.Title), name),
+            ["style"] = Style(style),
+            ["type"] = type,
+            ["gui"] = placement?.Gui ?? custom.Gui ?? DefaultGui(type),
+            ["required"] = false,
+            ["readOnly"] = true,
+            ["computed"] = true,
+        };
+    }
+
     private static JsonObject Describe(UiRepository ui, MetaProperty p, UiFormItem? placement, Dictionary<string, object?>? placementStyle,
         bool isNew = false)
     {
@@ -671,7 +914,7 @@ public static class NotUi
             ["title"] = UiRepository.Resolve(style.GetValueOrDefault(UiStyles.Title), p.PropertyName),
             ["style"] = Style(style),
             ["type"] = FieldType(p),
-            ["gui"] = placement?.Gui ?? settings.Gui ?? DefaultGui(p),
+            ["gui"] = placement?.Gui ?? settings.Gui ?? DefaultGui(FieldType(p)),
             ["required"] = p.IsRequired || style.GetValueOrDefault(UiStyles.Mandatory) is true,
             ["readOnly"] = ReadOnly(ui, p, placement, isNew),
         };
@@ -686,11 +929,11 @@ public static class NotUi
         return field;
     }
 
-    private static string FieldType(MetaProperty p)
+    private static string FieldType(MetaProperty p) => ModelAccess.IsReference(p) ? "reference" : TypeName(p.PropertyType);
+
+    private static string TypeName(Type clr)
     {
-        if (ModelAccess.IsReference(p))
-            return "reference";
-        var type = Nullable.GetUnderlyingType(p.PropertyType) ?? p.PropertyType;
+        var type = Nullable.GetUnderlyingType(clr) ?? clr;
         return type == typeof(bool) ? "boolean"
             : type == typeof(DateTime) ? "dateTime"
             : type == typeof(Guid) ? "guid"
@@ -699,7 +942,7 @@ public static class NotUi
             : "string";
     }
 
-    private static string DefaultGui(MetaProperty p) => FieldType(p) switch
+    private static string DefaultGui(string type) => type switch
     {
         "reference" => "lookup",
         "boolean" => "checkbox",
@@ -707,6 +950,11 @@ public static class NotUi
         "integer" or "number" => "number",
         _ => "text",
     };
+
+    private static JsonNode? FieldValue(UiRepository ui, ModelAccess model, BusinessObject item, Shown shown)
+        => shown.Property is { } p ? FieldValue(ui, model, item, p)
+            : ModelAccess.ScalarToJson(UiExpressions.Evaluate(item, shown.Custom!.Expression, UiExpressions.TypeOf(shown.Custom),
+                model.Session, ui.FindEntity(item.GetType())?.CustomFeatures));
 
     private static JsonNode? FieldValue(UiRepository ui, ModelAccess model, BusinessObject item, MetaProperty p)
     {

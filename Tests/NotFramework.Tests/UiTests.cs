@@ -234,7 +234,7 @@ public sealed class UiTests : IAsyncLifetime
 
         Assert.Equal(("default", "Kontakt", "Ada", "blue"), ((string?)form["form"], (string?)form["title"], (string?)form["text"], (string?)form["entityStyle"]!["accent"]));
         var items = form["items"]!;
-        Assert.Equal(["feature", "section", "tabs"], Names(items, "kind"));
+        Assert.Equal(["feature", "section", "feature", "tabs"], Names(items, "kind"));   // the choose shows its branch in its place
         var name = items[0]!;
         Assert.Equal((true, 80, "Ada", "text", 200), ((bool)name["required"]!, (int)name["maxLength"]!, (string?)name["value"], (string?)name["gui"], (int)name["style"]!["width"]!));
         var general = items[1]!;
@@ -242,13 +242,14 @@ public sealed class UiTests : IAsyncLifetime
         var phone = general["items"]![0]!;
         Assert.Equal(("+00 000 0000", "left", "phone"),   // feature style + placement style, custom control
             ((string?)phone["style"]!["mask"], (string?)phone["style"]!["title-placement"], (string?)phone["gui"]));
-        var location = items[2]!["items"]![0]!;
+        Assert.Equal(("StationRegion", "North", true), ((string?)items[2]!["name"], (string?)items[2]!["value"], (bool)items[2]!["computed"]!));
+        var location = items[3]!["items"]![0]!;
         Assert.Equal(("section", "Heimatbahnhof"), ((string?)location["kind"], (string?)location["title"]));   // title: { ref: HomeStation }
         var tiles = location["items"]!;
         Assert.Equal(["tile", "tile"], Names(tiles, "kind"));
         var summary = tiles[1]!["items"]![0]!;
         Assert.Equal(("add", true), ((string?)summary["ref"], (bool)summary["style"]!["readOnly"]!));
-        Assert.Equal(["Name", "Phone"], AllFeatures(summary["items"]!).Select(f => (string?)f["name"]));   // the "add" form's items, shown here
+        Assert.Equal(["Name", "Phone", "Summary"], AllFeatures(summary["items"]!).Select(f => (string?)f["name"]));   // the "add" form's items, shown here
         var home = Feature(form, "HomeStation");
         Assert.Equal(("Sample.Product.Station", "S1"), ((string?)home["target"], (string?)home["value"]!["text"]));
     }
@@ -260,7 +261,7 @@ public sealed class UiTests : IAsyncLifetime
 
         var contact = await Get(client, "/ui/form/Contact/new?form=add");
         Assert.Equal(("add", null), ((string?)contact["form"], (int?)contact["oid"]));
-        Assert.Equal(["Name", "Phone"], AllFeatures(contact["items"]!).Select(f => (string?)f["name"]));
+        Assert.Equal(["Name", "Phone", "Summary"], AllFeatures(contact["items"]!).Select(f => (string?)f["name"]));
 
         Assert.Equal("NEW", (string?)Feature(await Get(client, "/ui/form/Station/new"), "Code")["value"]);
         Assert.Equal(2, (int)(await Get(client, "/ui/list/Station"))["total"]!);
@@ -362,6 +363,121 @@ public sealed class UiTests : IAsyncLifetime
         Assert.Equal(1, (int)(await Get(client, "/ui/list/Contact"))["total"]!);
     }
 
+    // ── Expressions ───────────────────────────────────────────────────────────
+
+    private static async Task<JsonNode> Evaluate(HttpClient client, string url, object values)
+    {
+        var response = await client.PostAsJsonAsync(url, values);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        return (await response.Content.ReadFromJsonAsync<JsonNode>())!;
+    }
+
+    [Fact]
+    public async Task Form_ShowsWhatItsConditionsAllow_AndEvaluatesUnsavedValues()
+    {
+        var client = await Start();
+
+        var saved = await Get(client, $"/ui/form/Contact/{_adaOid}");
+        Assert.True((bool)saved["dynamic"]!);
+        Assert.DoesNotContain("Birthday", AllFeatures(saved["items"]!).Select(f => (string?)f["name"]));   // visibility-condition: Active
+
+        var active = await Evaluate(client, $"/ui/form/Contact/{_adaOid}/evaluate", new { Active = true, HomeStation = (int?)null });
+        var features = AllFeatures(active["items"]!).Select(f => (string?)f["name"]).ToList();
+        Assert.Contains("Birthday", features);
+        Assert.Equal("Ada (-)", (string?)Feature(active, "Summary")["value"]);         // choose: else branch, computed from unsaved values
+        Assert.DoesNotContain("StationRegion", features);
+
+        Assert.Equal("S1", (string?)Feature(await Get(client, $"/ui/form/Contact/{_adaOid}"), "HomeStation")["value"]!["text"]);   // nothing saved
+    }
+
+    [Fact]
+    public async Task Save_RefusesWhatConditionsHide_AndCustomFeatures()
+    {
+        var client = await Start();
+
+        var (hidden, problem) = await Save(client, $"/ui/form/Contact/{_adaOid}", new { Birthday = "1999-01-01T00:00:00" });
+        Assert.Equal((HttpStatusCode.BadRequest, "This feature is read-only."), (hidden, (string?)problem!["errors"]!["Birthday"]![0]));
+        var (computed, error) = await Save(client, $"/ui/form/Contact/{_adaOid}", new { Summary = "x" });
+        Assert.Equal((HttpStatusCode.BadRequest, "This feature is read-only."), (computed, (string?)error!["errors"]!["Summary"]![0]));
+
+        var (shown, _) = await Save(client, $"/ui/form/Contact/{_adaOid}", new { Active = true, Birthday = "1999-01-01T00:00:00" });   // shown once Active is set
+        Assert.Equal(HttpStatusCode.OK, shown);
+    }
+
+    [Fact]
+    public async Task List_ComputesCustomFeaturesInTheDatabase_AndSortsAndFiltersByThem()
+    {
+        var client = await Start();
+
+        var list = await Get(client, "/ui/list/Contact?list=overview");
+        var sorted = await Get(client, "/ui/list/Contact?list=overview&orderBy=Summary%20desc");
+        var filtered = await Get(client, "/ui/list/Contact?list=overview&lookup=search&f.StationRegion=nor");
+
+        Assert.Equal(["Name", "Summary", "StationRegion", "HomeStation"], Names(list["columns"]!));
+        Assert.Equal("S1", (string?)list["rows"]![0]!["values"]!["HomeStation"]!["text"]);   // a reference column next to computed ones
+        Assert.True((bool)list["columns"]![1]!["computed"]!);
+        var (ada, bob) = (list["rows"]![0]!["values"]!, list["rows"]![1]!["values"]!);
+        Assert.Equal(("Ada (S1)", "North"), ((string?)ada["Summary"], (string?)ada["StationRegion"]));
+        Assert.Equal(("Bob (-)", null), ((string?)bob["Summary"], (string?)bob["StationRegion"]));   // np: no station, no region
+        Assert.Equal(["Bob", "Ada"], Names(sorted["rows"]!, "text"));
+        Assert.Equal(["Ada"], Names(filtered["rows"]!, "text"));
+        Assert.False((bool)filtered["filters"]![2]!["readOnly"]!);
+    }
+
+    [Fact]
+    public async Task CustomFeature_WithoutAutoUpdate_DoesNotMakeAFormDynamic()
+    {
+        var client = await Start(FilesSource());
+
+        var add = await Get(client, $"/ui/form/Contact/{_adaOid}?form=add");
+        Assert.False((bool)add["dynamic"]!);
+        Assert.Equal(("Ada (S1)", false), ((string?)Feature(add, "Summary")["value"], (bool)Feature(add, "Summary")["style"]!["auto-update"]!));
+
+        Edit("product.ui.yaml", "{ feature: Summary, style: { auto-update: false } }", "{ feature: Summary }");
+        Assert.Equal(HttpStatusCode.NoContent, (await client.PostAsync("/ui/reload", null)).StatusCode);
+        Assert.True((bool)(await Get(client, $"/ui/form/Contact/{_adaOid}?form=add"))["dynamic"]!);
+    }
+
+    [Fact]
+    public async Task Expressions_UseOtherCustomFeaturesAndTheSession()
+    {
+        var client = await Start(FilesSource());
+        Edit("product.ui.yaml", "expression: np(HomeStation.Region.Name)", "expression: 'np(HomeStation.Region.Name) + \" / \" + Summary'");
+        Edit("product.ui.yaml", "visibility-condition: Active", "visibility-condition: Active && session.Broker != null");
+        Assert.Equal(HttpStatusCode.NoContent, (await client.PostAsync("/ui/reload", null)).StatusCode);
+
+        var ada = (await Get(client, "/ui/list/Contact?list=overview"))["rows"]![0]!["values"]!;
+        var active = await Evaluate(client, $"/ui/form/Contact/{_adaOid}/evaluate", new { Active = true });
+
+        Assert.Equal("North / Ada (S1)", (string?)ada["StationRegion"]);
+        Assert.Contains("Birthday", AllFeatures(active["items"]!).Select(f => (string?)f["name"]));
+    }
+
+    [Fact]
+    public async Task Reload_RejectsCustomFeaturesThatReferToEachOther()
+    {
+        var client = await Start(FilesSource());
+        Edit("product.ui.yaml", "expression: np(HomeStation.Region.Name)", "expression: Summary");
+        Edit("product.ui.yaml", "expression: 'Name + \" (\" + (HomeStation == null ? \"-\" : HomeStation.Code) + \")\"'", "expression: StationRegion");
+
+        var response = await client.PostAsync("/ui/reload", null);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Contains("refer to each other in a circle: StationRegion -> Summary -> StationRegion", await response.Content.ReadAsStringAsync());
+    }
+
+    [Fact]
+    public async Task Reload_RejectsAnExpressionThatDoesNotParse()
+    {
+        var client = await Start(FilesSource());
+        Edit("product.ui.yaml", "visibility-condition: Active", "visibility-condition: Activ");
+
+        var response = await client.PostAsync("/ui/reload", null);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Contains("expression 'Activ' does not work", await response.Content.ReadAsStringAsync());
+    }
+
     // ── Lookups ───────────────────────────────────────────────────────────────
 
     [Fact]
@@ -396,7 +512,7 @@ public sealed class UiTests : IAsyncLifetime
         var client = await Start();
 
         var all = await Get(client, "/ui/list/Contact?lookup=search");
-        Assert.Equal(["Name", "HomeStation"], Names(all["filters"]!));
+        Assert.Equal(["Name", "HomeStation", "StationRegion"], Names(all["filters"]!));
         Assert.Equal(("reference", 200), ((string?)all["filters"]![1]!["type"], (int)all["filters"]![1]!["style"]!["width"]!));
         Assert.Equal(["Bob"], Names((await Get(client, "/ui/list/Contact?lookup=search&f.Name=OB"))["rows"]!, "text"));            // contains, ignoring case
         Assert.Equal(["Ada"], Names((await Get(client, $"/ui/list/Contact?lookup=search&f.HomeStation={_stationOid}"))["rows"]!, "text"));
@@ -490,7 +606,7 @@ public sealed class UiTests : IAsyncLifetime
         Assert.Equal("Bahnhof S1 ist geschlossen.", InCulture("de", () => string.Format(ui.GetText<Station>("Closed"), "S1")));
         Assert.Throws<KeyNotFoundException>(() => ui.GetText<Station>("Nope"));
         Assert.Equal("fallback", ui.GetTextOrDefault(typeof(Station), "Nope", "fallback"));
-        Assert.Equal(("WithRegion", "complete"), (ui.GetFeature(Contact.HomeStationInfo).Lookup!.Filter, ui.GetStyle(Contact.HomeStationInfo)["list"]));
+        Assert.Equal(("HasRegion", "complete"), (ui.GetFeature(Contact.HomeStationInfo).Lookup!.FilterExpression, ui.GetStyle(Contact.HomeStationInfo)["list"]));
     }
 
     [Fact]

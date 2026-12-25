@@ -17,6 +17,8 @@ export interface Field {
   target?: string;
   /** Fixed values a value feature may take. */
   items?: string[];
+  /** A custom feature: computed by the server (in the database for lists), never edited. */
+  computed?: boolean;
 }
 
 export interface Reference {
@@ -69,6 +71,8 @@ export interface FormView {
   text: string | null;
   style: Style;
   entityStyle: Style;
+  /** What the form shows depends on its values (conditions, custom features): ask again with evaluate when they change. */
+  dynamic: boolean;
   items: FormItem[];
 }
 
@@ -147,10 +151,14 @@ export const api = {
   save: (entity: string, oid: number | 'new', values: Record<string, unknown>, form?: string) =>
     call<FormView>('POST', `/form/${at(entity)}/${oid}${query({ form })}`, values),
 
+  /** The form as it would be with the values set; nothing is saved. */
+  evaluate: (entity: string, oid: number | 'new', values: Record<string, unknown>, form?: string) =>
+    call<FormView>('POST', `/form/${at(entity)}/${oid}/evaluate${query({ form })}`, values),
+
   remove: (entity: string, oid: number) => call<void>('DELETE', `/form/${at(entity)}/${oid}`),
 
   /** Choices for a feature of an entity, or (with lookup) for a filter feature of that lookup. */
-  choices: (entity: string, feature: string, p: { lookup?: string; q?: string; take?: number }) =>
+  choices: (entity: string, feature: string, p: { lookup?: string; oid?: number; q?: string; take?: number }) =>
     call<Choices>('GET', `/lookup/${at(entity)}/${encodeURIComponent(feature)}${query(p)}`),
 };
 

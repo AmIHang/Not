@@ -11,7 +11,7 @@ export interface ControlProps {
   error?: string;
   readOnly: boolean;
   /** The entity the feature belongs to, and for a list's filter feature the lookup it belongs to. */
-  owner: { entity: string; lookup?: string };
+  owner: { entity: string; lookup?: string; oid?: number };
   /** A form field, or an input that filters a list (empty means: no filter). */
   mode: 'form' | 'filter';
 }
