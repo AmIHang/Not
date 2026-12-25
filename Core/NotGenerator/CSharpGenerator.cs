@@ -114,7 +114,7 @@ public static class CSharpGenerator
 
         if (other.Multiplicity == Multiplicity.Many)
         {
-            AddSyncedReference(m, otherType, one.Property, $"SetReference(this, ref {Field(one.Property)}, value, x => x.{other.Property})");
+            AddSyncedReference(m, otherType, one.Property, $"SetReference(this, ref {Field(one.Property)}, value, x => x.{other.Property}, \"{other.Property}\")");
             var collection = $"global::System.Collections.Generic.ICollection<{oneType}>";
             om.Members.Add($"private {collection} {Field(other.Property)};");
             om.Members.Add($"public {collection} {other.Property} => LazyLoad(ref {Field(other.Property)});");

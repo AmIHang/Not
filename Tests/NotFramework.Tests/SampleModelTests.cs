@@ -132,6 +132,36 @@ public sealed class SampleModelTests : IDisposable
     }
 
     [Fact]
+    public void SettingAReference_DoesNotLoadTheCollections_AndTheyLoadWithTheChange()
+    {
+        using (var session = NewSession())
+        {
+            var other = session.Broker.Create<Station>();
+            other.Code = "S2";
+            session.Commit();
+        }
+
+        using (var session = NewSession())
+        {
+            var ada = session.Query<Contact>().Single(c => c.Name == "Ada");
+            var (s1, s2) = (ada.HomeStation!, session.Query<Station>().Single(s => s.Code == "S2"));
+            var (old, added) = (Context(session).Entry(s1).Collection(s => s.Residents), Context(session).Entry(s2).Collection(s => s.Residents));
+
+            ada.HomeStation = s2;
+
+            Assert.False(old.IsLoaded);                                  // neither station read all of its residents
+            Assert.False(added.IsLoaded);
+            Assert.Equal(["Bob"], s1.Residents.Select(c => c.Name));      // loaded later, with the unsaved change
+            Assert.Equal(["Ada"], s2.Residents.Select(c => c.Name));
+            Assert.Same(s2, ada.HomeStation);
+            session.Commit();
+        }
+
+        using (var session = NewSession())
+            Assert.Equal("S2", session.Query<Contact>().Include(c => c.HomeStation).Single(c => c.Name == "Ada").HomeStation!.Code);
+    }
+
+    [Fact]
     public void LazyLoadAfterSessionEnded_Throws()
     {
         Contact ada;

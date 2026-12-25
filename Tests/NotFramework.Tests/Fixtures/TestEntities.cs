@@ -80,7 +80,7 @@ public class OrderItem : BusinessObject
     public Order? Order
     {
         get => _order;
-        set => SetReference(this, ref _order, value, o => o.Items);
+        set => SetReference(this, ref _order, value, o => o.Items, nameof(Order.Items));
     }
 
     public static readonly OrderItemClassInfo ClassInfo = new();
