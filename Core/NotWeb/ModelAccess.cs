@@ -30,10 +30,14 @@ internal sealed class ModelAccess
         var classes = (_context as ModelDefinition
                 ?? throw new InvalidOperationException($"The registered context must be a {nameof(ModelDefinition)}."))
             .ClassInfos;
-        _byName = classes.ToDictionary(c => c.ClassName);
+        // By full name, and by plain name where only one class has it.
+        _byName = classes.ToDictionary(c => c.Type.FullName!);
+        foreach (var group in classes.GroupBy(c => c.ClassName).Where(g => g.Count() == 1))
+            _byName.TryAdd(group.Key, group.Single());
         _byType = classes.ToDictionary(c => c.Type);
     }
 
+    /// <summary>A class by its full name, or by its plain name while that is unique.</summary>
     public ClassInfo? FindClass(string name) => _byName.GetValueOrDefault(name);
 
     public ClassInfo ClassOf(BusinessObject item) => _byType[item.GetType()];

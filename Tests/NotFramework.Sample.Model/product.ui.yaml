@@ -11,8 +11,8 @@ packages:
                   items:
                     # Changes only the shortcut of the Base layer's command.
                     - command: { name: contacts, shortcut: Ctrl+K }
-                    - command: { name: stations, workflowType: View, workflowEntity: Station }
-                    - command: { name: regions, workflowType: View, workflowEntity: Region }
+                    - command: { name: stations, workflowType: View, workflowEntity: Sample.Product.Station }
+                    - command: { name: regions, workflowType: View, workflowEntity: Sample.Product.Region }
               - group:
                   name: create
                   title: { "": New, de: Neu }
@@ -22,7 +22,7 @@ packages:
                         title: { ref: Sample.Base.Contact/New }
                         shortcut: Ctrl+N
                         workflowType: Add
-                        workflowEntity: Contact
+                        workflowEntity: Sample.Base.Contact
                         style: { form-name: add }
                     - reference: { name: more, menu: extras }
           extras:
@@ -31,9 +31,9 @@ packages:
                   name: shortContacts
                   title: { "": Contacts (short), de: Kontakte (kurz) }
                   workflowType: View
-                  workflowEntity: Contact
+                  workflowEntity: Sample.Base.Contact
                   style: { list: short, lookup: search }
-              - command: { name: newStation, workflowType: Add, workflowEntity: Station, priority: 1 }
+              - command: { name: newStation, workflowType: Add, workflowEntity: Sample.Product.Station, priority: 1 }
   Sample.Base:
     entities:
       Contact:
@@ -97,7 +97,7 @@ packages:
         menus:
           toolbar:
             items:
-              - command: { name: newContact, title: { ref: Contact/New }, workflowType: Add, workflowEntity: Contact }
+              - command: { name: newContact, title: { ref: Contact/New }, workflowType: Add, workflowEntity: Sample.Base.Contact }
   Sample.Product:
     entities:
       Station:

@@ -96,7 +96,7 @@ public static class NotUi
         foreach (var view in ui.AllEntities())
         {
             var where = $"UI of '{view.FullName}'";
-            var classInfo = model.FindClass(view.Name);
+            var classInfo = model.FindClass(view.FullName);
             if (classInfo != null && classInfo.Type.Namespace == view.Package)
                 CheckModelEntity(view, classInfo.Type, model, filters, where);
             else if (FindType(view.FullName) is not { } type)

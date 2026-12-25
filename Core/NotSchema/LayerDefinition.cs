@@ -38,6 +38,8 @@ public class ClassDefinition
     public string? Base { get; set; }
     /// <summary>"TPT" (default) or "TPH"; only on root classes, derived classes use their root's mapping.</summary>
     public string? Mapping { get; set; }
+    /// <summary>Table of the class; default: the last part of its namespace and its name (Not.Modules.Org.Person -> OrgPerson).</summary>
+    public string? Table { get; set; }
     public List<string> Interfaces { get; set; } = [];
     public List<PropertyDefinition> Properties { get; set; } = [];
 }

@@ -129,6 +129,41 @@ public class GeneratorTests
     [Fact]
     public void GeneratedCode_CompilesWithoutWarnings() => Assert.NotNull(Compiled.Value);
 
+    [Fact]
+    public void SameClassNameInTwoNamespaces_IsTwoEntitiesWithTablesOfTheirOwn()
+    {
+        var model = ModelMerger.Merge([
+            LayerLoader.Parse("name: A\nnamespace: Two.Org\ncidPrefix: 1\nclasses: [{ cid: 1, name: Person, properties: [{ id: 1, name: Name, type: string }] }]"),
+            LayerLoader.Parse("""
+                name: B
+                namespace: Two.Crm
+                cidPrefix: 2
+                dependsOn: [A]
+                classes:
+                  - { cid: 1, name: Person, table: CrmContact, properties: [{ id: 1, name: Email, type: string }] }
+                associations:
+                  - id: 1
+                    source: { class: Two.Crm.Person, property: Employee, multiplicity: "0..1" }
+                    target: { class: Two.Org.Person, property: CrmPeople, multiplicity: "*" }
+                """)], "B");
+        var assembly = Compile(CSharpGenerator.Generate(model));
+        using var db = new SqliteMemoryDatabase();
+        using var ctx = (DatabaseContext)Activator.CreateInstance(assembly.GetType("Two.Crm.BModel", true)!,
+            db.Configure(new DbContextOptionsBuilder()).Options)!;
+
+        var tables = ctx.Model.GetEntityTypes().Select(e => e.GetTableName()).Order().ToList();
+        Assert.Equal(["CrmContact", "OrgPerson"], tables);
+        ctx.Database.EnsureCreated();
+        dynamic employee = Activator.CreateInstance(assembly.GetType("Two.Org.Person", true)!)!;
+        dynamic contact = Activator.CreateInstance(assembly.GetType("Two.Crm.Person", true)!)!;
+        employee.Name = "Ada";
+        contact.Email = "ada@example.org";
+        contact.Employee = employee;
+        ctx.Add((object)contact);
+        ctx.SaveChanges();
+        Assert.Single((IEnumerable<object>)employee.CrmPeople);
+    }
+
     // ── Migrations ────────────────────────────────────────────────────────────
 
     private static readonly Lazy<Assembly> BaseOnly = new(() =>

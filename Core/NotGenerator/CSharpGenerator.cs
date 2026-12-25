@@ -17,12 +17,12 @@ public static class CSharpGenerator
 
     public static string Generate(MergedModel model)
     {
-        var classes = model.Classes.ToDictionary(c => c.Name);
+        var classes = model.Classes.ToDictionary(c => c.FullName);
         var members = classes.Keys.ToDictionary(k => k, _ => new ClassMembers());
 
         foreach (var c in model.Classes)
             foreach (var p in c.Properties)
-                AddProperty(members[c.Name], c.Name, p.Definition);
+                AddProperty(members[c.FullName], c.Name, p.Definition);
 
         foreach (var a in model.Associations)
             AddAssociation(members, classes, a);
@@ -39,10 +39,10 @@ public static class CSharpGenerator
 
         foreach (var c in model.Classes)
         {
-            var m = members[c.Name];
-            var baseType = c.Definition.Base == null ? $"{Model}.BusinessObject" : TypeName(classes, c.Definition.Base);
-            var bases = string.Join(", ", c.Interfaces.Select(i => $"global::{model.Interfaces.Single(x => x.Definition.Name == i).Namespace}.{i}").Prepend(baseType));
-            var hides = c.Definition.Base == null ? "" : "new ";
+            var m = members[c.FullName];
+            var baseType = c.Base == null ? $"{Model}.BusinessObject" : TypeName(classes, c.Base);
+            var bases = string.Join(", ", c.Interfaces.Select(i => $"global::{i}").Prepend(baseType));
+            var hides = c.Base == null ? "" : "new ";
 
             sb.Append($"\nnamespace {c.Namespace}\n{{\n    public partial class {c.Name} : {bases}\n    {{\n");
             if (m.Constructor.Count > 0)
@@ -54,6 +54,8 @@ public static class CSharpGenerator
                 sb.Append($"        {line}\n");
             sb.Append($"    }}\n\n    public class {c.Name}ClassInfo : {Model}.Metadata.ClassInfo<{c.Name}>\n    {{\n");
             sb.Append($"        public override int CID => {c.Cid};\n");
+            if (c.Definition.Table != null)
+                sb.Append($"        public override string TableName => \"{c.Definition.Table}\";\n");
             sb.Append($"        public override string TableMappingStrategy => \"{c.Mapping}\";\n    }}\n}}\n");
         }
 
@@ -63,7 +65,7 @@ public static class CSharpGenerator
         sb.Append($"        public {ModelDefinitionName(top)}(global::Microsoft.EntityFrameworkCore.DbContextOptions options) : base(options) {{ }}\n\n");
         sb.Append($"        protected override global::System.Collections.Generic.IEnumerable<{Model}.Metadata.ClassInfo> GetClassInfos()\n        {{\n");
         foreach (var c in model.Classes)
-            sb.Append($"            yield return {TypeName(classes, c.Name)}.ClassInfo;\n");
+            sb.Append($"            yield return {TypeName(classes, c.FullName)}.ClassInfo;\n");
         sb.Append("        }\n    }\n\n");
 
         // The merged UI travels as JSON, so the model assembly needs no UI dependency.
@@ -108,7 +110,7 @@ public static class CSharpGenerator
         var required = one.Multiplicity == Multiplicity.One ? " { IsRequired = true }" : "";
         var om = members[other.Class];
         var m = members[one.Class];
-        m.Infos.Add($"public static readonly {Property}.ReferencePropertyInfo<{one.Class}, {otherType}> {one.Property}Info = new(\"{one.Property}\", inverseNavigation: \"{other.Property}\"){required};");
+        m.Infos.Add($"public static readonly {Property}.ReferencePropertyInfo<{oneType}, {otherType}> {one.Property}Info = new(\"{one.Property}\", inverseNavigation: \"{other.Property}\"){required};");
 
         if (other.Multiplicity == Multiplicity.Many)
         {
@@ -116,9 +118,9 @@ public static class CSharpGenerator
             var collection = $"global::System.Collections.Generic.ICollection<{oneType}>";
             om.Members.Add($"private {collection} {Field(other.Property)};");
             om.Members.Add($"public {collection} {other.Property} => LazyLoad(ref {Field(other.Property)});");
-            om.Constructor.Add($"{Field(other.Property)} = new {Model}.BidirectionalCollection<{other.Class}, {oneType}>(this, x => x.{one.Property}, (x, v) => x.{one.Property} = v);");
+            om.Constructor.Add($"{Field(other.Property)} = new {Model}.BidirectionalCollection<{otherType}, {oneType}>(this, x => x.{one.Property}, (x, v) => x.{one.Property} = v);");
             // The FK name is only used when the reference side does not configure the relationship, which never happens here.
-            om.Infos.Add($"public static readonly {Property}.NavigationPropertyInfo<{other.Class}, {oneType}> {other.Property}Info = new(\"{other.Property}\", \"{one.Property}\", inverseNavigation: \"{one.Property}\");");
+            om.Infos.Add($"public static readonly {Property}.NavigationPropertyInfo<{otherType}, {oneType}> {other.Property}Info = new(\"{other.Property}\", \"{one.Property}\", inverseNavigation: \"{one.Property}\");");
             return;
         }
 
@@ -126,7 +128,7 @@ public static class CSharpGenerator
             $"SetOneToOne(this, ref {Field(one.Property)}, value, x => x.{other.Property}, (x, v) => x.{other.Property} = v)");
         AddSyncedReference(om, oneType, other.Property,
             $"SetOneToOne(this, ref {Field(other.Property)}, value, x => x.{one.Property}, (x, v) => x.{one.Property} = v)");
-        om.Infos.Add($"public static readonly {Property}.PrincipalPropertyInfo<{other.Class}, {oneType}> {other.Property}Info = new(\"{other.Property}\", inverseNavigation: \"{one.Property}\");");
+        om.Infos.Add($"public static readonly {Property}.PrincipalPropertyInfo<{otherType}, {oneType}> {other.Property}Info = new(\"{other.Property}\", inverseNavigation: \"{one.Property}\");");
     }
 
     private static void AddSyncedReference(ClassMembers m, string type, string name, string setter)
@@ -138,7 +140,7 @@ public static class CSharpGenerator
 
     private static string Field(string property) => "_" + char.ToLowerInvariant(property[0]) + property[1..];
 
-    private static string TypeName(Dictionary<string, ModelClass> classes, string name) => $"global::{classes[name].Namespace}.{name}";
+    private static string TypeName(Dictionary<string, ModelClass> classes, string fullName) => $"global::{classes[fullName].FullName}";
 
     private static string ClrType(PropertyDefinition p) => p.Type switch
     {

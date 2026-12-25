@@ -134,8 +134,8 @@ public class SchemaTests
         var association = Assert.Single(ModelMerger.Merge([Base, Product], "Product").Associations);
 
         Assert.Equal("Product", association.Layer);
-        Assert.Equal(new ModelAssociationEnd("Vehicle", "Owner", Multiplicity.ZeroOrOne), association.Source);
-        Assert.Equal(new ModelAssociationEnd("Contact", "Vehicles", Multiplicity.Many), association.Target);
+        Assert.Equal(new ModelAssociationEnd("Not.Product.Assets.Vehicle", "Owner", Multiplicity.ZeroOrOne), association.Source);
+        Assert.Equal(new ModelAssociationEnd("Not.Base.Contact", "Vehicles", Multiplicity.Many), association.Target);
     }
 
     [Fact]
@@ -213,8 +213,56 @@ public class SchemaTests
 
     [Fact]
     public void Merge_DuplicateClassName()
-        => Assert.Contains("'Contact' is defined twice",
-            MergeError(BaseYaml, "name: P\ndependsOn: [Base]\ncidPrefix: 3\nclasses: [{ cid: 300, name: Contact }]"));
+        => Assert.Contains("'Not.Base.Contact' is defined twice",
+            MergeError(BaseYaml, "name: P\nnamespace: Not.Base\ndependsOn: [Base]\ncidPrefix: 3\nclasses: [{ cid: 300, name: Contact }]"));
+
+    // ── Namespaces ────────────────────────────────────────────────────────────
+
+    private const string OtherContactYaml = "name: P\nnamespace: Not.Other\ndependsOn: [Base]\ncidPrefix: 3\nclasses: [{ cid: 300, name: Contact }]";
+
+    [Fact]
+    public void Merge_SameNameInAnotherNamespace_IsAnotherClass()
+    {
+        var model = ModelMerger.Merge([Base, LayerLoader.Parse(OtherContactYaml)], "P");
+
+        Assert.Equal(("BaseContact", "OtherContact"), (model.GetClass("Not.Base.Contact").TableName, model.GetClass("Not.Other.Contact").TableName));
+        Assert.Contains("which is ambiguous (Not.Base.Contact, Not.Other.Contact); use the full name",
+            Assert.Throws<ModelDefinitionException>(() => model.GetClass("Contact")).Message);
+    }
+
+    [Fact]
+    public void Merge_AmbiguousReference_NeedsTheFullName()
+    {
+        const string Plain = "name: C\ndependsOn: [P]\nextensions: [{ class: Contact, properties: [{ id: 1, name: X, type: int }] }]";
+        Assert.Contains("extends class 'Contact', which is ambiguous", MergeError(BaseYaml, OtherContactYaml, Plain));
+
+        var model = ModelMerger.Merge([Base, LayerLoader.Parse(OtherContactYaml), LayerLoader.Parse(Plain.Replace("class: Contact", "class: Not.Other.Contact"))], "C");
+        Assert.Equal("X", Assert.Single(model.GetClass("Not.Other.Contact").Properties).Definition.Name);
+    }
+
+    [Fact]
+    public void Merge_HigherLayerWithTheSameName_LeavesLowerReferencesAlone()
+    {
+        // CustomerOrder (Base) says "base: Order"; a higher layer adding another Order must not make that ambiguous.
+        var model = ModelMerger.Merge([Base, LayerLoader.Parse("name: P\nnamespace: Not.Other\ndependsOn: [Base]\ncidPrefix: 3\nclasses: [{ cid: 1, name: Order }]")], "P");
+
+        Assert.Equal("Not.Base.Order", model.GetClass("Not.Base.CustomerOrder").Base);
+    }
+
+    [Fact]
+    public void Merge_TableNamesMustBeDistinct()
+    {
+        Assert.Contains("'A.Org.Person' and 'B.Org.Person' would both use table 'OrgPerson'",
+            MergeError("name: A\nnamespace: A.Org\ncidPrefix: 1\nclasses: [{ cid: 1, name: Person }]",
+                "name: B\nnamespace: B.Org\ncidPrefix: 2\ndependsOn: [A]\nclasses: [{ cid: 1, name: Person }]"));
+        Assert.Contains("would both use table 'People'",
+            MergeError("name: A\nnamespace: A.Org\ncidPrefix: 1\nclasses: [{ cid: 1, name: Person, table: People }, { cid: 2, name: Group, table: People }]"));
+    }
+
+    [Fact]
+    public void Merge_TableNameCanBeSet()
+        => Assert.Equal("People", ModelMerger.Merge([LayerLoader.Parse("name: A\nnamespace: A.Org\ncidPrefix: 1\nclasses: [{ cid: 1, name: Person, table: People }]")], "A")
+            .GetClass("Person").TableName);
 
     [Fact]
     public void Merge_MissingCid()

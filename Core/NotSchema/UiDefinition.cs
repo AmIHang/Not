@@ -264,6 +264,7 @@ public class UiMenuCommand
     /// <summary>Higher priorities come first within their group; default 0.</summary>
     public int? Priority { get; set; }
     public string? WorkflowType { get; set; }
+    /// <summary>Full name of the entity, with its namespace (e.g. Sample.Base.Contact).</summary>
     public string? WorkflowEntity { get; set; }
     public Dictionary<string, object?> Style { get; set; } = [];
 }

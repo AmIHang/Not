@@ -39,8 +39,8 @@ public class UiMergeTests
                           name: data
                           title: { "": Data }
                           items:
-                            - command: { name: contacts, workflowType: View, workflowEntity: Contact }
-                            - command: { name: employees, workflowType: View, workflowEntity: Employee }
+                            - command: { name: contacts, workflowType: View, workflowEntity: T.Contact }
+                            - command: { name: employees, workflowType: View, workflowEntity: T.Employee }
           T:
             entities:
               Contact:
@@ -69,7 +69,7 @@ public class UiMergeTests
                   default: { textFilter: [Name], style: { list: short } }
                 menus:
                   toolbar:
-                    items: [{ command: { name: edit, workflowType: Add, workflowEntity: Contact } }]
+                    items: [{ command: { name: edit, workflowType: Add, workflowEntity: T.Contact } }]
         """;
 
     /// <summary>The UI files, in load order, merged over the model.</summary>
@@ -200,15 +200,15 @@ public class UiMergeTests
                           items:
                             - command: { name: contacts, icon: person }
                             - group: { name: more, items: [{ reference: { name: r, menu: extras } }] }
-                      - command: { name: top, workflowType: View, workflowEntity: Contact }
+                      - command: { name: top, workflowType: View, workflowEntity: T.Contact }
                   extras:
-                    items: [{ command: { name: x, workflowType: View, workflowEntity: Employee } }]
+                    items: [{ command: { name: x, workflowType: View, workflowEntity: T.Employee } }]
             """), Menus("""
                   main:
                     items:
                       - group: { name: data, items: [{ group: { name: more, items: [{ reference: { name: r, menu: other } }] } }] }
                   other:
-                    items: [{ command: { name: y, workflowType: View, workflowEntity: Contact } }]
+                    items: [{ command: { name: y, workflowType: View, workflowEntity: T.Contact } }]
             """)).Menus;
 
         var items = menus["main"].Items;
@@ -217,7 +217,7 @@ public class UiMergeTests
         Assert.Equal(new Dictionary<string, object?> { [""] = "Data", ["de"] = "Daten" }, data.Title);
         Assert.Equal(["contacts", "employees", null], data.Items.Select(i => i.Command?.Name));
         var contacts = data.Items[0].Command!;
-        Assert.Equal(("View", "Contact", "person"), (contacts.WorkflowType, contacts.WorkflowEntity, contacts.Icon));   // only the icon changed
+        Assert.Equal(("View", "T.Contact", "person"), (contacts.WorkflowType, contacts.WorkflowEntity, contacts.Icon));   // only the icon changed
         Assert.Equal("other", Assert.Single(data.Items[2].Group!.Items).Reference!.Menu);                             // replaced by name
         Assert.Equal(["main", "extras", "other"], menus.Keys);
     }
@@ -228,7 +228,7 @@ public class UiMergeTests
         var main = Ui("Object", BaseUiYaml, Menus("""
                   main:
                     merge: false
-                    items: [{ command: { name: only, workflowType: View, workflowEntity: Contact } }]
+                    items: [{ command: { name: only, workflowType: View, workflowEntity: T.Contact } }]
             """)).Menus["main"];
 
         Assert.Equal("only", Assert.Single(main.Items).Command!.Name);
@@ -282,6 +282,21 @@ public class UiMergeTests
         Assert.Contains("needs its full name", Error("entities: { Contact: {} }"));
     }
 
+    [Fact]
+    public void SameEntityNameInTwoPackages_IsTwoEntities_AndPlainReferencesMustBeUnique()
+    {
+        var layers = new[] { LayerLoader.Parse(ModelYaml), LayerLoader.Parse("name: P\nnamespace: U\ncidPrefix: 2\ndependsOn: [Base]\nclasses: [{ cid: 1, name: Contact }]") };
+        MergedModel Ui(string ui) => ModelMerger.Merge(layers, "P", [LayerLoader.ParseUi(ui)]);
+
+        var model = Ui("entities: { T.Contact: { style: { accent: red } }, U.Contact: { style: { accent: green } } }");
+        Assert.Equal(("red", "green"), (model.Ui.Packages["T"].Entities["Contact"].Style["accent"], model.Ui.Packages["U"].Entities["Contact"].Style["accent"]));
+
+        const string Command = "entities: { System.Object: { menus: { main: { items: [{ command: { name: c, workflowType: View, workflowEntity: ENTITY } }] } } } }";
+        Assert.Contains("unknown workflowEntity 'Contact'; use the full name (T.Contact or U.Contact)",
+            Assert.Throws<ModelDefinitionException>(() => Ui(Command.Replace("ENTITY", "Contact"))).Message);
+        Assert.Equal("U.Contact", Ui(Command.Replace("ENTITY", "U.Contact")).Ui.Packages["System"].Entities["Object"].Menus["main"].Items[0].Command!.WorkflowEntity);
+    }
+
     // ── Text references ───────────────────────────────────────────────────────
 
     [Fact]
@@ -294,10 +309,10 @@ public class UiMergeTests
                     Title: { style: { title: { ref: T.Employee.Staff }, description: { ref: T.Contact/Hint } } }
                   menus:
                     toolbar:
-                      items: [{ command: { name: edit, title: { ref: Hint }, workflowType: Add, workflowEntity: Contact } }]
+                      items: [{ command: { name: edit, title: { ref: Hint }, workflowType: Add, workflowEntity: T.Contact } }]
             """), Menus("""
                   main:
-                    items: [{ group: { name: data, items: [{ command: { name: contacts, title: { ref: Contact/Hint }, workflowType: View, workflowEntity: Contact } }] } }]
+                    items: [{ group: { name: data, items: [{ command: { name: contacts, title: { ref: Contact/Hint }, workflowType: View, workflowEntity: T.Contact } }] } }]
             """));
         var ui = model.Ui.AllEntities().Single(e => e.Name == "Contact");
         var root = model.Ui.AllEntities().Single(e => e.Name == "Object");
@@ -430,17 +445,18 @@ public class UiMergeTests
         => Assert.Contains(error, Error(BaseUiYaml, ui));
 
     [Theory]
-    [InlineData("main: { items: [{ command: { name: x, workflowType: Run, workflowEntity: Contact } }] }", "workflowType must be View or Add")]
+    [InlineData("main: { items: [{ command: { name: x, workflowType: Run, workflowEntity: T.Contact } }] }", "workflowType must be View or Add")]
     [InlineData("main: { items: [{ command: { name: x, workflowType: View, workflowEntity: Nope } }] }", "unknown workflowEntity 'Nope'")]
-    [InlineData("main: { items: [{ command: { name: x, workflowType: View, workflowEntity: Contact, style: { list: nope } } }] }", "'Contact' has no list 'nope'")]
-    [InlineData("main: { items: [{ command: { name: x, workflowType: Add, workflowEntity: Contact, style: { form-name: nope } } }] }", "'Contact' has no form 'nope'")]
+    [InlineData("main: { items: [{ command: { name: x, workflowType: View, workflowEntity: Contact } }] }", "unknown workflowEntity 'Contact'; use the full name (T.Contact)")]
+    [InlineData("main: { items: [{ command: { name: x, workflowType: View, workflowEntity: T.Contact, style: { list: nope } } }] }", "'Contact' has no list 'nope'")]
+    [InlineData("main: { items: [{ command: { name: x, workflowType: Add, workflowEntity: T.Contact, style: { form-name: nope } } }] }", "'Contact' has no form 'nope'")]
     [InlineData("main: { items: [{ reference: { name: r, menu: nope } }] }", "there is no menu 'nope' of 'System.Object' to show")]
     [InlineData("main: { items: [{ reference: { name: r, menu: x, entity: Nope } }] }", "unknown entity 'Nope'")]
     [InlineData("main: { items: [{ reference: { name: r, menu: a } }] }\na: { items: [{ reference: { name: r, menu: main } }] }", "menus show each other in a circle")]
     [InlineData("main: { items: [{ group: { name: g }, command: { name: c } }] }", "exactly one of group, command or reference")]
     [InlineData("main: { items: [{ reference: { menu: extras } }] }", "menu reference has no name")]
-    [InlineData("main: { items: [{ command: { name: c, workflowType: View, workflowEntity: Contact } }, { group: { name: c } }] }", "'c' is declared twice in the same place")]
-    [InlineData("main: { items: [{ command: { name: data, workflowType: View, workflowEntity: Contact } }] }", "'data' is a group and cannot become a command")]
+    [InlineData("main: { items: [{ command: { name: c, workflowType: View, workflowEntity: T.Contact } }, { group: { name: c } }] }", "'c' is declared twice in the same place")]
+    [InlineData("main: { items: [{ command: { name: data, workflowType: View, workflowEntity: T.Contact } }] }", "'data' is a group and cannot become a command")]
     public void InvalidMenu_IsRejected(string menus, string error)
         => Assert.Contains(error, Error(BaseUiYaml, Menus(menus)));
 

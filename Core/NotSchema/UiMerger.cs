@@ -21,19 +21,21 @@ internal static class UiMerger
         foreach (var file in files)
             Overlay(declared, file);
 
-        var byName = classes.ToDictionary(c => c.Name);
+        var byName = classes.ToDictionary(c => c.FullName);
         var modelPackages = classes.Select(c => c.Namespace).ToHashSet();
         var declarations = new Dictionary<string, UiEntityDefinition>();
         var external = new List<UiEntityDefinition>();
         foreach (var (package, definition) in declared.Packages)
             foreach (var (name, entity) in definition.Entities)
             {
-                if (byName.TryGetValue(name, out var c))
+                if (byName.TryGetValue(ModelMerger.FullName(package, name), out var c))
                 {
-                    Require(c.Namespace == package, $"The UI declares entity '{name}' in package '{package}', but it lives in '{c.Namespace}'.");
-                    declarations[name] = entity;
+                    declarations[c.FullName] = entity;
                     continue;
                 }
+                var sameName = classes.Where(m => m.Name == name).Select(m => m.Namespace).ToList();
+                Require(sameName.Count == 0 || modelPackages.Contains(package),
+                    $"The UI declares entity '{name}' in package '{package}', but it lives in '{string.Join("', '", sameName)}'.");
                 // Not a model class: a type of the platform (System.Object) or of code; the server checks it exists.
                 Require(!modelPackages.Contains(package), $"The UI declares unknown entity '{package}.{name}'.");
                 (entity.Name, entity.Package) = (name, package);
@@ -46,19 +48,17 @@ internal static class UiMerger
         var membersOf = new Dictionary<string, Dictionary<string, MemberKind>>();
         foreach (var c in classes.OrderBy(c => Depth(c, byName)))
         {
-            var ui = c.Definition.Base == null
-                ? new UiEntityDefinition()
-                : Inherit(merged[c.Definition.Base], generated[c.Definition.Base]);
+            var ui = c.Base == null ? new UiEntityDefinition() : Inherit(merged[c.Base], generated[c.Base]);
             (ui.Name, ui.Package) = (c.Name, c.Namespace);
-            if (declarations.TryGetValue(c.Name, out var declaration))
+            if (declarations.TryGetValue(c.FullName, out var declaration))
                 OverlayEntity(ui, declaration);
-            membersOf[c.Name] = Members(c, byName, associations);
-            generated[c.Name] = Complete(ui, membersOf[c.Name]);
-            merged[c.Name] = ui;
+            membersOf[c.FullName] = Members(c, byName, associations);
+            generated[c.FullName] = Complete(ui, membersOf[c.FullName]);
+            merged[c.FullName] = ui;
         }
 
         var result = new UiDefinition();
-        foreach (var entity in classes.Select(c => merged[c.Name]).Concat(external))
+        foreach (var entity in classes.Select(c => merged[c.FullName]).Concat(external))
         {
             if (!result.Packages.TryGetValue(entity.Package, out var package))
                 result.Packages[entity.Package] = package = new UiPackageDefinition();
@@ -70,7 +70,7 @@ internal static class UiMerger
         (UiEntityDefinition, Dictionary<string, MemberKind>)? Targets(string entity, string feature)
             => byName.TryGetValue(entity, out var c) && TargetOf(c, feature, byName, associations) is { } t ? (merged[t], membersOf[t]) : null;
         foreach (var c in classes)
-            Check(merged[c.Name], membersOf[c.Name], Targets);
+            Check(merged[c.FullName], membersOf[c.FullName], Targets);
         foreach (var entity in external)
             Check(entity, null, Targets);
         var menus = new MenuResolver(all, merged);
@@ -100,17 +100,17 @@ internal static class UiMerger
     }
 
     private static int Depth(ModelClass c, Dictionary<string, ModelClass> classes)
-        => c.Definition.Base == null ? 0 : 1 + Depth(classes[c.Definition.Base], classes);
+        => c.Base == null ? 0 : 1 + Depth(classes[c.Base], classes);
 
     /// <summary>The class a reference of <paramref name="c"/> (or one of its base classes) points to.</summary>
     private static string? TargetOf(ModelClass c, string reference, Dictionary<string, ModelClass> classes,
         IReadOnlyList<ModelAssociation> associations)
     {
-        for (var x = c; x != null; x = x.Definition.Base == null ? null : classes[x.Definition.Base])
+        for (var x = c; x != null; x = x.Base == null ? null : classes[x.Base])
             foreach (var a in associations)
             {
-                if (a.Source.Class == x.Name && a.Source.Property == reference) return a.Target.Class;
-                if (a.Target.Class == x.Name && a.Target.Property == reference) return a.Source.Class;
+                if (a.Source.Class == x.FullName && a.Source.Property == reference) return a.Target.Class;
+                if (a.Target.Class == x.FullName && a.Target.Property == reference) return a.Source.Class;
             }
         return null;
     }
@@ -379,7 +379,7 @@ internal static class UiMerger
                 $"{where}: only references have a lookup or a list of choices; a value feature\x27s lookup has items only.");
             return;
         }
-        var (target, targetMembers) = targetOf(ui.Name, feature)!.Value;
+        var (target, targetMembers) = targetOf(ui.FullName, feature)!.Value;
         Require(list == null || target.Lists.ContainsKey(list.ToString()!), $"{where}: '{target.Name}' has no list '{list}'.");
         Require(lookup?.Items == null, $"{where}: a reference chooses objects, not items.");
         if (lookup != null)
@@ -472,9 +472,12 @@ internal static class UiMerger
                 var at = $"{where}, command '{command.Name}'";
                 Require(command.Name != "", $"{where}: a command has no name.");
                 Require(WorkflowTypes.Contains(command.WorkflowType), $"{at}: workflowType must be {string.Join(" or ", WorkflowTypes)}.");
-                Require(command.WorkflowEntity != null && menus.Models.ContainsKey(command.WorkflowEntity), $"{at}: unknown workflowEntity '{command.WorkflowEntity}'.");
-                var ui = menus.Models[command.WorkflowEntity!];
-                foreach (var (key, names) in new (string, IEnumerable<string>)[] { (UiStyles.List, ui.Lists.Keys), (UiStyles.Lookup, ui.Lookups.Keys), (UiStyles.FormName, ui.Forms.Keys) })
+                // The full name only: a plain name could turn ambiguous once another layer adds a class of that name.
+                var ui = command.WorkflowEntity == null ? null : menus.Models.GetValueOrDefault(command.WorkflowEntity);
+                var plain = ui == null ? menus.Models.Values.Where(e => e.Name == command.WorkflowEntity).Select(e => e.FullName).ToList() : [];
+                Require(ui != null, $"{at}: unknown workflowEntity '{command.WorkflowEntity}'" +
+                    (plain.Count > 0 ? $"; use the full name ({string.Join(" or ", plain)})." : "."));
+                foreach (var (key, names) in new (string, IEnumerable<string>)[] { (UiStyles.List, ui!.Lists.Keys), (UiStyles.Lookup, ui.Lookups.Keys), (UiStyles.FormName, ui.Forms.Keys) })
                     if (command.Style.GetValueOrDefault(key) is { } name)
                         Require(names.Contains(name.ToString()), $"{at}: '{ui.Name}' has no {key.Replace("-name", "")} '{name}'.");
             }
@@ -504,8 +507,18 @@ internal static class UiMerger
     {
         public Dictionary<string, UiEntityDefinition> Models { get; } = models;
 
-        /// <summary>A model entity by name, or any entity by its full name.</summary>
-        public UiEntityDefinition? Entity(string name) => Models.GetValueOrDefault(name) ?? all.FirstOrDefault(e => e.FullName == name);
+        /// <summary>A model entity by its full name, or by its plain name while that is unique.</summary>
+        public UiEntityDefinition? Model(string name)
+        {
+            if (Models.TryGetValue(name, out var exact))
+                return exact;
+            var matches = Models.Values.Where(e => e.Name == name).ToList();
+            Require(matches.Count <= 1, $"Entity '{name}' is ambiguous ({string.Join(", ", matches.Select(e => e.FullName))}); use the full name.");
+            return matches.SingleOrDefault();
+        }
+
+        /// <summary>A model entity (see <see cref="Model"/>), or any entity by its full name.</summary>
+        public UiEntityDefinition? Entity(string name) => Model(name) ?? all.FirstOrDefault(e => e.FullName == name);
 
         public (UiEntityDefinition Owner, UiMenuDefinition Menu)? Find(UiEntityDefinition owner, string name)
         {
@@ -545,7 +558,7 @@ internal static class UiMerger
         IReadOnlyList<ModelAssociation> associations)
     {
         var chain = new List<ModelClass>();
-        for (var x = c; x != null; x = x.Definition.Base == null ? null : classes[x.Definition.Base])
+        for (var x = c; x != null; x = x.Base == null ? null : classes[x.Base])
             chain.Insert(0, x);
 
         var members = new Dictionary<string, MemberKind>();
@@ -558,7 +571,7 @@ internal static class UiMerger
                     PropertyType.LocalizedString => MemberKind.LocalizedText,
                     _ => MemberKind.Scalar,
                 };
-            foreach (var end in associations.SelectMany(a => new[] { a.Source, a.Target }).Where(e => e.Class == level.Name))
+            foreach (var end in associations.SelectMany(a => new[] { a.Source, a.Target }).Where(e => e.Class == level.FullName))
                 members[end.Property] = end.Multiplicity == Multiplicity.Many ? MemberKind.Collection : MemberKind.Reference;
         }
         return members;
@@ -581,28 +594,28 @@ internal static class UiMerger
             foreach (var e in entities)
             {
                 foreach (var menu in e.Menus.Values)
-                    ResolveItems(menu.Items, e.Name);
-                ResolveStyle(e.Style, e.Name);
+                    ResolveItems(menu.Items, e.FullName);
+                ResolveStyle(e.Style, e.FullName);
                 foreach (var name in e.Texts.Keys.ToList())
-                    e.Texts[name] = Resolve(e.Texts[name], e.Name);
+                    e.Texts[name] = Resolve(e.Texts[name], e.FullName);
                 foreach (var feature in e.Features.Values)
-                    ResolveStyle(feature.Style, e.Name);
+                    ResolveStyle(feature.Style, e.FullName);
                 foreach (var list in e.Lists.Values)
                 {
-                    ResolveStyle(list.Style, e.Name);
+                    ResolveStyle(list.Style, e.FullName);
                     foreach (var style in list.ColumnStyles.Values)
-                        ResolveStyle(style, e.Name);
+                        ResolveStyle(style, e.FullName);
                 }
                 foreach (var form in e.Forms.Values)
                 {
-                    ResolveStyle(form.Style, e.Name);
-                    ResolveFormItems(form.Items, e.Name);
+                    ResolveStyle(form.Style, e.FullName);
+                    ResolveFormItems(form.Items, e.FullName);
                 }
                 foreach (var lookup in e.Lookups.Values.Concat(e.Features.Values.Select(f => f.Lookup)).OfType<UiLookupDefinition>())
                 {
-                    ResolveStyle(lookup.Style, e.Name);
+                    ResolveStyle(lookup.Style, e.FullName);
                     foreach (var filter in lookup.FilterFeatures ?? [])
-                        ResolveStyle(filter.Style, e.Name);
+                        ResolveStyle(filter.Style, e.FullName);
                 }
             }
         }
@@ -661,7 +674,9 @@ internal static class UiMerger
             Require(entity != null, $"Text reference '{target}' needs an entity here (Entity.Feature or Entity/Text).");
             var package = entity!.Contains('.') ? entity[..entity.LastIndexOf('.')] : null;
             entity = entity[(entity.LastIndexOf('.') + 1)..];
-            var ui = entities.FirstOrDefault(e => e.Name == entity && (package == null || e.Package == package));
+            var candidates = entities.Where(e => e.Name == entity && (package == null || e.Package == package)).ToList();
+            Require(candidates.Count <= 1, $"Text reference '{target}': '{entity}' is ambiguous; use the entity's full name.");
+            var ui = candidates.SingleOrDefault();
             Require(ui != null,
                 $"Text reference '{target}': unknown entity '{(package == null ? "" : package + ".")}{entity}'.");
 
@@ -672,7 +687,7 @@ internal static class UiMerger
                 // Any feature of the entity may be referenced; one without a title shows its name.
                 found = ui!.Features.GetValueOrDefault(rest)?.Style.GetValueOrDefault(UiStyles.Title)
                         ?? new Dictionary<string, object?> { [""] = rest };
-            return Resolve(found, entity, [.. path, target]);
+            return Resolve(found, ui.FullName, [.. path, target]);
         }
     }
 }

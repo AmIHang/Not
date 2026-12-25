@@ -13,7 +13,7 @@ packages:
                   title: { "": Master data, de: Stammdaten }
                   icon: database
                   items:
-                    - command: { name: contacts, workflowType: View, workflowEntity: Contact, icon: person }
+                    - command: { name: contacts, workflowType: View, workflowEntity: Sample.Base.Contact, icon: person }
   Sample.Base:
     entities:
       Contact:

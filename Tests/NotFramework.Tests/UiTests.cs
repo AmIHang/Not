@@ -116,12 +116,12 @@ public sealed class UiTests : IAsyncLifetime
         Assert.Equal(("database", "person"), ((string?)masterData["icon"], (string?)masterData["items"]![0]!["icon"]));
         Assert.Equal("Ctrl+K", (string?)masterData["items"]![0]!["shortcut"]);      // a later file changed only this of the command
         var open = masterData["items"]![0]!["open"]!;
-        Assert.Equal(("Contact", "complete", "default"), ((string?)open["list"], (string?)open["name"], (string?)open["lookup"]));
+        Assert.Equal(("Sample.Base.Contact", "complete", "default"), ((string?)open["list"], (string?)open["name"], (string?)open["lookup"]));
         var create = items[1]!["items"]!;
         Assert.Equal(["newStation", "newContact", "shortContacts"], Names(create));   // the referenced menu's commands in place, by priority
         var newContact = Item(create, "newContact");
         Assert.Equal(("Neuer Kontakt", "Ctrl+N"), ((string?)newContact["title"], (string?)newContact["shortcut"]));
-        Assert.Equal(("Contact", "add", "new"), ((string?)newContact["open"]!["form"], (string?)newContact["open"]!["name"], (string?)newContact["open"]!["oid"]));
+        Assert.Equal(("Sample.Base.Contact", "add", "new"), ((string?)newContact["open"]!["form"], (string?)newContact["open"]!["name"], (string?)newContact["open"]!["oid"]));
         Assert.Equal("Kontakte (kurz)", (string?)Item(create, "shortContacts")["title"]);
     }
 

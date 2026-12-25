@@ -12,7 +12,8 @@ public class MergedModel
     /// <summary>UI of all layers merged, with an entry (defaults filled in) for every class.</summary>
     public required UiDefinition Ui { get; init; }
 
-    public ModelClass GetClass(string name) => Classes.Single(c => c.Name == name);
+    /// <summary>A class by its full name, or by its plain name while that is unique.</summary>
+    public ModelClass GetClass(string name) => ModelMerger.Find(Classes.ToDictionary(c => c.FullName), name, "class", "The model has no");
 }
 
 public class ModelClass(string layer, int cid, ClassDefinition definition, string ns)
@@ -24,15 +25,24 @@ public class ModelClass(string layer, int cid, ClassDefinition definition, strin
     public int Cid { get; } = cid;
     public string Name => Definition.Name;
     public string Namespace { get; } = ns;
+    public string FullName => ModelMerger.FullName(Namespace, Name);
+    /// <summary>Full name of the base class, if any.</summary>
+    public string? Base { get; internal set; }
+    /// <summary>The declared table, else the last part of the namespace and the name (Not.Modules.Org.Person -> OrgPerson).</summary>
+    public string TableName => Definition.Table ?? Namespace[(Namespace.LastIndexOf('.') + 1)..] + Name;
     /// <summary>Mapping strategy of the class hierarchy ("TPT" or "TPH"), taken from the root class.</summary>
     public string Mapping { get; internal set; } = "";
+    /// <summary>Full names of the interfaces.</summary>
     public List<string> Interfaces { get; } = [];
     /// <summary>Own, extension and interface properties in layer order. Inherited ones live on the base class.</summary>
     public List<ModelProperty> Properties { get; } = [];
 }
 
 /// <summary>Cid is the full cid including the layer prefix.</summary>
-public record ModelInterface(string Layer, int Cid, InterfaceDefinition Definition, string Namespace);
+public record ModelInterface(string Layer, int Cid, InterfaceDefinition Definition, string Namespace)
+{
+    public string FullName => ModelMerger.FullName(Namespace, Definition.Name);
+}
 
 /// <summary>
 /// A property and where it was declared; (Layer, Interface, Definition.Id) is its stable identity.
@@ -42,6 +52,7 @@ public record ModelProperty(string Layer, string? Interface, PropertyDefinition 
 
 public record ModelAssociation(string Layer, int Id, ModelAssociationEnd Source, ModelAssociationEnd Target);
 
+/// <summary>Class is the full name of the class.</summary>
 public record ModelAssociationEnd(string Class, string Property, Multiplicity Multiplicity);
 
 public enum Multiplicity { ZeroOrOne, One, Many }
