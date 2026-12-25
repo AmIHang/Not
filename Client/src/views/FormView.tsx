@@ -1,14 +1,15 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Alert, Button, Fieldset, Group, Paper, SimpleGrid, Stack, Tabs, Text, Title } from '@mantine/core';
 import { useDebouncedValue } from '@mantine/hooks';
-import { api, ValidationError, type FormItem, type FormPart, type FormView as Form, type MenuCommand, type Value } from '../api';
+import { api, ValidationError, type FormItem, type FormPart, type FormView as Form, type MenuCommand, type Parent, type Value } from '../api';
+import { CollectionView } from './CollectionView';
 import { resolveControl } from '../registry';
 import { navigate } from '../route';
 import { flatten, runCommand } from './MenuNav';
 import { useWorkflows } from './Workflow';
 
 /** A form of an object ("new" for a new one): the server's items in order, saved with the server's checks. */
-export function FormView({ entity, oid, form }: { entity: string; oid: number | 'new'; form?: string }) {
+export function FormView({ entity, oid, form, parent }: { entity: string; oid: number | 'new'; form?: string; parent?: Parent }) {
   const [data, setData] = useState<Form | null>(null);
   const [changes, setChanges] = useState<Record<string, Value>>({});
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -29,7 +30,7 @@ export function FormView({ entity, oid, form }: { entity: string; oid: number | 
   useEffect(() => {
     let cancelled = false;
     setChanges({}); setErrors({}); setProblem(null);
-    api.form(entity, oid, form).then(f => !cancelled && show(f, true)).catch(e => !cancelled && setProblem(e.message));
+    api.form(entity, oid, form, parent).then(f => !cancelled && show(f, true)).catch(e => !cancelled && setProblem(e.message));
     api.menu('toolbar', entity, oid === 'new' ? undefined : oid)
       .then(m => !cancelled && setToolbar(flatten(m.items)))
       .catch(() => !cancelled && setToolbar([]));   // an entity without a toolbar
@@ -40,7 +41,7 @@ export function FormView({ entity, oid, form }: { entity: string; oid: number | 
   useEffect(() => {
     if (!data?.dynamic || Object.keys(pending).length === 0) return;
     let cancelled = false;
-    api.evaluate(entity, oid, toServer(pending), form).then(f => !cancelled && show(f, false)).catch(() => {});
+    api.evaluate(entity, oid, toServer(pending), form, parent).then(f => !cancelled && show(f, false)).catch(() => {});
     return () => { cancelled = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- only unsaved values trigger it
   }, [pending]);
@@ -50,9 +51,10 @@ export function FormView({ entity, oid, form }: { entity: string; oid: number | 
   const save = async () => {
     setSaving(true); setProblem(null);
     try {
-      const saved = await api.save(entity, oid, toServer(changes), form);
+      const saved = await api.save(entity, oid, toServer(changes), form, parent);
       setChanges({}); setErrors({});
-      if (oid === 'new') navigate({ view: 'form', entity: saved.entity, oid: saved.oid!, form });
+      // A new object of a collection: back to the object it was added to.
+      if (oid === 'new') navigate(parent ? { view: 'form', entity: parent.entity, oid: parent.oid } : { view: 'form', entity: saved.entity, oid: saved.oid!, form });
       else show(saved, true);
     } catch (e) {
       if (e instanceof ValidationError) setErrors(Object.fromEntries(Object.entries(e.errors).map(([k, v]) => [k, v.join(' ')])));
@@ -157,6 +159,13 @@ function renderItems(items: FormItem[], context: Context): ReactNode[] {
 }
 
 function renderItem(item: FormItem, context: Context, key: number): ReactNode {
+  if (item.kind === 'feature' && item.collection)
+    return (
+      <div key={key} className="not-field">
+        <CollectionView field={item} label={item.style['title-placement'] === 'none' ? undefined : item.title}
+          owner={{ entity: context.entity, oid: context.oid }} />
+      </div>
+    );
   if (item.kind === 'feature') {
     const Control = resolveControl(item);
     const placement = item.style['title-placement'];

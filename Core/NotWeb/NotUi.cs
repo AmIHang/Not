@@ -65,6 +65,7 @@ public static partial class NotUi
         group.MapPost("/form/{entity}/{oid}", SaveForm);
         group.MapPost("/form/{entity}/{oid}/evaluate", EvaluateForm);
         group.MapDelete("/form/{entity}/{oid:int}", Delete);
+        group.MapGet("/form/{entity}/{oid:int}/collection/{feature}", Collection);
         group.MapGet("/lookup/{entity}", Lookup);
         group.MapGet("/lookup/{entity}/{feature}", Choices);
         group.MapPost("/workflow/{entity}/{name}", StartWorkflow);
@@ -164,10 +165,17 @@ public static partial class NotUi
             if (expression != null && UiExpressions.Error(on, expression, result, context, customFeaturesOf(on)) is { } error)
                 throw new ModelDefinitionException($"{at}: expression '{expression}' does not work: {error}");
         }
+        void Commands(IReadOnlyDictionary<string, object?> style, string at)
+        {
+            foreach (var command in UiStyles.CollectionCommands)
+                if (style.GetValueOrDefault(command) is string condition)
+                    Parse(type, condition, typeof(bool), $"{at}, {command}");
+        }
         void Items(IEnumerable<UiFormItem> items, string at)
         {
             foreach (var i in items)
             {
+                Commands(i.Style, at);
                 Parse(type, i.VisibilityCondition, typeof(bool), at);
                 Parse(type, i.EditCondition, typeof(bool), at);
                 if ((i.Section ?? i.Tile ?? i.Tabs) is { } part)
@@ -194,6 +202,7 @@ public static partial class NotUi
         foreach (var (name, feature) in view.Features)
         {
             Parse(type, feature.EditCondition, typeof(bool), $"{where}, feature '{name}'");
+            Commands(feature.Style, $"{where}, feature '{name}'");
             Lookup(feature.Lookup, targetOf(name), $"{where}, feature '{name}', lookup", context: type);
         }
         foreach (var (name, lookup) in view.Lookups)
@@ -408,14 +417,45 @@ public static partial class NotUi
             || view.Lists.GetValueOrDefault(list ?? UiNames.CompleteList) is not { } definition
             || view.Lookups.GetValueOrDefault(lookup ?? UiNames.DefaultLookup) is not { } finder)
             return Results.NotFound();
+        return await ListPage(ui, model, classInfo.Type, view, definition, list ?? UiNames.CompleteList, finder, lookup ?? UiNames.DefaultLookup,
+            Condition(ui, model, classInfo.Type, finder.FilterExpression), skip, take, q, orderBy, request);
+    }
 
+    /// <summary>
+    /// The objects of a collection of an object, as a list of the target entity (style <c>list</c> of the collection,
+    /// else <paramref name="list"/>, else "short"): only those whose reference points to the object, paged in the database.
+    /// </summary>
+    private static async Task<IResult> Collection(string entity, int oid, string feature, string? list, int? skip, int? take, string? orderBy,
+        HttpRequest request, UiRepository ui, ISessionFactory sessions)
+    {
+        using var session = sessions.Create();
+        var model = new ModelAccess(session);
+        if (Find(model, ui, entity) is not var (classInfo, _) || await model.FindAsync(classInfo.Type, oid, []) is not { } owner
+            || model.PropertiesOf(owner.GetType()).FirstOrDefault(p => p.PropertyName == feature) is not NavigationPropertyInfo { InverseNavigation: { } inverse } collection)
+            return Results.NotFound();
+        var view = ui.GetEntity(collection.TargetType);
+        var listName = list ?? ui.GetStyle(collection, null).GetValueOrDefault(UiStyles.List)?.ToString() ?? UiNames.ShortList;
+        if (view.Lists.GetValueOrDefault(listName) is not { } definition)
+            return Results.NotFound();
+        var x = Expression.Parameter(collection.TargetType);
+        var ofOwner = Expression.Lambda(Expression.Equal(Expression.Property(Expression.Property(x, inverse), nameof(BusinessObject.OID)),
+            Expression.Constant(owner.OID)), x);
+        return await ListPage(ui, model, collection.TargetType, view, definition, listName, new UiLookupDefinition(), UiNames.DefaultLookup,
+            ofOwner, skip, take, null, orderBy, request);
+    }
+
+    /// <summary>One page of a list: its columns, ordered and filtered by the lookup and <paramref name="condition"/>, in the database.</summary>
+    private static async Task<IResult> ListPage(UiRepository ui, ModelAccess model, Type type, UiEntityDefinition view, UiListDefinition definition,
+        string listName, UiLookupDefinition finder, string lookupName, LambdaExpression? condition, int? skip, int? take, string? q, string? orderBy,
+        HttpRequest request)
+    {
         var pageSize = definition.Style.GetValueOrDefault(UiStyles.PageLength) is long length ? (int)length : DefaultPageSize;
         if (skip < 0 || take is < 1 or > MaxTake)
             return Problem(400, $"skip must be 0 or more and take between 1 and {MaxTake}.");
-        if (Filled(request, q, model, view, classInfo.Type, finder, lookup ?? UiNames.DefaultLookup, out var filled) is { } invalid)
+        if (Filled(request, q, model, view, type, finder, lookupName, out var filled) is { } invalid)
             return Problem(400, invalid);
 
-        var columns = definition.Columns.Select(name => ShownOf(model, view, classInfo.Type, name)).ToList();
+        var columns = definition.Columns.Select(name => ShownOf(model, view, type, name)).ToList();
         var sortable = definition.Style.GetValueOrDefault(UiStyles.Sortable) is not false;
         var order = definition.GroupBy.Select(g => (g, false)).ToList();
         if (orderBy != null)
@@ -424,29 +464,29 @@ public static partial class NotUi
             if (!sortable || columns.FirstOrDefault(c => c.Name == field) is not { } column
                 || definition.ColumnStyles.GetValueOrDefault(field)?.GetValueOrDefault(UiStyles.Sortable) is false
                 || (column.Property is { } p && (ModelAccess.IsReference(p) || p.PropertyType == typeof(LocalizedString))))
-                return Problem(400, $"List '{list ?? UiNames.CompleteList}' of '{entity}' cannot be sorted by '{orderBy}'.");
+                return Problem(400, $"List '{listName}' of '{type.FullName}' cannot be sorted by '{orderBy}'.");
             order.Add((field, descending));
         }
         else
             order.AddRange(definition.OrderBy.Select(UiNames.ParseOrder));
 
-        var (items, total) = await model.QueryAsync(classInfo.Type, new ModelAccess.Query(
-            Filter(ui, classInfo.Type, finder), finder.TextFilter ?? [], q, filled, order,
+        var (items, total) = await model.QueryAsync(type, new ModelAccess.Query(
+            Filter(ui, type, finder), finder.TextFilter ?? [], q, filled, order,
             columns.Where(c => c.IsReference).Select(c => c.Name), skip ?? 0, take ?? pageSize)
             {
-                Condition = Condition(ui, model, classInfo.Type, finder.FilterExpression),
-                Computed = Computed(model, view, classInfo.Type, columns, order, filled),
+                Condition = condition,
+                Computed = Computed(model, view, type, columns, order, filled),
             });
 
         return Results.Ok(new JsonObject
         {
-            ["entity"] = classInfo.Type.FullName,
-            ["list"] = list ?? UiNames.CompleteList,
-            ["lookup"] = lookup ?? UiNames.DefaultLookup,
-            ["title"] = UiRepository.Resolve(definition.Style.GetValueOrDefault(UiStyles.Title) ?? view.Texts.GetValueOrDefault(UiNames.Plural), entity),
+            ["entity"] = type.FullName,
+            ["list"] = listName,
+            ["lookup"] = lookupName,
+            ["title"] = UiRepository.Resolve(definition.Style.GetValueOrDefault(UiStyles.Title) ?? view.Texts.GetValueOrDefault(UiNames.Plural), type.Name),
             ["sortable"] = sortable,
             ["searchable"] = finder.TextFilter is { Count: > 0 },
-            ["filters"] = Filters(ui, model, classInfo.Type, finder),
+            ["filters"] = Filters(ui, model, type, finder),
             ["groupBy"] = new JsonArray([.. definition.GroupBy.Select(g => (JsonNode)g)]),
             ["pageSize"] = pageSize,
             ["total"] = total,
@@ -492,20 +532,22 @@ public static partial class NotUi
 
     // ── Form ──────────────────────────────────────────────────────────────────
 
-    private static async Task<IResult> GetForm(string entity, string oid, string? form, UiRepository ui, ISessionFactory sessions)
+    private static async Task<IResult> GetForm(string entity, string oid, string? form, string? parent, int? parentOid, string? habitat,
+        UiRepository ui, ISessionFactory sessions)
     {
         using var session = sessions.Create();
         var model = new ModelAccess(session);
-        var loaded = await Load(ui, model, entity, oid, form, forSave: false);
+        var loaded = await Load(ui, model, entity, oid, form, forSave: false, Parent.Of(parent, parentOid, habitat));
         return loaded.Error ?? Results.Ok(Form(ui, model, loaded.Item!, loaded.Name!, loaded.Form!));
     }
 
-    private static async Task<IResult> SaveForm(string entity, string oid, string? form, JsonObject values, UiRepository ui,
+    private static async Task<IResult> SaveForm(string entity, string oid, string? form, string? parent, int? parentOid, string? habitat,
+        JsonObject values, UiRepository ui,
         ISessionFactory sessions)
     {
         using var session = sessions.Create();
         var model = new ModelAccess(session);
-        var (item, name, definition, error) = await Load(ui, model, entity, oid, form, forSave: true);
+        var (item, name, definition, error) = await Load(ui, model, entity, oid, form, forSave: true, Parent.Of(parent, parentOid, habitat));
         if (error != null)
             return error;
 
@@ -540,12 +582,13 @@ public static partial class NotUi
     /// The form as it would be with the values set, without saving anything: conditions and custom features see the
     /// unsaved values, so the client shows what they change while the user types.
     /// </summary>
-    private static async Task<IResult> EvaluateForm(string entity, string oid, string? form, JsonObject values, UiRepository ui,
+    private static async Task<IResult> EvaluateForm(string entity, string oid, string? form, string? parent, int? parentOid, string? habitat,
+        JsonObject values, UiRepository ui,
         ISessionFactory sessions)
     {
         using var session = sessions.Create();
         var model = new ModelAccess(session);
-        var (item, name, definition, error) = await Load(ui, model, entity, oid, form, forSave: false);
+        var (item, name, definition, error) = await Load(ui, model, entity, oid, form, forSave: false, Parent.Of(parent, parentOid, habitat));
         if (error != null)
             return error;
         // The session is never committed, so the changes go away with it.
@@ -619,7 +662,7 @@ public static partial class NotUi
 
     /// <summary>Whether a placed feature is read-only: the placement's edit mode, else the feature's; "add" allows new objects only.</summary>
     private static bool ReadOnly(UiRepository ui, MetaProperty p, UiFormItem? placement, bool isNew)
-        => p is PrincipalPropertyInfo || (placement?.Edit ?? ui.GetFeature(p).Edit) switch { "none" => true, "add" => !isNew, _ => false };
+        => p is PrincipalPropertyInfo or NavigationPropertyInfo || (placement?.Edit ?? ui.GetFeature(p).Edit) switch { "none" => true, "add" => !isNew, _ => false };
 
     /// <summary>Sets a form feature; read-only features, values outside the lookup's items and references outside its filter are refused.</summary>
     private static async Task<string?> SetField(UiRepository ui, ModelAccess model, BusinessObject item, MetaProperty p, UiFormItem placement, JsonNode? value)
@@ -663,8 +706,32 @@ public static partial class NotUi
     /// Loads the object ("new" creates one with its initial values) with the references the forms show and picks
     /// the form, or returns the error result.
     /// </summary>
+    /// <summary>
+    /// Puts a new object into the collection of its parent: sets the reference that points back to the parent, once
+    /// the collection lets the user add to it there (add-command of the feature).
+    /// </summary>
+    // shortcut: checks the feature's add-command only, not one a form placement sets; enough until there are rights (step 8).
+    private static async Task<IResult?> AddTo(UiRepository ui, ModelAccess model, BusinessObject item, Parent parent)
+    {
+        if (model.FindClass(parent.Entity) is not { } parentClass || await model.FindAsync(parentClass.Type, parent.Oid, []) is not { } owner
+            || model.PropertiesOf(owner.GetType()).FirstOrDefault(p => p.PropertyName == parent.Habitat) is not NavigationPropertyInfo { InverseNavigation: { } inverse } collection
+            || !collection.TargetType.IsInstanceOfType(item))
+            return Results.NotFound();
+        if (!Allows(ui, model, owner, ui.GetStyle(collection, null), UiStyles.AddCommand, true))
+            return Problem(409, ui.GetMessage(UiMessages.NotAvailable));
+        item.GetType().GetProperty(inverse)!.SetValue(item, owner);
+        return null;
+    }
+
+    /// <summary>The object a new object is added to: its collection <see cref="Habitat"/> (from the query: parent, parentOid, habitat).</summary>
+    private sealed record Parent(string Entity, int Oid, string Habitat)
+    {
+        public static Parent? Of(string? entity, int? oid, string? habitat)
+            => entity != null && oid != null && habitat != null ? new Parent(entity, oid.Value, habitat) : null;
+    }
+
     private static async Task<(BusinessObject? Item, string? Name, UiFormDefinition? Form, IResult? Error)> Load(UiRepository ui,
-        ModelAccess model, string entity, string oid, string? formName, bool forSave)
+        ModelAccess model, string entity, string oid, string? formName, bool forSave, Parent? parent = null)
     {
         if (Find(model, ui, entity) is not var (classInfo, view))
             return (null, null, null, Results.NotFound());
@@ -679,6 +746,8 @@ public static partial class NotUi
             foreach (var (name, feature) in view.Features)
                 if (feature.Style.GetValueOrDefault(UiStyles.InitialValue) is { } initial)
                     model.SetValue(item, model.Property(classInfo.Type, name), InitialJson(initial));
+            if (parent != null && await AddTo(ui, model, item, parent) is { } refused)
+                return (null, null, null, refused);
         }
         else
         {
@@ -750,7 +819,10 @@ public static partial class NotUi
             if (readOnly || !Editable(ui, model, shown, i, item))
                 feature["readOnly"] = true;
             feature["kind"] = "feature";
-            feature["value"] = FieldValue(ui, model, item, shown);
+            if (shown.Property is NavigationPropertyInfo collection)
+                feature["collection"] = CollectionOf(ui, model, item, collection, i, readOnly);
+            else
+                feature["value"] = FieldValue(ui, model, item, shown);
             return [feature];
         }
         var (kind, part) = i.Section != null ? ("section", i.Section) : i.Tile != null ? ("tile", i.Tile) : ("tabs", i.Tabs!);
@@ -767,6 +839,44 @@ public static partial class NotUi
                 readOnly || !Holds(ui, model, item, part.EditCondition)),
         }];
     }
+
+    /// <summary>
+    /// How a form shows a collection: the target's list (its rows come from the collection endpoint, page by page) and
+    /// what the user may do. Adding and deleting need a saved object and a form that is not read-only there; each
+    /// command is a style of the placement or the feature: true, false or an expression on the object.
+    /// </summary>
+    private static JsonObject CollectionOf(UiRepository ui, ModelAccess model, BusinessObject item, NavigationPropertyInfo collection,
+        UiFormItem placement, bool readOnly)
+    {
+        var style = ui.GetStyle(collection, placement.Style);
+        bool Allowed(string command, bool fallback) => Allows(ui, model, item, style, command, fallback);
+        var changeable = !readOnly && item.OID != 0;
+        return new JsonObject
+        {
+            ["list"] = style.GetValueOrDefault(UiStyles.List)?.ToString() ?? UiNames.ShortList,
+            ["add"] = changeable && Allowed(UiStyles.AddCommand, true),
+            ["edit"] = item.OID != 0 && Allowed(UiStyles.EditCommand, true),
+            ["delete"] = changeable && Allowed(UiStyles.DeleteCommand, false),
+            ["addForm"] = style.GetValueOrDefault(UiStyles.AddForm)?.ToString(),
+            ["editForm"] = style.GetValueOrDefault(UiStyles.EditForm)?.ToString(),
+            ["texts"] = new JsonObject
+            {
+                ["new"] = ui.GetMessage(UiMessages.New),
+                ["deleteQuestion"] = ui.GetMessage(UiMessages.DeleteQuestion),
+                ["yes"] = ui.GetMessage(UiMessages.Yes),
+                ["no"] = ui.GetMessage(UiMessages.No),
+            },
+        };
+    }
+
+    /// <summary>Whether a collection command is allowed for the object: its style is true, false or an expression on the object.</summary>
+    private static bool Allows(UiRepository ui, ModelAccess model, BusinessObject item, IReadOnlyDictionary<string, object?> style, string command,
+        bool fallback) => style.GetValueOrDefault(command) switch
+    {
+        bool allowed => allowed,
+        string condition => Holds(ui, model, item, condition),
+        _ => fallback,
+    };
 
     // ── Lookup ────────────────────────────────────────────────────────────────
 
@@ -964,14 +1074,14 @@ public static partial class NotUi
             field["description"] = description;
         if (p is IMaxLengthProperty { MaxLength: > 0 } text)
             field["maxLength"] = text.MaxLength;
-        if (ModelAccess.ReferenceTarget(p) is { } target)
+        if ((ModelAccess.ReferenceTarget(p) ?? (p as NavigationPropertyInfo)?.TargetType) is { } target)
             field["target"] = target.FullName;
         if (settings.Lookup?.Items is { } items)
             field["items"] = new JsonArray([.. items.Select(i => (JsonNode)i)]);
         return field;
     }
 
-    private static string FieldType(MetaProperty p) => ModelAccess.IsReference(p) ? "reference" : TypeName(p.PropertyType);
+    private static string FieldType(MetaProperty p) => ModelAccess.IsReference(p) ? "reference" : p is NavigationPropertyInfo ? "collection" : TypeName(p.PropertyType);
 
     private static string TypeName(Type clr)
     {
@@ -987,6 +1097,7 @@ public static partial class NotUi
     private static string DefaultGui(string type) => type switch
     {
         "reference" => "lookup",
+        "collection" => "table",
         "boolean" => "checkbox",
         "dateTime" => "date",
         "integer" or "number" => "number",
@@ -1013,6 +1124,8 @@ public static partial class NotUi
 
     private static string? Validate(UiRepository ui, BusinessObject item, MetaProperty p, UiFormItem placement)
     {
+        if (p is NavigationPropertyInfo)
+            return null;   // a collection is not edited in the form, and reading it would load it
         var value = ModelAccess.Value(item, p);
         var text = value is LocalizedString localized ? localized.Value : value as string;
         var mandatory = (placement.Style.GetValueOrDefault(UiStyles.Mandatory) ?? ui.GetFeature(p).Style.GetValueOrDefault(UiStyles.Mandatory)) is true;

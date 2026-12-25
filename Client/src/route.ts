@@ -1,10 +1,12 @@
 import { useEffect, useState } from 'react';
+import type { Parent } from './api';
 
 /** Where the app is, kept in the URL hash so views can be linked and the back button works. */
 export type Route =
   | { view: 'home' }
   | { view: 'list'; entity: string; list?: string; lookup?: string }
-  | { view: 'form'; entity: string; oid: number | 'new'; form?: string };
+  /** A form; a new object with parent goes into the parent's collection, and the parent's form opens again once it is saved. */
+  | { view: 'form'; entity: string; oid: number | 'new'; form?: string; parent?: Parent };
 
 export function parseRoute(hash: string): Route {
   const [path, search] = hash.replace(/^#\/?/, '').split('?');
@@ -13,7 +15,10 @@ export function parseRoute(hash: string): Route {
   if (view === 'list' && entity)
     return { view, entity, list: params.get('list') ?? undefined, lookup: params.get('lookup') ?? undefined };
   if (view === 'form' && entity && oid)
-    return { view, entity, oid: oid === 'new' ? 'new' : Number(oid), form: params.get('form') ?? undefined };
+    return {
+      view, entity, oid: oid === 'new' ? 'new' : Number(oid), form: params.get('form') ?? undefined,
+      parent: params.has('parent') ? { entity: params.get('parent')!, oid: Number(params.get('parentOid')), habitat: params.get('habitat')! } : undefined,
+    };
   return { view: 'home' };
 }
 
@@ -26,6 +31,11 @@ export function href(route: Route): string {
       return `#/list/${encodeURIComponent(route.entity)}${params.size ? `?${params}` : ''}`;
     case 'form':
       if (route.form) params.set('form', route.form);
+      if (route.parent) {
+        params.set('parent', route.parent.entity);
+        params.set('parentOid', String(route.parent.oid));
+        params.set('habitat', route.parent.habitat);
+      }
       return `#/form/${encodeURIComponent(route.entity)}/${route.oid}${params.size ? `?${params}` : ''}`;
     default:
       return '#/';

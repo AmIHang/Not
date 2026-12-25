@@ -388,7 +388,7 @@ internal static class UiMerger
         }
         foreach (var (name, form) in ui.Forms)
         {
-            CheckItems(form.Items, ui, members, "section", $"{where}, form '{name}'");
+            CheckItems(form.Items, ui, members, targetOf, "section", $"{where}, form '{name}'");
             CheckRefs(ui, name, [], $"{where}, form '{name}'");
         }
         foreach (var (name, lookup) in ui.Lookups)
@@ -406,6 +406,12 @@ internal static class UiMerger
         Dictionary<string, MemberKind>? members, Targets targetOf, string where)
     {
         var list = style.GetValueOrDefault(UiStyles.List);
+        if (members?.GetValueOrDefault(feature) == MemberKind.Collection)
+        {
+            Require(lookup == null, $"{where}: a collection has no lookup.");
+            CheckCollection(ui, feature, style, targetOf, where);
+            return;
+        }
         if (members == null || (lookup == null && list == null))
             return;
         if (members.GetValueOrDefault(feature) != MemberKind.Reference)
@@ -419,6 +425,21 @@ internal static class UiMerger
         Require(lookup?.Items == null, $"{where}: a reference chooses objects, not items.");
         if (lookup != null)
             CheckLookup(lookup, target, targetMembers, targetOf, $"{where}, lookup");
+    }
+
+    /// <summary>A collection shows a list of its target entity and may offer to add, open and delete objects of it.</summary>
+    private static void CheckCollection(UiEntityDefinition ui, string feature, Dictionary<string, object?> style, Targets targetOf, string where)
+    {
+        foreach (var key in UiStyles.CollectionCommands)
+            Require(style.GetValueOrDefault(key) is null or bool or string, $"{where}: {key} is true, false or an expression.");
+        if (targetOf(ui.FullName, feature) is not { } found)
+            return;
+        var target = found.Ui;
+        Require(style.GetValueOrDefault(UiStyles.List) is not { } list || target.Lists.ContainsKey(list.ToString()!),
+            $"{where}: '{target.Name}' has no list '{style.GetValueOrDefault(UiStyles.List)}'.");
+        foreach (var key in new[] { UiStyles.AddForm, UiStyles.EditForm })
+            Require(style.GetValueOrDefault(key) is not { } form || target.Forms.ContainsKey(form.ToString()!),
+                $"{where}: '{target.Name}' has no form '{style.GetValueOrDefault(key)}' ({key}).");
     }
 
     private static void CheckLookup(UiLookupDefinition lookup, UiEntityDefinition ui, Dictionary<string, MemberKind>? members, Targets targetOf, string where)
@@ -444,7 +465,8 @@ internal static class UiMerger
     }
 
     /// <summary>Checks the items of a section ("section"), a tile ("tile") or tabs ("tabs").</summary>
-    private static void CheckItems(List<UiFormItem> items, UiEntityDefinition ui, Dictionary<string, MemberKind>? members, string container, string where)
+    private static void CheckItems(List<UiFormItem> items, UiEntityDefinition ui, Dictionary<string, MemberKind>? members, Targets targetOf,
+        string container, string where)
     {
         foreach (var item in items)
         {
@@ -461,14 +483,16 @@ internal static class UiMerger
                 foreach (var when in choose.When)
                 {
                     Require(!string.IsNullOrWhiteSpace(when.Test), $"{where}: a when needs a test.");
-                    CheckItems(when.Items, ui, members, container, $"{where}, when '{when.Test}'");
+                    CheckItems(when.Items, ui, members, targetOf, container, $"{where}, when '{when.Test}'");
                 }
-                CheckItems(choose.Else ?? [], ui, members, container, $"{where}, else");
+                CheckItems(choose.Else ?? [], ui, members, targetOf, container, $"{where}, else");
                 continue;
             }
             if (item.Feature != null)
             {
-                Features([item.Feature], members, where);
+                Features([item.Feature], members, where, collections: true);
+                if (members?.GetValueOrDefault(item.Feature) == MemberKind.Collection)
+                    CheckCollection(ui, item.Feature, item.Style, targetOf, $"{where}, feature '{item.Feature}'");
                 Require(item.Edit == null || EditModes.Contains(item.Edit), $"{where}, feature '{item.Feature}': unknown edit '{item.Edit}'.");
                 Require(item.Style.GetValueOrDefault(UiStyles.AutoUpdate) is null or bool, $"{where}, feature '{item.Feature}': {UiStyles.AutoUpdate} must be true or false.");
                 continue;
@@ -481,7 +505,7 @@ internal static class UiMerger
                 Require(ui.Forms.ContainsKey(part.Ref), $"{at}: there is no form '{part.Ref}' to show.");
                 Require(part.Items.Count == 0, $"{at}: a section that shows another form has no items of its own.");
             }
-            CheckItems(part.Items, ui, members, kind, at);
+            CheckItems(part.Items, ui, members, targetOf, kind, at);
         }
     }
 
@@ -673,14 +697,14 @@ internal static class UiMerger
         }
     }
 
-    private static void Features(IEnumerable<string> features, Dictionary<string, MemberKind>? members, string where)
+    private static void Features(IEnumerable<string> features, Dictionary<string, MemberKind>? members, string where, bool collections = false)
     {
         foreach (var feature in features)
         {
             if (members == null)
                 return;
             Require(members.TryGetValue(feature, out var kind), $"{where}: '{feature}' is no property or reference of the entity.");
-            Require(kind != MemberKind.Collection, $"{where}: '{feature}' is a collection and cannot be shown here.");
+            Require(collections || kind != MemberKind.Collection, $"{where}: '{feature}' is a collection and cannot be shown here.");
         }
     }
 

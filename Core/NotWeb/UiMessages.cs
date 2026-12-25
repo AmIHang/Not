@@ -24,6 +24,9 @@ public static class UiMessages
     public const string Yes = "Yes";
     public const string No = "No";
     public const string Cancel = "Cancel";
+    /// <summary>A collection in a form: the button that adds an object, and {0}: the object a delete asks about.</summary>
+    public const string New = "New";
+    public const string DeleteQuestion = "DeleteQuestion";
 
     public static IReadOnlyDictionary<string, string> Defaults { get; } = new Dictionary<string, string>
     {
@@ -38,5 +41,7 @@ public static class UiMessages
         [Yes] = "Yes",
         [No] = "No",
         [Cancel] = "Cancel",
+        [New] = "New",
+        [DeleteQuestion] = "Delete {0}?",
     };
 }

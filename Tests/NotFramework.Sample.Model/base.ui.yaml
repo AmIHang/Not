@@ -18,6 +18,8 @@ packages:
           Yes: { de: Ja }
           No: { de: Nein }
           Cancel: { de: Abbrechen }
+          New: { de: Neu }
+          DeleteQuestion: { de: "{0} löschen?" }
         menus:
           main:
             items:

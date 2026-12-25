@@ -7,7 +7,7 @@ export interface Field {
   name: string;
   title: string;
   style: Style;
-  type: 'string' | 'integer' | 'number' | 'boolean' | 'dateTime' | 'guid' | 'reference';
+  type: 'string' | 'integer' | 'number' | 'boolean' | 'dateTime' | 'guid' | 'reference' | 'collection';
   gui: string;
   required: boolean;
   readOnly: boolean;
@@ -19,6 +19,25 @@ export interface Field {
   items?: string[];
   /** A custom feature: computed by the server (in the database for lists), never edited. */
   computed?: boolean;
+  /** A collection in a form: the list of its target, page by page (api.collection), and what the user may do with it. */
+  collection?: Collection;
+}
+
+export interface Collection {
+  list: string;
+  add: boolean;
+  edit: boolean;
+  delete: boolean;
+  addForm: string | null;
+  editForm: string | null;
+  texts: { new: string; deleteQuestion: string; yes: string; no: string };
+}
+
+/** The object a new object is added to, in its collection habitat. */
+export interface Parent {
+  entity: string;
+  oid: number;
+  habitat: string;
 }
 
 export interface Reference {
@@ -177,14 +196,20 @@ export const api = {
   list: (entity: string, p: { list?: string; lookup?: string; skip?: number; take?: number; q?: string; orderBy?: string; filters?: Record<string, string> }) =>
     call<ListView>('GET', `/list/${at(entity)}${query({ list: p.list, lookup: p.lookup, skip: p.skip, take: p.take, q: p.q, orderBy: p.orderBy, ...prefix(p.filters) })}`),
 
-  form: (entity: string, oid: number | 'new', form?: string) => call<FormView>('GET', `/form/${at(entity)}/${oid}${query({ form })}`),
+  /** A form of an object; a new one with parent goes into the parent's collection. */
+  form: (entity: string, oid: number | 'new', form?: string, parent?: Parent) =>
+    call<FormView>('GET', `/form/${at(entity)}/${oid}${query({ form, ...parentQuery(parent) })}`),
 
-  save: (entity: string, oid: number | 'new', values: Record<string, unknown>, form?: string) =>
-    call<FormView>('POST', `/form/${at(entity)}/${oid}${query({ form })}`, values),
+  save: (entity: string, oid: number | 'new', values: Record<string, unknown>, form?: string, parent?: Parent) =>
+    call<FormView>('POST', `/form/${at(entity)}/${oid}${query({ form, ...parentQuery(parent) })}`, values),
 
   /** The form as it would be with the values set; nothing is saved. */
-  evaluate: (entity: string, oid: number | 'new', values: Record<string, unknown>, form?: string) =>
-    call<FormView>('POST', `/form/${at(entity)}/${oid}/evaluate${query({ form })}`, values),
+  evaluate: (entity: string, oid: number | 'new', values: Record<string, unknown>, form?: string, parent?: Parent) =>
+    call<FormView>('POST', `/form/${at(entity)}/${oid}/evaluate${query({ form, ...parentQuery(parent) })}`, values),
+
+  /** A page of the objects in a collection of an object, as a list of the target. */
+  collection: (entity: string, oid: number, feature: string, p: { list?: string; skip?: number; take?: number; orderBy?: string }) =>
+    call<ListView>('GET', `/form/${at(entity)}/${oid}/collection/${encodeURIComponent(feature)}${query(p)}`),
 
   remove: (entity: string, oid: number) => call<void>('DELETE', `/form/${at(entity)}/${oid}`),
 
@@ -205,6 +230,10 @@ export const api = {
 
   cancelWorkflow: (run: string) => call<void>('DELETE', `/workflow/run/${run}`),
 };
+
+function parentQuery(parent?: Parent) {
+  return parent ? { parent: parent.entity, parentOid: parent.oid, habitat: parent.habitat } : {};
+}
 
 function prefix(filters?: Record<string, string>) {
   return Object.fromEntries(Object.entries(filters ?? {}).map(([k, v]) => [`f.${k}`, v]));

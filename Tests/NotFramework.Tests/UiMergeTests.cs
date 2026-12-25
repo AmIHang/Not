@@ -495,6 +495,21 @@ public class UiMergeTests
             [LayerLoader.ParseUi(BaseUiYaml), .. workflows.Select(LayerLoader.ParseWorkflows)]);
 
     [Fact]
+    public void Forms_PlaceCollections_ButNotByDefault()
+    {
+        var ui = Ui("Contact", BaseUiYaml, Entity("""
+            features:
+              Team: { style: { list: short, add-form: extra, delete-command: Age > 60 } }
+            forms:
+              team: { items: [{ feature: Team, style: { edit-command: false } }] }
+            """));
+
+        Assert.Equal(["Team"], Features(ui.Forms["team"].Items));
+        Assert.Equal(("short", "Age > 60"), (ui.Features["Team"].Style["list"], ui.Features["Team"].Style["delete-command"]));
+        Assert.DoesNotContain("Team", Features(Ui("Employee", BaseUiYaml).Forms["default"].Items));
+    }
+
+    [Fact]
     public void Workflows_ReplaceOnesOfTheSameName_AndAreInherited()
     {
         var first = Entity("""
@@ -553,6 +568,11 @@ public class UiMergeTests
     [Theory]
     [InlineData("lists: { x: { columns: [Nope] } }", "'Nope' is no property or reference")]
     [InlineData("lists: { x: { columns: [Team] } }", "'Team' is a collection")]
+    [InlineData("features: { Team: { style: { list: nope } } }", "feature 'Team': 'Contact' has no list 'nope'")]
+    [InlineData("features: { Team: { style: { add-form: nope } } }", "'Contact' has no form 'nope' (add-form)")]
+    [InlineData("features: { Team: { style: { delete-command: 1 } } }", "delete-command is true, false or an expression")]
+    [InlineData("features: { Team: { lookup: { items: [a] } } }", "a collection has no lookup")]
+    [InlineData("forms: { x: { items: [{ feature: Team, style: { edit-form: nope } }] } }", "feature 'Team': 'Contact' has no form 'nope' (edit-form)")]
     [InlineData("lists: { x: { orderBy: [Boss] } }", "cannot order by 'Boss'")]
     [InlineData("lists: { x: { groupBy: [Title] } }", "cannot order by 'Title'")]
     [InlineData("lists: { x: { style: { list-page-length: 0 } } }", "list-page-length must be a number between 1 and 1000")]

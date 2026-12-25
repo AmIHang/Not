@@ -583,6 +583,74 @@ public sealed class UiTests : IAsyncLifetime
         Assert.Contains("Workflow 'deactivate' of 'Sample.Base.Contact', step 2: expression 'context.Retire()' does not work", await response.Content.ReadAsStringAsync());
     }
 
+    // ── Collections ───────────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task Form_ShowsACollection_WithWhatTheUserMayDo()
+    {
+        var client = await Start();
+
+        var residents = Feature(await Get(client, $"/ui/form/Station/{_stationOid}"), "Residents");
+        var fresh = Feature(await Get(client, "/ui/form/Station/new"), "Residents");
+
+        Assert.Equal(("collection", "table", "Sample.Base.Contact", true), ((string?)residents["type"], (string?)residents["gui"], (string?)residents["target"], (bool)residents["readOnly"]!));
+        var collection = residents["collection"]!;
+        Assert.Equal(("residents", true, true, true, "add"),
+            ((string?)collection["list"], (bool)collection["add"]!, (bool)collection["edit"]!, (bool)collection["delete"]!, (string?)collection["addForm"]));
+        Assert.Equal(("New", "Delete {0}?"), ((string?)collection["texts"]!["new"], (string?)collection["texts"]!["deleteQuestion"]));
+        Assert.Null(residents["value"]);                                                           // rows come page by page
+        Assert.False((bool)fresh["collection"]!["add"]!);                                           // not for an unsaved station
+    }
+
+    [Fact]
+    public async Task Collection_ListsTheObjectsThatPointToTheOwner_InTheDatabase()
+    {
+        var client = await Start();
+
+        var residents = await Get(client, $"/ui/form/Station/{_stationOid}/collection/Residents");
+        var none = await Get(client, $"/ui/form/Station/{_bareStationOid}/collection/Residents");
+
+        Assert.Equal("residents", (string?)residents["list"]);
+        Assert.Equal(["Name", "Phone", "Active"], Names(residents["columns"]!));
+        Assert.Equal(["Ada"], Names(residents["rows"]!, "text"));
+        Assert.Equal(1, (int)residents["total"]!);
+        Assert.Equal(0, (int)none["total"]!);
+        Assert.Equal(["Ada"], Names((await Get(client, $"/ui/form/Station/{_stationOid}/collection/Residents?list=residents&orderBy=Name%20desc"))["rows"]!, "text"));
+        Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync($"/ui/form/Station/{_stationOid}/collection/Code")).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.GetAsync($"/ui/form/Station/{_stationOid}/collection/Residents?take=0")).StatusCode);
+    }
+
+    [Fact]
+    public async Task NewObject_OfACollection_PointsToItsOwner()
+    {
+        var client = await Start();
+        var owner = $"parent=Station&parentOid={_bareStationOid}&habitat=Residents";
+
+        var (created, form) = await Save(client, $"/ui/form/Contact/new?form=add&{owner}", new { Name = "Cy" });
+
+        Assert.Equal(HttpStatusCode.Created, created);
+        Assert.Equal("S2", (string?)Feature(await Get(client, $"/ui/form/Contact/{(int)form!["oid"]!}"), "HomeStation")["value"]!["text"]);
+        Assert.Equal(["Cy"], Names((await Get(client, $"/ui/form/Station/{_bareStationOid}/collection/Residents"))["rows"]!, "text"));
+        Assert.Equal(HttpStatusCode.NotFound,
+            (await client.PostAsJsonAsync("/ui/form/Contact/new?form=add&parent=Station&parentOid=999&habitat=Residents", new { Name = "Di" })).StatusCode);
+    }
+
+    [Fact]
+    public async Task CollectionCommands_FollowTheirExpressions()
+    {
+        var client = await Start(FilesSource());
+        Edit("product.ui.yaml", "delete-command: Code != \"HH\"", "delete-command: Code != \"S1\"\n              add-command: Code == \"S1\"");
+        Assert.Equal(HttpStatusCode.NoContent, (await client.PostAsync("/ui/reload", null)).StatusCode);
+
+        var s1 = Feature(await Get(client, $"/ui/form/Station/{_stationOid}"), "Residents")["collection"]!;
+        var s2 = Feature(await Get(client, $"/ui/form/Station/{_bareStationOid}"), "Residents")["collection"]!;
+
+        Assert.Equal((true, false), ((bool)s1["add"]!, (bool)s1["delete"]!));
+        Assert.Equal((false, true), ((bool)s2["add"]!, (bool)s2["delete"]!));
+        Assert.Equal(HttpStatusCode.Conflict,
+            (await Save(client, $"/ui/form/Contact/new?form=add&parent=Station&parentOid={_bareStationOid}&habitat=Residents", new { Name = "Di" })).Item1);
+    }
+
     // ── Lookups ───────────────────────────────────────────────────────────────
 
     [Fact]

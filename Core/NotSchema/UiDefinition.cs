@@ -87,6 +87,15 @@ public static class UiStyles
     public const string PageLength = "list-page-length";
     /// <summary>Custom feature or its placement: false computes it once, when the form shows it, not again on every change.</summary>
     public const string AutoUpdate = "auto-update";
+    /// <summary>Collection in a form: whether the user may add an object to it, open one, or delete one; true, false or an expression on the form's object.</summary>
+    public const string AddCommand = "add-command";
+    public const string EditCommand = "edit-command";
+    public const string DeleteCommand = "delete-command";
+    /// <summary>Collection in a form: the target's form for a new object, and for one the user opens.</summary>
+    public const string AddForm = "add-form";
+    public const string EditForm = "edit-form";
+
+    public static readonly string[] CollectionCommands = [AddCommand, EditCommand, DeleteCommand];
 
     public static readonly string[] TextKeys = [Title, Description, "sub-title"];
 }

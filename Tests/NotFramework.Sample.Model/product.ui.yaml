@@ -78,6 +78,9 @@ packages:
           overview:
             columns: [Name, Summary, StationRegion, HomeStation]
             orderBy: [Name]
+          residents:
+            columns: [Name, Phone, Active]
+            orderBy: [Name]
         forms:
           default:
             items:
@@ -148,12 +151,26 @@ packages:
           Closed: { "": "Station {0} is closed.", de: "Bahnhof {0} ist geschlossen." }
         features:
           Code: { edit: add, style: { title: { "": Code, de: Kürzel }, initial-value: NEW } }
+          # A collection: shown in a form as a list of the contacts whose HomeStation is this station.
+          Residents:
+            style:
+              title: { "": Residents, de: Bewohner }
+              list: residents
+              add-form: add
+              # true, false or an expression on the station; adding and opening are allowed unless set.
+              delete-command: Code != "HH"
         customFeatures:
           HasRegion: { data-type: bool, expression: Region != null }
         lists:
           choices:
             columns: [Region]
             orderBy: [Code]
+        forms:
+          default:
+            items:
+              - feature: Code
+              - feature: Region
+              - feature: Residents
         lookups:
           withRegion:
             filter: WithRegion
