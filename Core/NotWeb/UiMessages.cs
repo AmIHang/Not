@@ -27,6 +27,15 @@ public static class UiMessages
     /// <summary>A collection in a form: the button that adds an object, and {0}: the object a delete asks about.</summary>
     public const string New = "New";
     public const string DeleteQuestion = "DeleteQuestion";
+    /// <summary>Signing in with a password failed.</summary>
+    public const string LoginFailed = "LoginFailed";
+    /// <summary>The user's roles do not permit this.</summary>
+    public const string NotPermitted = "NotPermitted";
+    /// <summary>The sign-in page and the signed-in user's menu.</summary>
+    public const string Username = "Username";
+    public const string Password = "Password";
+    public const string SignIn = "SignIn";
+    public const string SignOut = "SignOut";
 
     public static IReadOnlyDictionary<string, string> Defaults { get; } = new Dictionary<string, string>
     {
@@ -43,5 +52,11 @@ public static class UiMessages
         [Cancel] = "Cancel",
         [New] = "New",
         [DeleteQuestion] = "Delete {0}?",
+        [LoginFailed] = "Wrong username or password.",
+        [NotPermitted] = "You may not do this.",
+        [Username] = "Username",
+        [Password] = "Password",
+        [SignIn] = "Sign in",
+        [SignOut] = "Sign out",
     };
 }

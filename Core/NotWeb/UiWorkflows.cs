@@ -237,6 +237,8 @@ internal sealed class WorkflowRun(WorkflowProgram program, ISession session, obj
     public Guid Id { get; } = Guid.NewGuid();
     public WorkflowProgram Program { get; } = program;
     public ISession Session { get; } = session;
+    /// <summary>The user who started the run; only they may go on with it.</summary>
+    public int? User { get; } = session.Auth.UserOid;
     public ModelAccess Model { get; } = new(session);
     public object? Context { get; } = context;
     public object?[] Values { get; } = new object?[program.Variables.Count];
@@ -266,7 +268,9 @@ internal sealed class UiWorkflowRuns
         _runs[run.Id] = run;
     }
 
-    public WorkflowRun? Find(Guid id) => _runs.TryGetValue(id, out var run) && DateTime.UtcNow - run.Touched <= Timeout ? run : null;
+    /// <summary>A run of <paramref name="user"/> that has not timed out.</summary>
+    public WorkflowRun? Find(Guid id, int? user)
+        => _runs.TryGetValue(id, out var run) && run.User == user && DateTime.UtcNow - run.Touched <= Timeout ? run : null;
 
     /// <summary>Ends a run: what it did not save is gone with its session.</summary>
     public void End(WorkflowRun run)

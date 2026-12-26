@@ -134,6 +134,16 @@ export type Ask =
   | { kind: 'question'; text: string; buttons: { yes: string; no: string } }
   | { kind: 'selectObject'; entity: string; lookup: string; list: string | null; title: string; buttons: { ok: string; cancel: string } };
 
+/** Who is signed in and how one signs in; security false: the server has no sign-in. */
+export interface Me {
+  security: boolean;
+  passwordLogin?: boolean;
+  user?: { oid: number; username: string; name: string } | null;
+  tenants?: { oid: number; name: string }[];
+  tenant?: { oid: number; name: string } | null;
+  texts?: { username: string; password: string; signIn: string; signOut: string };
+}
+
 export type WorkflowStep =
   | { run: string; ask: Ask }
   | { done: true; saved: boolean; cancelled?: boolean; navigate?: { entity: string; oid: number; form: string | null } | null };
@@ -173,6 +183,8 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   if (response.status === 204) return undefined as T;
+  // Signed out (or the sign-in expired): the app shows its sign-in page again.
+  if (response.status === 401 && !path.startsWith('/auth/')) window.dispatchEvent(new Event('not:signed-out'));
   const json = await response.json().catch(() => null);
   if (response.status === 400 && json?.errors) throw new ValidationError(json.errors);
   if (!response.ok) throw new ProblemError(json?.detail ?? json?.title ?? `${response.status} ${response.statusText}`, json);
@@ -211,7 +223,14 @@ export const api = {
   collection: (entity: string, oid: number, feature: string, p: { list?: string; skip?: number; take?: number; orderBy?: string }) =>
     call<ListView>('GET', `/form/${at(entity)}/${oid}/collection/${encodeURIComponent(feature)}${query(p)}`),
 
-  remove: (entity: string, oid: number) => call<void>('DELETE', `/form/${at(entity)}/${oid}`),
+  /** Deletes an object; from a collection, name its parent (the server checks the collection's delete-command). */
+  remove: (entity: string, oid: number, parent?: Parent) => call<void>('DELETE', `/form/${at(entity)}/${oid}${query(parentQuery(parent))}`),
+
+  me: () => call<Me>('GET', '/auth/me'),
+  login: (username: string, password: string) => call<Me>('POST', '/auth/login', { username, password }),
+  logout: () => call<Me>('POST', '/auth/logout'),
+  /** The tenant to work in, one of me.tenants. */
+  tenant: (oid: number) => call<Me>('POST', '/auth/tenant', { tenant: oid }),
 
   /** Choices for a feature of an entity, or (with lookup) for a filter feature of that lookup. */
   choices: (entity: string, feature: string, p: { lookup?: string; oid?: number; q?: string; take?: number }) =>

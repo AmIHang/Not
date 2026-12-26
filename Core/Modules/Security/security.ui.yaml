@@ -1,0 +1,138 @@
+# UI of the Security layer: managing users, roles, permissions and tenants (permission Not.Security.Manage).
+# A project lists it before its own UI files (NotUi items) and may overlay it like any other.
+packages:
+  System:
+    entities:
+      Object:
+        menus:
+          main:
+            items:
+              - group:
+                  name: security
+                  title: { "": Security, de: Sicherheit }
+                  filter: session.Auth.IsPermitted("Not.Security.Manage")
+                  # After the groups of the application.
+                  priority: -1
+                  items:
+                    - command: { name: users, workflowType: View, workflowEntity: Not.Modules.Security.User }
+                    - command: { name: roles, workflowType: View, workflowEntity: Not.Modules.Security.Role }
+                    - command: { name: permissions, workflowType: View, workflowEntity: Not.Modules.Security.Permission }
+                    - command: { name: tenants, workflowType: View, workflowEntity: Not.Modules.Security.Tenant }
+  Not.Modules.Security:
+    entities:
+      User:
+        style: { title: { "": User, de: Benutzer }, text: Username }
+        texts:
+          Plural: { "": Users, de: Benutzer }
+        features:
+          Username: { style: { title: { "": Username, de: Benutzername } } }
+          Name: { style: { title: { "": Name, de: Name } } }
+          Email: { style: { title: { "": Email, de: E-Mail } } }
+          IsActive: { style: { title: { "": Active, de: Aktiv } } }
+          IsSystem: { edit: none, style: { title: { "": System, de: System } } }
+          Culture: { style: { title: { "": Language, de: Sprache } } }
+          Roles: { style: { title: { "": Roles, de: Rollen }, list: ofUser, add-form: ofUser, edit-form: ofUser, delete-command: true } }
+          Logins: { style: { title: { "": Sign-ins, de: Anmeldungen }, list: ofUser, add-command: false, delete-command: true } }
+        lists:
+          complete: { columns: [Username, Name, Email, IsActive], orderBy: [Username] }
+        forms:
+          default:
+            items:
+              - feature: Username
+              - feature: Name
+              - feature: Email
+              - tile: { name: state, items: [{ feature: IsActive }, { feature: Culture }] }
+              - tabs:
+                  name: details
+                  items:
+                    - section: { name: roles, style: { title: { ref: User.Roles } }, items: [{ feature: Roles, style: { title-placement: none } }] }
+                    - section: { name: logins, style: { title: { ref: User.Logins } }, items: [{ feature: Logins, style: { title-placement: none } }] }
+        lookups:
+          default: { overlay: true, textFilter: [Username, Name] }
+      UserLogin:
+        style: { title: { "": Sign-in, de: Anmeldung }, text: Provider }
+        features:
+          Provider: { style: { title: { "": Provider, de: Anbieter } } }
+          Subject: { style: { title: { "": Id at the provider, de: Kennung beim Anbieter } } }
+        lists:
+          ofUser: { columns: [Provider, Subject] }
+      Tenant:
+        style: { title: { "": Tenant, de: Mandant }, text: Name }
+        texts:
+          Plural: { "": Tenants, de: Mandanten }
+        features:
+          Name: { style: { title: { "": Name, de: Name } } }
+          ShortName: { style: { title: { "": Short name, de: Kurzname } } }
+          Culture: { style: { title: { "": Language, de: Sprache } } }
+        lists:
+          complete: { columns: [ShortName, Name], orderBy: [Name] }
+        forms:
+          default: { items: [{ feature: ShortName }, { feature: Name }, { feature: Culture }] }
+      Permission:
+        style: { title: { "": Permission, de: Recht }, text: Name }
+        texts:
+          Plural: { "": Permissions, de: Rechte }
+        features:
+          # The key code and UI files ask for; set by the application (known objects).
+          ShortName: { edit: add, style: { title: { "": Short name, de: Kurzname }, mandatory: true } }
+          Name: { style: { title: { "": Name, de: Name } } }
+          Description: { gui: multiline, style: { title: { "": Description, de: Beschreibung } } }
+          IsCrossTenant: { style: { title: { "": In every tenant, de: In allen Mandanten } } }
+          Roles: { style: { title: { "": Roles, de: Rollen }, list: ofPermission, add-form: ofPermission, delete-command: true } }
+        lists:
+          complete: { columns: [ShortName, Name, IsCrossTenant], orderBy: [ShortName] }
+        forms:
+          default: { items: [{ feature: ShortName }, { feature: Name }, { feature: Description }, { feature: IsCrossTenant }, { feature: Roles }] }
+        lookups:
+          default: { overlay: true, textFilter: [ShortName, Name] }
+      Role:
+        style: { title: { "": Role, de: Rolle }, text: Name }
+        texts:
+          Plural: { "": Roles, de: Rollen }
+        features:
+          Name: { style: { title: { "": Name, de: Name } } }
+          Description: { gui: multiline, style: { title: { "": Description, de: Beschreibung } } }
+          ShortName: { edit: add, style: { title: { "": Short name, de: Kurzname } } }
+          IsSystem: { edit: none, style: { title: { "": System, de: System } } }
+          AllPermissions: { style: { title: { "": Every permission, de: Alle Rechte } } }
+          Permissions: { style: { title: { "": Permissions, de: Rechte }, list: ofRole, add-form: ofRole, delete-command: true } }
+          Users: { style: { title: { "": Users, de: Benutzer }, list: ofRole, add-form: ofRole, edit-form: ofUser, delete-command: true } }
+        lists:
+          complete: { columns: [Name, Description, AllPermissions], orderBy: [Name] }
+        forms:
+          default:
+            items:
+              - feature: Name
+              - feature: ShortName
+              - feature: Description
+              - feature: AllPermissions
+              - tabs:
+                  name: details
+                  items:
+                    - section: { name: permissions, style: { title: { ref: Role.Permissions } }, items: [{ feature: Permissions, style: { title-placement: none } }] }
+                    - section: { name: users, style: { title: { ref: Role.Users } }, items: [{ feature: Users, style: { title-placement: none } }] }
+      RolePermission:
+        style: { title: { "": Permission of a role, de: Recht einer Rolle } }
+        lists:
+          ofRole: { columns: [Permission] }
+          ofPermission: { columns: [Role] }
+        forms:
+          ofRole: { items: [{ feature: Permission }] }
+          ofPermission: { items: [{ feature: Role }] }
+      UserRole:
+        style: { title: { "": Role of a user, de: Rolle eines Benutzers } }
+        features:
+          # Which tenants the assignment holds in; none: every tenant.
+          Tenants: { style: { title: { "": "In tenants (none: all)", de: "In Mandanten (keine: alle)" }, list: ofUserRole, add-form: ofUserRole, delete-command: true } }
+        lists:
+          ofUser: { columns: [Role] }
+          ofRole: { columns: [User] }
+        forms:
+          ofUser: { items: [{ feature: Role }, { feature: Tenants }] }
+          ofRole: { items: [{ feature: User }] }
+      UserRoleTenant:
+        style: { title: { "": Tenant of a role assignment, de: Mandant einer Rollenzuordnung } }
+        lists:
+          ofUserRole: { columns: [Tenant] }
+        forms:
+          ofUserRole: { items: [{ feature: Tenant }] }

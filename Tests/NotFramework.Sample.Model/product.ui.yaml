@@ -11,7 +11,8 @@ packages:
                   items:
                     # Changes only the shortcut of the Base layer's command.
                     - command: { name: contacts, shortcut: Ctrl+K }
-                    - command: { name: stations, workflowType: View, workflowEntity: Sample.Product.Station }
+                    # Only for users who may manage stations (or with no security, the system).
+                    - command: { name: stations, workflowType: View, workflowEntity: Sample.Product.Station, filter: session.Auth.IsPermitted("Sample.Stations.Manage") }
                     - command: { name: regions, workflowType: View, workflowEntity: Sample.Product.Region }
               - group:
                   name: create

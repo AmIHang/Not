@@ -1,8 +1,10 @@
+using Microsoft.EntityFrameworkCore;
 using Not.Core.EF;
 using Not.Core.Persistence;
 using Not.Sqlite;
 using Not.Web;
 using Sample.Base;
+using Not.Modules.Security;
 using Sample.Product;
 
 // Runs the sample model with its UI: the UI endpoints under /ui and the client (built into wwwroot) at /.
@@ -12,30 +14,58 @@ builder.Services.AddNotSQLite<ProductModel>($"Data Source={database}");
 
 // --ui-files: serve the UI from the YAML files, so POST /ui/reload shows changes without a restart.
 var sample = Path.GetFullPath(Path.Combine(builder.Environment.ContentRootPath, "..", "..", "Tests", "NotFramework.Sample.Model"));
+var modules = Path.GetFullPath(Path.Combine(builder.Environment.ContentRootPath, "..", "..", "Core", "Modules"));
 var ui = args.Contains("--ui-files")
-    ? UiSource.FromFiles("Product", [Path.Combine(sample, "product.yaml"), Path.Combine(sample, "base.yaml")],
-        [Path.Combine(sample, "base.ui.yaml"), Path.Combine(sample, "product.ui.yaml")], [Path.Combine(sample, "product.workflows.yaml")])
+    ? UiSource.FromFiles("Product",
+        [Path.Combine(sample, "product.yaml"), Path.Combine(sample, "base.yaml"), Path.Combine(modules, "Security", "security.yaml"), Path.Combine(modules, "System", "system.yaml")],
+        [Path.Combine(modules, "Security", "security.ui.yaml"), Path.Combine(sample, "base.ui.yaml"), Path.Combine(sample, "product.ui.yaml")],
+        [Path.Combine(sample, "product.workflows.yaml")])
     : UiSource.FromJson(ProductUi.Json);
 builder.Services.AddNotUi(ui)
     .AddLookupFilter<Station>("WithRegion", stations => stations.Where(s => s.Region != null))
     .AddWorkflowStep("countContacts", c => c.Session.Query<Contact>().Count());
 
+// Signing in with a password, for development: admin may do everything, anna dispatches (SampleKnown).
+builder.Services.AddNotSecurity(o =>
+{
+    o.PasswordLogin = true;
+    o.Users.Add(new NotSecurityUser("admin", "admin", SecurityKnown.SystemAdministrator));
+    o.Users.Add(new NotSecurityUser("anna", "anna", SampleKnown.Dispatcher.ShortName!));
+});
+builder.Services.AddKnownObjects(typeof(SampleKnown));
+
 var app = builder.Build();
-Seed(app.Services);
+Seed(app.Services, database);
 
 app.UseRequestLocalization(o => o.AddSupportedUICultures("en", "de").SetDefaultCulture("en"));
+app.UseNotSecurity();
 app.UseDefaultFiles();
 app.UseStaticFiles();
 app.MapNotUi();
 app.MapFallbackToFile("index.html");
 app.Run();
 
-/// <summary>Creates the database with a few objects on the first start.</summary>
-static void Seed(IServiceProvider services)
+/// <summary>
+/// Creates the database with a few objects on the first start. There are no migrations: a database of an older model
+/// (its create script, kept in sample.db.schema, differs) is kept as sample.db.&lt;time&gt;.old and a new one is created.
+/// </summary>
+static void Seed(IServiceProvider services, string database)
 {
     using (var scope = services.CreateScope())
-        if (!scope.ServiceProvider.GetRequiredService<DatabaseContext>().Database.EnsureCreated())
+    {
+        var db = scope.ServiceProvider.GetRequiredService<DatabaseContext>();
+        var (schema, script) = (database + ".schema", db.Database.GenerateCreateScript());
+        if (File.Exists(database) && (!File.Exists(schema) || File.ReadAllText(schema) != script))
+        {
+            var old = $"{database}.{DateTime.Now:yyyyMMddHHmmss}.old";
+            foreach (var suffix in new[] { "", "-wal", "-shm" }.Where(s => File.Exists(database + s)))
+                File.Move(database + suffix, old + suffix);
+        }
+        var created = db.Database.EnsureCreated();
+        File.WriteAllText(schema, script);
+        if (!created)
             return;
+    }
 
     using var session = services.GetRequiredService<ISessionFactory>().Create();
     var north = session.Broker.Create<Region>();

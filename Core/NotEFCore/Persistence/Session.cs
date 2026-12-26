@@ -20,6 +20,12 @@ namespace Not.Core.Persistence
         public IEntityBroker Broker
             => _broker;
 
+        private IAuthorization? _auth;
+
+        /// <summary>From the registered IAuthorizationSource (e.g. the signed-in user of the request), else the system.</summary>
+        public IAuthorization Auth
+            => _auth ??= _scope.ServiceProvider.GetService<IAuthorizationSource>()?.For(this) ?? Authorization.System;
+
         internal Session(IServiceScope scope)
         {
             _scope = scope;

@@ -111,7 +111,7 @@ public sealed class UiTests : IAsyncLifetime
 
         var items = (await Get(client, "/ui/menu/main", "de"))["items"]!;
 
-        Assert.Equal(["Stammdaten", "Neu"], Names(items, "title"));
+        Assert.Equal(["Stammdaten", "Neu", "Sicherheit"], Names(items, "title"));
         var masterData = items[0]!;
         Assert.Equal(["Kontakte", "Bahnhöfe", "Region"], Names(masterData["items"]!, "title"));  // default: the plural of the entity
         Assert.Equal(("database", "person"), ((string?)masterData["icon"], (string?)masterData["items"]![0]!["icon"]));
@@ -649,6 +649,10 @@ public sealed class UiTests : IAsyncLifetime
         Assert.Equal((false, true), ((bool)s2["add"]!, (bool)s2["delete"]!));
         Assert.Equal(HttpStatusCode.Conflict,
             (await Save(client, $"/ui/form/Contact/new?form=add&parent=Station&parentOid={_bareStationOid}&habitat=Residents", new { Name = "Di" })).Item1);
+        Assert.Equal(HttpStatusCode.Forbidden,                                                   // delete-command: Code != "S1"
+            (await client.DeleteAsync($"/ui/form/Contact/{_adaOid}?parent=Station&parentOid={_stationOid}&habitat=Residents")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound,                                                    // Ada is no resident of S2
+            (await client.DeleteAsync($"/ui/form/Contact/{_adaOid}?parent=Station&parentOid={_bareStationOid}&habitat=Residents")).StatusCode);
     }
 
     // ── Lookups ───────────────────────────────────────────────────────────────
@@ -805,13 +809,15 @@ public sealed class UiTests : IAsyncLifetime
         return Path.Combine(dir.FullName, "Tests", "NotFramework.Sample.Model");
     }
 
-    /// <summary>Copies the sample's layer files, so a test can change them.</summary>
+    /// <summary>Copies the sample's layer files (and the framework's), so a test can change them.</summary>
     private UiSource FilesSource()
     {
-        foreach (var file in Directory.GetFiles(SampleDirectory(), "*.yaml"))
+        var modules = Path.Combine(SampleDirectory(), "..", "..", "Core", "Modules");
+        foreach (var file in Directory.GetFiles(SampleDirectory(), "*.yaml").Concat(Directory.GetFiles(modules, "*.yaml", SearchOption.AllDirectories)))
             File.Copy(file, Path.Combine(_files.FullName, Path.GetFileName(file)), overwrite: true);
         string In(string file) => Path.Combine(_files.FullName, file);
-        return UiSource.FromFiles("Product", [In("product.yaml"), In("base.yaml")], [In("base.ui.yaml"), In("product.ui.yaml")],
+        return UiSource.FromFiles("Product", [In("product.yaml"), In("base.yaml"), In("security.yaml"), In("system.yaml")],
+            [In("security.ui.yaml"), In("base.ui.yaml"), In("product.ui.yaml")],
             [In("product.workflows.yaml")]);
     }
 

@@ -12,6 +12,9 @@ namespace Not.Core.Persistence
     {
         public IEntityBroker Broker { get; }
 
+        /// <summary>Who works with the session and what they may do; see <see cref="IAuthorization"/>.</summary>
+        public IAuthorization Auth { get; }
+
         public object? GetService(Type type);
         public T? GetService<T>()
             where T : class

@@ -47,18 +47,22 @@ public static partial class NotUi
     {
         var (filters, steps) = (new UiLookupFilters(), new UiWorkflowSteps());
         services.AddSingleton(source).AddSingleton(filters).AddSingleton(steps).AddSingleton<UiWorkflowRuns>().AddSingleton<UiRepository>();
+        services.AddHostedService<KnownObjectsAtStartup>();
         return new NotUiBuilder(services, filters, steps);
     }
 
     /// <summary>Maps the UI endpoints for the source registered with <see cref="AddNotUi"/>.</summary>
-    // shortcut: reload has no access control yet; restrict it once there are permissions
     public static RouteGroupBuilder MapNotUi(this IEndpointRouteBuilder app, string prefix = "/ui")
     {
         var repository = app.ServiceProvider.GetRequiredService<UiRepository>();
         using (var session = app.ServiceProvider.GetRequiredService<ISessionFactory>().Create())
             Check(repository.Source.Definition, new ModelAccess(session), repository); // fail at startup
 
+        var security = app.ServiceProvider.GetService<NotSecurityOptions>();
+        MapAuth(app, prefix, security);
         var group = app.MapGroup(prefix);
+        if (security != null)
+            group.AddEndpointFilter(SignedIn);
         group.MapGet("/menu/{name}", Menu);
         group.MapGet("/list/{entity}", List);
         group.MapGet("/form/{entity}/{oid}", GetForm);
@@ -79,9 +83,11 @@ public static partial class NotUi
 
     private static IResult Reload(UiRepository ui, ISessionFactory sessions)
     {
+        using var session = sessions.Create();
+        if (!session.Auth.IsPermitted(SecurityKnown.ReloadUi))
+            return Problem(403, ui.GetMessage(UiMessages.NotPermitted));
         if (!ui.Source.CanReload)
             return Problem(409, "The UI is compiled into the model and cannot be reloaded; serve it with UiSource.FromFiles.");
-        using var session = sessions.Create();
         try
         {
             ui.Source.Reload(next => Check(next, new ModelAccess(session), ui));
@@ -101,7 +107,7 @@ public static partial class NotUi
     private static void Check(UiDefinition ui, ModelAccess model, UiRepository repository)
     {
         var filters = repository.LookupFilters;
-        UiExpressions.AllowMethodsOf([.. model.Types, typeof(Not.Core.Persistence.ISession), typeof(IEntityBroker)]);
+        UiExpressions.AllowMethodsOf([.. model.Types, typeof(Not.Core.Persistence.ISession), typeof(IEntityBroker), typeof(IAuthorization)]);
         var byName = ui.AllEntities().ToDictionary(e => e.FullName);
         IReadOnlyDictionary<string, UiCustomFeature>? CustomFeaturesOf(Type t) => byName.GetValueOrDefault(t.FullName!)?.CustomFeatures;
         foreach (var view in ui.AllEntities())
@@ -209,6 +215,16 @@ public static partial class NotUi
             Lookup(lookup, type, $"{where}, lookup '{name}'");
         foreach (var (name, form) in view.Forms)
             Items(form.Items, $"{where}, form '{name}'");
+        void MenuFilters(IEnumerable<UiMenuItem> items, string at)
+        {
+            foreach (var item in items)
+            {
+                Parse(typeof(object), item.Group?.Filter ?? item.Command?.Filter, typeof(bool), at);
+                MenuFilters(item.Group?.Items ?? [], at);
+            }
+        }
+        foreach (var (name, menu) in view.Menus)
+            MenuFilters(menu.Items, $"{where}, menu '{name}'");
     }
 
     /// <summary>Every member name the entity's UI uses.</summary>
@@ -320,15 +336,22 @@ public static partial class NotUi
                     result.Add((node!["priority"]?.GetValue<int>() ?? 0, (JsonObject)node.DeepClone()));
             }
             else if (item.Group is { } group)
-                result.Add((0, new JsonObject
+            {
+                if (!Shows(model, group.Filter))
+                    continue;
+                result.Add((group.Priority ?? 0, new JsonObject
                 {
                     ["kind"] = "group",
+                    ["priority"] = group.Priority ?? 0,
                     ["name"] = group.Name,
                     ["title"] = UiRepository.Resolve(group.Title, group.Name),
                     ["icon"] = group.Icon,
                     ["style"] = Style(group.Style),
                     ["items"] = MenuItems(group.Items, owner, ui, model, context),
                 }));
+            }
+            else if (item.Command is { } hidden && !Shows(model, hidden.Filter))
+                continue;
             else if (item.Command is { WorkflowType: "Custom" } custom)
                 result.Add((custom.Priority ?? 0, CustomCommand(custom, owner, ui, model, context)));
             else if (item.Command is { } command)
@@ -366,6 +389,11 @@ public static partial class NotUi
         }
         return new JsonArray([.. result.Select((x, i) => (x, i)).OrderByDescending(x => x.x.Priority).ThenBy(x => x.i).Select(x => (JsonNode)x.x.Json)]);
     }
+
+    private static readonly object MenuContext = new();
+
+    /// <summary>Whether a menu item's filter (an expression with <c>session</c>) lets it show.</summary>
+    private static bool Shows(ModelAccess model, string? filter) => UiExpressions.Holds(MenuContext, filter, model.Session);
 
     /// <summary>
     /// A command that runs a workflow: for the object the menu is shown for (contextObject "this"; available only for a
@@ -682,13 +710,24 @@ public static partial class NotUi
         return null;
     }
 
-    private static async Task<IResult> Delete(string entity, int oid, UiRepository ui, ISessionFactory sessions)
+    /// <summary>Deletes an object; from a collection (parent, parentOid, habitat), only while its delete-command allows it.</summary>
+    private static async Task<IResult> Delete(string entity, int oid, string? parent, int? parentOid, string? habitat, UiRepository ui,
+        ISessionFactory sessions)
     {
         using var session = sessions.Create();
         var model = new ModelAccess(session);
         var (item, _, _, error) = await Load(ui, model, entity, oid.ToString(CultureInfo.InvariantCulture), null, forSave: false);
         if (error != null)
             return error;
+        if (Parent.Of(parent, parentOid, habitat) is { } from)
+        {
+            if (model.FindClass(from.Entity) is not { } parentClass || await model.FindAsync(parentClass.Type, from.Oid, []) is not { } owner
+                || model.PropertiesOf(owner.GetType()).FirstOrDefault(p => p.PropertyName == from.Habitat) is not NavigationPropertyInfo { InverseNavigation: { } inverse } collection
+                || !ReferenceEquals(item!.GetType().GetProperty(inverse)?.GetValue(item), owner))
+                return Results.NotFound();
+            if (!Allows(ui, model, owner, ui.GetStyle(collection, null), UiStyles.DeleteCommand, false))
+                return Problem(403, ui.GetMessage(UiMessages.NotPermitted));
+        }
 
         session.Broker.Delete(item!);
         try

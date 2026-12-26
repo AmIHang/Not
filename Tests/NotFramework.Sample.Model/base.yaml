@@ -2,6 +2,7 @@
 name: Base
 namespace: Sample.Base
 cidPrefix: 1
+dependsOn: [Security]
 classes:
   - cid: 1
     name: Contact

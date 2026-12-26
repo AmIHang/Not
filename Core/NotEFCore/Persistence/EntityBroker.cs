@@ -36,6 +36,12 @@ namespace Not.Core.Persistence
             return businessObject;
         }
 
+        public void Add(BusinessObject bo)
+        {
+            ArgumentNullException.ThrowIfNull(bo);
+            _dbc.Add(bo);
+        }
+
         public void Delete(BusinessObject bo)
         {
             if (bo is null)

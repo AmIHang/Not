@@ -52,6 +52,11 @@ public class InterfaceDefinition
     public string Name { get; set; } = "";
     /// <summary>Defaults to the layer's namespace.</summary>
     public string? Namespace { get; set; }
+    /// <summary>
+    /// The interface exists in code (e.g. of the framework, as Not.Core.Model.IKnown): the generator does not write
+    /// it, the classes only implement it; its properties here must match it.
+    /// </summary>
+    public bool External { get; set; }
     public List<PropertyDefinition> Properties { get; set; } = [];
 }
 

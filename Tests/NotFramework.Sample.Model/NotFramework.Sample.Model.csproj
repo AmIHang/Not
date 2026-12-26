@@ -9,8 +9,8 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <NotLayer Include="product.yaml;base.yaml" />
-    <NotUi Include="base.ui.yaml;product.ui.yaml" />
+    <NotLayer Include="product.yaml;base.yaml;..\..\Core\Modules\Security\security.yaml;..\..\Core\Modules\System\system.yaml" />
+    <NotUi Include="..\..\Core\Modules\Security\security.ui.yaml;base.ui.yaml;product.ui.yaml" />
     <NotWorkflow Include="product.workflows.yaml" />
     <ProjectReference Include="..\..\Core\NotEFCore\NotEFCore.csproj" />
   </ItemGroup>

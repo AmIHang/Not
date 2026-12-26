@@ -254,6 +254,8 @@ internal static class UiMerger
             {
                 existing.Group!.Title = group.Title == null ? existing.Group.Title : Text(existing.Group.Title, group.Title);
                 existing.Group.Icon = group.Icon ?? existing.Group.Icon;
+                existing.Group.Filter = group.Filter ?? existing.Group.Filter;
+                existing.Group.Priority = group.Priority ?? existing.Group.Priority;
                 Style(existing.Group.Style, group.Style);
                 OverlayItems(existing.Group.Items, group.Items);
             }
@@ -262,6 +264,7 @@ internal static class UiMerger
                 var c = existing.Command!;
                 c.Title = command.Title == null ? c.Title : Text(c.Title, command.Title);
                 c.Icon = command.Icon ?? c.Icon;
+                c.Filter = command.Filter ?? c.Filter;
                 c.Shortcut = command.Shortcut ?? c.Shortcut;
                 c.Priority = command.Priority ?? c.Priority;
                 c.WorkflowType = command.WorkflowType ?? c.WorkflowType;

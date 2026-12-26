@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Alert, AppShell, Burger, Group, MantineProvider, SegmentedControl, Title, type MantineThemeOverride } from '@mantine/core';
+import { Alert, AppShell, Burger, Button, Group, MantineProvider, Menu, SegmentedControl, Select, Title, type MantineThemeOverride } from '@mantine/core';
 import { DatesProvider } from '@mantine/dates';
 import { useDisclosure } from '@mantine/hooks';
 import dayjs from 'dayjs';
@@ -7,7 +7,8 @@ import '@mantine/core/styles.css';
 import '@mantine/dates/styles.css';
 import './not-ui.less';
 import './controls/builtIn';
-import { api, setLanguage, type MenuView } from './api';
+import { api, setLanguage, type Me, type MenuView } from './api';
+import { LoginView } from './views/LoginView';
 import { useRoute } from './route';
 import { MenuNav } from './views/MenuNav';
 import { useWorkflows } from './views/Workflow';
@@ -33,17 +34,32 @@ export function NotApp({ title = 'NotFramework', menu = 'main', languages = ['en
   const [opened, { toggle }] = useDisclosure();
   const route = useRoute();
   const workflows = useWorkflows();
+  // Who is signed in (with security on the server); the views follow the user and their tenant.
+  const [me, setMe] = useState<Me | null>(null);
 
   setLanguage(language);
   dayjs.locale(language);
   useEffect(() => {
-    api.menu(menu).then(setNav).catch(e => setError(e.message));
-  }, [menu, language]);
+    const load = () => api.me().then(setMe).catch(e => setError(e.message));
+    load();
+    window.addEventListener('not:signed-out', load);
+    return () => window.removeEventListener('not:signed-out', load);
+  }, [language]);
+  const signedIn = me !== null && (!me.security || !!me.user);
+  const who = `${me?.user?.oid ?? ''}/${me?.tenant?.oid ?? ''}`;
+  useEffect(() => {
+    if (signedIn) api.menu(menu).then(setNav).catch(e => setError(e.message));
+  }, [menu, language, signedIn, who]);
 
-  // A new language renders every view again, so texts come in that language.
-  const view = route.view === 'list' ? <ListView key={language + route.entity + route.list + route.lookup} {...route} />
-    : route.view === 'form' ? <FormView key={`${language}${route.entity}${route.oid}${route.form}`} {...route} />
+  if (!me) return null;
+  if (!signedIn)
+    return <MantineProvider theme={theme}><LoginView me={me} title={title} onSignedIn={setMe} /></MantineProvider>;
+
+  // A new language, user or tenant renders every view again, so texts and data come for them.
+  const view = route.view === 'list' ? <ListView key={language + who + route.entity + route.list + route.lookup} {...route} />
+    : route.view === 'form' ? <FormView key={`${language}${who}${route.entity}${route.oid}${route.form}`} {...route} />
     : null;
+  const user = me.user;
 
   return (
     <MantineProvider theme={theme}>
@@ -55,7 +71,22 @@ export function NotApp({ title = 'NotFramework', menu = 'main', languages = ['en
               <Burger opened={opened} onClick={toggle} hiddenFrom="sm" size="sm" />
               <Title order={4}>{title}</Title>
             </Group>
-            {languages.length > 1 && <SegmentedControl size="xs" data={languages} value={language} onChange={setCurrent} />}
+            <Group gap="sm">
+              {user && (me.tenants?.length ?? 0) > 1 && (
+                <Select size="xs" w={160} allowDeselect={false} value={String(me.tenant?.oid ?? '')}
+                  data={me.tenants!.map(t => ({ value: String(t.oid), label: t.name }))}
+                  onChange={v => v && api.tenant(Number(v)).then(setMe).catch(e => setError(e.message))} />
+              )}
+              {user && (
+                <Menu position="bottom-end">
+                  <Menu.Target><Button size="xs" variant="subtle">{user.name}</Button></Menu.Target>
+                  <Menu.Dropdown>
+                    <Menu.Item onClick={() => api.logout().then(setMe).catch(e => setError(e.message))}>{me.texts?.signOut}</Menu.Item>
+                  </Menu.Dropdown>
+                </Menu>
+              )}
+              {languages.length > 1 && <SegmentedControl size="xs" data={languages} value={language} onChange={setCurrent} />}
+            </Group>
           </Group>
         </AppShell.Header>
         <AppShell.Navbar p="xs">{nav && <MenuNav items={nav.items} run={workflows.start} />}</AppShell.Navbar>

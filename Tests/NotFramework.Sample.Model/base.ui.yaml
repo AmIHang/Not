@@ -20,6 +20,12 @@ packages:
           Cancel: { de: Abbrechen }
           New: { de: Neu }
           DeleteQuestion: { de: "{0} löschen?" }
+          LoginFailed: { de: Benutzername oder Passwort falsch. }
+          NotPermitted: { de: Das dürfen Sie nicht. }
+          Username: { de: Benutzername }
+          Password: { de: Passwort }
+          SignIn: { de: Anmelden }
+          SignOut: { de: Abmelden }
         menus:
           main:
             items:

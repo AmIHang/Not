@@ -1,0 +1,85 @@
+# Security layer of the framework: users, how they sign in, tenants, permissions and roles.
+# A project's lowest layer depends on it (dependsOn: [Security]) and lists this file with its NotLayer items;
+# higher layers may extend these classes like any other (e.g. a Person reference on User).
+#
+# A user may do only what a role of theirs permits. A role is assigned to a user for some tenants (UserRoleTenant);
+# an assignment without tenants holds in every tenant. A cross-tenant permission holds in any tenant of the user.
+name: Security
+namespace: Not.Modules.Security
+cidPrefix: 32001
+dependsOn: [System]
+classes:
+  - cid: 1
+    name: User
+    interfaces: [Not.Core.Model.IKnown]
+    properties:
+      - { id: 1, name: Username, type: string, required: true, maxLength: 100 }
+      - { id: 2, name: Name, type: string, maxLength: 200 }
+      - { id: 3, name: Email, type: string, maxLength: 200 }
+      - { id: 4, name: IsActive, type: bool }
+      - { id: 5, name: IsSystem, type: bool }
+      - { id: 6, name: Culture, type: string, maxLength: 10 }
+      # Only for signing in with a password (development); external sign-ins use UserLogin.
+      - { id: 7, name: PasswordHash, type: string, maxLength: 200 }
+  # A sign-in with an external provider (OpenID Connect, OAuth): the provider's id of the user.
+  - cid: 2
+    name: UserLogin
+    properties:
+      - { id: 1, name: Provider, type: string, required: true, maxLength: 50 }
+      - { id: 2, name: Subject, type: string, required: true, maxLength: 200 }
+  - cid: 3
+    name: Tenant
+    interfaces: [Not.Core.Model.IKnown]
+    properties:
+      - { id: 1, name: Name, type: string, required: true, maxLength: 200 }
+      - { id: 2, name: ShortName, type: string, required: true, maxLength: 50 }
+      - { id: 3, name: Culture, type: string, maxLength: 10 }
+  # What code and UI files ask for: session.Auth.IsPermitted("<ShortName>").
+  - cid: 4
+    name: Permission
+    interfaces: [Not.Core.Model.IKnown]
+    properties:
+      - { id: 1, name: ShortName, type: string, required: true, maxLength: 200 }
+      - { id: 2, name: Name, type: string, maxLength: 200 }
+      - { id: 3, name: Description, type: string, maxLength: 1000 }
+      - { id: 4, name: IsCrossTenant, type: bool }
+  - cid: 5
+    name: Role
+    interfaces: [Not.Core.Model.IKnown]
+    properties:
+      - { id: 1, name: Name, type: string, required: true, maxLength: 200 }
+      - { id: 2, name: Description, type: string, maxLength: 1000 }
+      - { id: 3, name: ShortName, type: string, maxLength: 200 }
+      - { id: 4, name: IsSystem, type: bool }
+      # Every permission, also ones added later (e.g. the system administrator).
+      - { id: 5, name: AllPermissions, type: bool }
+  - cid: 6
+    name: RolePermission
+    interfaces: [Not.Core.Model.IKnown]
+  - cid: 7
+    name: UserRole
+    interfaces: [Not.Core.Model.IKnown]
+  - cid: 8
+    name: UserRoleTenant
+associations:
+  - id: 1
+    source: { class: UserLogin, property: User, multiplicity: "1" }
+    target: { class: User, property: Logins, multiplicity: "*" }
+  - id: 2
+    source: { class: UserRole, property: User, multiplicity: "1" }
+    target: { class: User, property: Roles, multiplicity: "*" }
+  - id: 3
+    source: { class: UserRole, property: Role, multiplicity: "1" }
+    target: { class: Role, property: Users, multiplicity: "*" }
+  - id: 4
+    source: { class: RolePermission, property: Role, multiplicity: "1" }
+    target: { class: Role, property: Permissions, multiplicity: "*" }
+  - id: 5
+    source: { class: RolePermission, property: Permission, multiplicity: "1" }
+    target: { class: Permission, property: Roles, multiplicity: "*" }
+  - id: 6
+    source: { class: UserRoleTenant, property: UserRole, multiplicity: "1" }
+    target: { class: UserRole, property: Tenants, multiplicity: "*" }
+  - id: 7
+    source: { class: UserRoleTenant, property: Tenant, multiplicity: "1" }
+    target: { class: Tenant, property: Assignments, multiplicity: "*" }

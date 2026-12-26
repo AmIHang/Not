@@ -66,9 +66,9 @@ public static partial class NotUi
         }
     }
 
-    private static async Task<IResult> ContinueWorkflow(Guid id, JsonObject? body, UiRepository ui, UiWorkflowRuns runs)
+    private static async Task<IResult> ContinueWorkflow(Guid id, JsonObject? body, HttpContext http, UiRepository ui, UiWorkflowRuns runs)
     {
-        if (runs.Find(id) is not { } run)
+        if (runs.Find(id, NotSecurityExtensions.UserOidOf(http.User)) is not { } run)
             return Results.NotFound();
         await run.Lock.WaitAsync();
         try
@@ -82,9 +82,9 @@ public static partial class NotUi
         }
     }
 
-    private static async Task<IResult> CancelWorkflow(Guid id, UiWorkflowRuns runs)
+    private static async Task<IResult> CancelWorkflow(Guid id, HttpContext http, UiWorkflowRuns runs)
     {
-        if (runs.Find(id) is not { } run)
+        if (runs.Find(id, NotSecurityExtensions.UserOidOf(http.User)) is not { } run)
             return Results.NotFound();
         await run.Lock.WaitAsync();
         try

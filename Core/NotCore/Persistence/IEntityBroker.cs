@@ -14,6 +14,9 @@ namespace Not.Core.Persistence
             where BO : BusinessObject
             => (BO)Create(typeof(BO));
 
+        /// <summary>Adds an object made with new (filled in first), so the next commit saves it.</summary>
+        public void Add(BusinessObject bo);
+
         public void Delete(BusinessObject bo);
 
         public EntityState GetEntityState(BusinessObject bo);

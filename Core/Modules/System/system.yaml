@@ -1,0 +1,11 @@
+# System layer of the framework: what every model may build on. Other framework layers depend on it.
+name: System
+namespace: Not.Modules.System
+cidPrefix: 32000
+interfaces:
+  # Classes whose objects can be known objects (found by a key, by default ShortName; created at startup if
+  # missing); see Known<T>.
+  - cid: 1
+    name: IKnown
+    namespace: Not.Core.Model
+    external: true

@@ -301,6 +301,10 @@ public class UiMenuGroup
     public string Name { get; set; } = "";
     public object? Title { get; set; }
     public string? Icon { get; set; }
+    /// <summary>An expression with <c>session</c>: the group (and what it holds) is shown only while it is true, e.g. a permission.</summary>
+    public string? Filter { get; set; }
+    /// <summary>Higher priorities come first among their neighbours, like a command's; default 0.</summary>
+    public int? Priority { get; set; }
     public Dictionary<string, object?> Style { get; set; } = [];
     public List<UiMenuItem> Items { get; set; } = [];
 }
@@ -319,6 +323,8 @@ public class UiMenuCommand
     public string? Shortcut { get; set; }
     /// <summary>Higher priorities come first within their group; default 0.</summary>
     public int? Priority { get; set; }
+    /// <summary>An expression with <c>session</c>: the command is shown only while it is true, e.g. <c>session.Auth.IsPermitted("...")</c>.</summary>
+    public string? Filter { get; set; }
     public string? WorkflowType { get; set; }
     /// <summary>Full name of the entity, with its namespace (e.g. Sample.Base.Contact).</summary>
     public string? WorkflowEntity { get; set; }

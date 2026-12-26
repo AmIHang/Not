@@ -29,7 +29,7 @@ export function CollectionView({ field, label, owner }: { field: Field; label?: 
   }, [owner.entity, owner.oid, field.name, collection.list, page, orderBy, version]);
 
   const remove = (row: Row) =>
-    api.remove(row.entity, row.oid)
+    api.remove(row.entity, row.oid, { entity: owner.entity, oid: owner.oid!, habitat: field.name })
       .then(() => { setDeleting(null); setVersion(v => v + 1); })
       .catch(e => { setDeleting(null); setProblem(e.message); });
 
