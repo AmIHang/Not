@@ -148,3 +148,10 @@
   background: var(--mantine-color-gray-1); border: 1px solid var(--mantine-color-gray-3);
   &:hover { background: var(--mantine-color-blue-0); border-color: var(--mantine-color-blue-3); }
 }
+
+// ── Menus: the tree, the chosen item's settings beside it ─────────────────────
+.mn { flex: 1; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: var(--mantine-spacing-md); align-items: start; }
+.mn-tree { padding: 4px 0; }
+.mn-row { display: flex; align-items: center; gap: 8px; padding: 3px 8px; cursor: pointer; border-left: 2px solid transparent;
+  &:hover { background: var(--mantine-color-gray-0); } }
+.mn-chosen, .mn-chosen:hover { background: var(--mantine-color-blue-0); border-left-color: var(--mantine-color-blue-5); }

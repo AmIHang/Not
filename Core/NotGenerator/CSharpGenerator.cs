@@ -15,7 +15,11 @@ public static class CSharpGenerator
 
     public static string ModelDefinitionName(string topLayer) => topLayer + "Model";
 
-    public static string Generate(MergedModel model)
+    /// <summary>
+    /// The model's code. With <paramref name="projectFile"/> its UI class also names the project file and the module
+    /// packages' project files it came from, so a host can read the UI from them again while developing.
+    /// </summary>
+    public static string Generate(MergedModel model, string? projectFile = null, IReadOnlyList<string>? modules = null)
     {
         var classes = model.Classes.ToDictionary(c => c.FullName);
         var members = classes.Keys.ToDictionary(k => k, _ => new ClassMembers());
@@ -74,6 +78,14 @@ public static class CSharpGenerator
         // The merged UI travels as JSON, so the model assembly needs no UI dependency.
         sb.Append($"    public static class {UiName(top)}\n    {{\n");
         sb.Append($"        public const string Json = @\"{JsonSerializer.Serialize(model.Ui).Replace("\"", "\"\"")}\";\n");
+        if (projectFile != null)
+        {
+            static string Verbatim(string s) => $"@\"{s.Replace("\"", "\"\"")}\"";
+            sb.Append("        /// <summary>While developing: the project file the UI came from (UiSource.FromProject reads it again).</summary>\n");
+            sb.Append($"        public const string ProjectFile = {Verbatim(projectFile)};\n");
+            sb.Append("        /// <summary>The project files of the module packages the build used.</summary>\n");
+            sb.Append($"        public static readonly string[] Modules = [{string.Join(", ", (modules ?? []).Select(Verbatim))}];\n");
+        }
         sb.Append("    }\n}\n");
 
         return sb.ToString();

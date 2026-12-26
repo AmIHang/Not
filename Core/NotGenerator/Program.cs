@@ -36,6 +36,7 @@ try
 
     MergedModel model;
     string target;
+    string? projectFile = null;
     if (args[0] == "--project")
     {
         // The package references first: without them restored, the packages the project needs are not there to read.
@@ -50,6 +51,7 @@ try
             Write(code, string.Join('\n', project.ReferencedCodeFiles));
         model = project.Merge();
         target = args[2];
+        projectFile = Path.GetFullPath(args[1]);
     }
     else
     {
@@ -61,7 +63,7 @@ try
         model = ModelMerger.Merge(layers.Select(LayerLoader.Load), args[0], ui);
         target = args[1];
     }
-    Write(target, CSharpGenerator.Generate(model));
+    Write(target, CSharpGenerator.Generate(model, projectFile, modules));
     return 0;
 }
 catch (Exception e) when (e is ModelDefinitionException or YamlDotNet.Core.YamlException or IOException)

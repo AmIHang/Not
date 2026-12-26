@@ -1,0 +1,98 @@
+// The fields of the UI editors: a value as the layer's file sets it, or as it is below (the placeholder).
+import { useState } from 'react';
+import { Autocomplete, Badge, Button, Group, NumberInput, Select, Text, Textarea, TextInput, Tooltip } from '@mantine/core';
+import type { Yaml, YamlObject } from './api';
+import { effective, get, set, textOf, withText } from './uiState';
+
+// ── Fields: what the file sets, or what it starts from ────────────────────────
+
+/** Where a value comes from: set in this layer's file (with a button that removes it), or from below. */
+export function Origin({ here, below, onReset }: { here: boolean; below: Yaml | undefined; onReset: () => void }) {
+  if (here) return (
+    <Tooltip label={below === undefined ? 'Set here; remove it' : 'Set here; remove it to show what it starts from'}>
+      <Badge size="xs" variant="light" color="blue" style={{ cursor: 'pointer' }} rightSection="✕" onClick={onReset}>here</Badge>
+    </Tooltip>
+  );
+  return below === undefined ? null : <Badge size="xs" variant="transparent" color="gray">inherited</Badge>;
+}
+
+export interface FieldProps { own: YamlObject | null; below: YamlObject; path: string[]; onChange: (step: (own: YamlObject) => void) => void }
+
+export const show = (v: Yaml | undefined) => (v === undefined || v === null ? '' : typeof v === 'object' ? JSON.stringify(v) : String(v));
+
+/** A text in every language: the file's texts, what it starts from as the placeholder. */
+export function TextsField({ label, languages, own, below, path, onChange }: FieldProps & { label: string; languages: string[] }) {
+  const e = effective(own, below, path);
+  return (
+    <div>
+      <Group gap={6} mb={2}><Text size="sm" fw={500}>{label}</Text><Origin here={e.here} below={e.below} onReset={() => onChange(o => set(o, path, undefined))} /></Group>
+      <Group grow gap="xs">
+        {languages.map(culture => (
+          <TextInput key={`${culture}:${textOf(get(own ?? undefined, path), culture) ?? ''}`} size="xs" leftSection={<Text size="xs" c="dimmed">{culture || '–'}</Text>} leftSectionWidth={30}
+            placeholder={textOf(e.below, culture) ?? (culture ? textOf(e.below, '') : undefined) ?? ''} defaultValue={textOf(get(own ?? undefined, path), culture) ?? ''}
+            onBlur={ev => {
+              const text = ev.currentTarget.value;
+              if (text !== (textOf(get(own ?? undefined, path), culture) ?? '')) onChange(o => set(o, path, withText(get(o, path), culture, text)));
+            }} />
+        ))}
+      </Group>
+    </div>
+  );
+}
+
+/** A value of a style or field: a choice, free text or a number; empty: not set here. */
+export function ValueField({ label, kind, data, own, below, path, onChange }: FieldProps & { label: string; kind: 'select' | 'text' | 'textarea' | 'number' | 'bool' | 'suggest'; data?: string[] }) {
+  const e = effective(own, below, path);
+  const mine = get(own ?? undefined, path);
+  const put = (v: Yaml | undefined) => onChange(o => set(o, path, v));
+  const head = <Group gap={6}>{label}<Origin here={e.here} below={e.below} onReset={() => put(undefined)} /></Group>;
+  const placeholder = show(e.below);
+  switch (kind) {
+    case 'select':
+      return <Select size="xs" label={head} data={data ?? []} placeholder={placeholder} clearable searchable value={mine == null ? null : String(mine)} onChange={v => put(v ?? undefined)} />;
+    case 'suggest':
+      return <Autocomplete key={show(mine)} size="xs" label={head} data={data ?? []} placeholder={placeholder} defaultValue={mine == null ? '' : String(mine)}
+        onBlur={ev => { const v = ev.currentTarget.value.trim(); if (v !== (mine == null ? '' : String(mine))) put(v || undefined); }} />;
+    case 'textarea':
+      return <Textarea key={show(mine)} size="xs" label={head} placeholder={placeholder} autosize minRows={2} ff="monospace" defaultValue={mine == null ? '' : show(mine)}
+        onBlur={ev => { const v = ev.currentTarget.value; if (v !== (mine == null ? '' : show(mine))) put(v === '' ? undefined : v); }} />;
+    case 'number':
+      return <NumberInput size="xs" label={head} placeholder={placeholder} value={typeof mine === 'number' ? mine : ''} onChange={v => put(typeof v === 'number' ? v : undefined)} />;
+    case 'bool':
+      return <Select size="xs" label={head} placeholder={placeholder || 'no'} clearable data={['true', 'false']} value={mine == null ? null : String(mine)}
+        onChange={v => put(v == null ? undefined : v === 'true')} />;
+    default:
+      return <TextInput key={show(mine)} size="xs" label={head} placeholder={placeholder} defaultValue={mine == null ? '' : show(mine)}
+        onBlur={ev => { const v = ev.currentTarget.value; if (v !== (mine == null ? '' : show(mine))) put(v === '' ? undefined : v); }} />;
+  }
+}
+
+/** Style keys the editor has no field for: key and value (a value in JSON, or plain text). */
+export function OtherStyles({ own, below, path, known, onChange }: FieldProps & { known: string[] }) {
+  const [key, setKey] = useState('');
+  const keys = [...new Set([...Object.keys((get(below, path) as YamlObject) ?? {}), ...Object.keys((get(own ?? undefined, path) as YamlObject) ?? {})])]
+    .filter(k => !known.includes(k)).sort();
+  const parse = (text: string): Yaml => { try { return JSON.parse(text) as Yaml; } catch { return text; } };
+  return (
+    <div>
+      <Text size="sm" fw={500} mb={4}>Other styles</Text>
+      {keys.length === 0 && <Text size="xs" c="dimmed">None.</Text>}
+      {keys.map(k => {
+        const e = effective(own, below, [...path, k]);
+        return (
+          <Group key={k} gap="xs" wrap="nowrap" mb={4}>
+            <Text size="xs" ff="monospace" w={150}>{k}</Text>
+            <TextInput key={show(get(own ?? undefined, [...path, k]))} size="xs" style={{ flex: 1 }} placeholder={show(e.below)} defaultValue={e.here ? show(get(own ?? undefined, [...path, k])) : ''}
+              onBlur={ev => { const v = ev.currentTarget.value; onChange(o => set(o, [...path, k], v === '' ? undefined : parse(v))); }} />
+            <Origin here={e.here} below={e.below} onReset={() => onChange(o => set(o, [...path, k], undefined))} />
+          </Group>
+        );
+      })}
+      <Group gap="xs" mt={4}>
+        <TextInput size="xs" placeholder="New style key" value={key} onChange={e => setKey(e.currentTarget.value)} />
+        <Button size="xs" variant="light" disabled={!key.trim() || keys.includes(key) || known.includes(key)}
+          onClick={() => { onChange(o => set(o, [...path, key.trim()], '')); setKey(''); }}>Add</Button>
+      </Group>
+    </div>
+  );
+}

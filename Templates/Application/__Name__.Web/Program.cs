@@ -7,7 +7,11 @@ using __Namespace__;
 // The __Name__ application: the UI endpoints under /ui and the client (built into wwwroot) at /.
 var builder = WebApplication.CreateBuilder(args);
 builder.Services.__DbSetup__;
-builder.Services.AddNotUi(UiSource.FromJson(__Name__Ui.Json));
+// While developing, the UI comes from its files and is read again when they change (e.g. when the designer saves);
+// a release uses the UI compiled into the model.
+builder.Services.AddNotUi(builder.Environment.IsDevelopment()
+    ? UiSource.FromProject(__Name__Ui.ProjectFile, __Name__Ui.Modules, watch: true)
+    : UiSource.FromJson(__Name__Ui.Json));
 builder.Services.AddNotSecurity(o =>
 {
     // Sign-in providers (Entra, Keycloak, Google, GitHub) come from the configuration, see Not:Security in appsettings.

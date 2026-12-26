@@ -944,6 +944,47 @@ public sealed class UiTests : IAsyncLifetime
         Assert.Equal("Handy", InCulture("de", () => Repository.GetTitle(Contact.PhoneInfo)));
     }
 
+    /// <summary>The copied files as a project: the framework's layers and the sample's, each with its UI, workflow, rule and event files.</summary>
+    private string ProjectOfFiles()
+    {
+        FilesSource();
+        var project = Path.Combine(_files.FullName, "product.notproject");
+        File.WriteAllText(project, """
+            name: Product
+            layers:
+              - { model: [system.yaml], ui: [system.ui.yaml] }
+              - { model: [security.yaml], ui: [security.ui.yaml], rules: [security.rules.yaml] }
+              - { model: [base.yaml], ui: [base.ui.yaml] }
+              - { model: [product.yaml], ui: [product.ui.yaml], workflows: [product.workflows.yaml], rules: [product.rules.yaml], events: [product.events.yaml] }
+            """);
+        return project;
+    }
+
+    [Fact]
+    public async Task AWatchedProject_ReadsItsUiAgain_WhenAFileChanges()
+    {
+        var source = UiSource.FromProject(ProjectOfFiles(), watch: true);
+        var client = await Start(source);
+        Assert.Contains(Path.Combine(_files.FullName, "product.ui.yaml"), source.Files);
+
+        Edit("product.ui.yaml", "de: Telefon", "de: Handy");
+
+        // No reload asked for: the watcher reads the files again shortly after they changed.
+        for (var i = 0; i < 50 && !Names((await Get(client, "/ui/list/Contact", "de"))["columns"]!, "title").Contains("Handy"); i++)
+            await Task.Delay(100);
+        Assert.Contains("Handy", Names((await Get(client, "/ui/list/Contact", "de"))["columns"]!, "title"));
+    }
+
+    [Fact]
+    public async Task AWatchedProject_KeepsItsUi_WhenAChangedFileDoesNotCheck()
+    {
+        var client = await Start(UiSource.FromProject(ProjectOfFiles(), watch: true));
+        Edit("product.ui.yaml", "{ width: 120 } }, HomeStation, Tenant]", "{ width: 120 } }, Nope]");
+        await Task.Delay(1500);
+
+        Assert.Equal(4, (await Get(client, "/ui/list/Contact"))["columns"]!.AsArray().Count);
+    }
+
     [Fact]
     public async Task Reload_KeepsTheCurrentUiWhenTheNewOneIsInvalid()
     {

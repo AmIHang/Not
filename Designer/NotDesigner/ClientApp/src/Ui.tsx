@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import {
-  ActionIcon, Alert, Autocomplete, Badge, Button, Checkbox, Group, Modal, MultiSelect, NavLink, NumberInput, ScrollArea, Select, Stack, Table,
+  ActionIcon, Alert, Anchor, Badge, Button, Checkbox, Group, Modal, MultiSelect, NavLink, NumberInput, ScrollArea, Select, Stack, Table,
   TagsInput, Tabs, Text, TextInput, Title, Tooltip,
 } from '@mantine/core';
+import { MenuEditor } from './MenuEditor';
+import { Origin, OtherStyles, TextsField, ValueField, type FieldProps } from './uiFields';
 import { FormBuilder } from './FormBuilder';
 import { ui as uiApi, type UiEntity, type UiMember, type UiView, type Yaml, type YamlObject } from './api';
 import {
@@ -71,6 +73,11 @@ function Editor({ path, view, onSaved, chosen, setChosen }: {
       <div className="er-main">
         <Group className="er-toolbar" gap="xs" px="xs" py={6} justify="space-between" wrap="nowrap">
           <Text size="sm" c="dimmed">Layer {view.layer}: {view.file ?? 'no UI file yet (made on saving)'}</Text>
+          {view.app && (
+            <Tooltip multiline w={320} label="The app, running while developing (dotnet run in its web project), reads its UI again whenever you save here: reload its page to see the change.">
+              <Anchor size="sm" href={view.app} target="_blank" rel="noreferrer">Open the app ↗</Anchor>
+            </Tooltip>
+          )}
           <Group gap="xs" wrap="nowrap">
             <Button size="xs" variant="subtle" disabled={history.at === 0} onClick={() => setHistory({ ...history, at: history.at - 1 })}>Undo</Button>
             <Button size="xs" variant="subtle" disabled={history.at === history.list.length - 1} onClick={() => setHistory({ ...history, at: history.at + 1 })}>Redo</Button>
@@ -154,66 +161,6 @@ function SetDot({ entity, own }: { entity: UiEntity; own: YamlObject | null }) {
   );
 }
 
-// ── Fields: what the file sets, or what it starts from ────────────────────────
-
-/** Where a value comes from: set in this layer's file (with a button that removes it), or from below. */
-function Origin({ here, below, onReset }: { here: boolean; below: Yaml | undefined; onReset: () => void }) {
-  if (here) return (
-    <Tooltip label={below === undefined ? 'Set here; remove it' : 'Set here; remove it to show what it starts from'}>
-      <Badge size="xs" variant="light" color="blue" style={{ cursor: 'pointer' }} rightSection="✕" onClick={onReset}>here</Badge>
-    </Tooltip>
-  );
-  return below === undefined ? null : <Badge size="xs" variant="transparent" color="gray">inherited</Badge>;
-}
-
-interface FieldProps { own: YamlObject | null; below: YamlObject; path: string[]; onChange: (step: (own: YamlObject) => void) => void }
-
-const show = (v: Yaml | undefined) => (v === undefined || v === null ? '' : typeof v === 'object' ? JSON.stringify(v) : String(v));
-
-/** A text in every language: the file's texts, what it starts from as the placeholder. */
-function TextsField({ label, languages, own, below, path, onChange }: FieldProps & { label: string; languages: string[] }) {
-  const e = effective(own, below, path);
-  return (
-    <div>
-      <Group gap={6} mb={2}><Text size="sm" fw={500}>{label}</Text><Origin here={e.here} below={e.below} onReset={() => onChange(o => set(o, path, undefined))} /></Group>
-      <Group grow gap="xs">
-        {languages.map(culture => (
-          <TextInput key={`${culture}:${textOf(get(own ?? undefined, path), culture) ?? ''}`} size="xs" leftSection={<Text size="xs" c="dimmed">{culture || '–'}</Text>} leftSectionWidth={30}
-            placeholder={textOf(e.below, culture) ?? (culture ? textOf(e.below, '') : undefined) ?? ''} defaultValue={textOf(get(own ?? undefined, path), culture) ?? ''}
-            onBlur={ev => {
-              const text = ev.currentTarget.value;
-              if (text !== (textOf(get(own ?? undefined, path), culture) ?? '')) onChange(o => set(o, path, withText(get(o, path), culture, text)));
-            }} />
-        ))}
-      </Group>
-    </div>
-  );
-}
-
-/** A value of a style or field: a choice, free text or a number; empty: not set here. */
-function ValueField({ label, kind, data, own, below, path, onChange }: FieldProps & { label: string; kind: 'select' | 'text' | 'number' | 'bool' | 'suggest'; data?: string[] }) {
-  const e = effective(own, below, path);
-  const mine = get(own ?? undefined, path);
-  const put = (v: Yaml | undefined) => onChange(o => set(o, path, v));
-  const head = <Group gap={6}>{label}<Origin here={e.here} below={e.below} onReset={() => put(undefined)} /></Group>;
-  const placeholder = show(e.below);
-  switch (kind) {
-    case 'select':
-      return <Select size="xs" label={head} data={data ?? []} placeholder={placeholder} clearable searchable value={mine == null ? null : String(mine)} onChange={v => put(v ?? undefined)} />;
-    case 'suggest':
-      return <Autocomplete key={show(mine)} size="xs" label={head} data={data ?? []} placeholder={placeholder} defaultValue={mine == null ? '' : String(mine)}
-        onBlur={ev => { const v = ev.currentTarget.value.trim(); if (v !== (mine == null ? '' : String(mine))) put(v || undefined); }} />;
-    case 'number':
-      return <NumberInput size="xs" label={head} placeholder={placeholder} value={typeof mine === 'number' ? mine : ''} onChange={v => put(typeof v === 'number' ? v : undefined)} />;
-    case 'bool':
-      return <Select size="xs" label={head} placeholder={placeholder || 'no'} clearable data={['true', 'false']} value={mine == null ? null : String(mine)}
-        onChange={v => put(v == null ? undefined : v === 'true')} />;
-    default:
-      return <TextInput key={show(mine)} size="xs" label={head} placeholder={placeholder} defaultValue={mine == null ? '' : show(mine)}
-        onBlur={ev => { const v = ev.currentTarget.value; if (v !== (mine == null ? '' : show(mine))) put(v === '' ? undefined : v); }} />;
-  }
-}
-
 // ── An entity ─────────────────────────────────────────────────────────────────
 
 function EntityEditor({ entity, own, languages, entities, layer, onChange, onDiff }: {
@@ -221,9 +168,15 @@ function EntityEditor({ entity, own, languages, entities, layer, onChange, onDif
   onDiff: (unit: string) => void;
 }) {
   const field = { own, below: entity.below, onChange };
+  // Custom features the file adds are features at once: in forms, lists and lookups.
+  const added = Object.entries((get(own ?? undefined, ['customFeatures']) as YamlObject) ?? {})
+    .filter(([name]) => !entity.members.some(m => m.name === name))
+    .map(([name, f]): UiMember => ({ name, kind: 'custom', type: typeof get(f, ['data-type']) === 'string' ? String(get(f, ['data-type'])) : null }));
+  const shown = added.length ? { ...entity, members: [...entity.members, ...added] } : entity;
+  const declared = shown.members.filter(m => m.kind !== 'custom');
   const overridden = overridesOf(entity, own);
   const origin = (unit: string) => <UnitOrigin unit={unit} entity={entity} own={own} onDiff={onDiff} />;
-  const properties = entity.members.filter(m => m.kind === 'property' || m.kind === 'custom').map(m => m.name);
+  const properties = shown.members.filter(m => m.kind === 'property' || m.kind === 'custom').map(m => m.name);
   return (
     <Stack p="md" gap="sm">
       <Group justify="space-between">
@@ -240,10 +193,12 @@ function EntityEditor({ entity, own, languages, entities, layer, onChange, onDif
       <Tabs defaultValue="general" keepMounted={false}>
         <Tabs.List>
           <Tabs.Tab value="general">General</Tabs.Tab>
-          {entity.members.length > 0 && <Tabs.Tab value="features">Features ({entity.members.length})</Tabs.Tab>}
+          {declared.length > 0 && <Tabs.Tab value="features">Features ({declared.length})</Tabs.Tab>}
+          {entity.layer && <Tabs.Tab value="custom">Custom features ({shown.members.length - declared.length})</Tabs.Tab>}
           {entity.layer && <Tabs.Tab value="lists">Lists</Tabs.Tab>}
           {entity.layer && <Tabs.Tab value="forms">Forms</Tabs.Tab>}
           {entity.layer && <Tabs.Tab value="lookups">Lookups</Tabs.Tab>}
+          <Tabs.Tab value="menus">Menus</Tabs.Tab>
         </Tabs.List>
         <Tabs.Panel value="general" pt="sm">
           <Stack gap="sm">
@@ -259,10 +214,12 @@ function EntityEditor({ entity, own, languages, entities, layer, onChange, onDif
             <OtherStyles path={['style']} known={['title', 'description', 'text', 'accent', 'control-source']} {...field} />
           </Stack>
         </Tabs.Panel>
-        <Tabs.Panel value="features" pt="sm"><Features entity={entity} languages={languages} origin={origin} {...field} /></Tabs.Panel>
-        <Tabs.Panel value="lists" pt="sm"><Lists entity={entity} languages={languages} origin={origin} {...field} /></Tabs.Panel>
-        <Tabs.Panel value="forms" pt="sm"><Forms entity={entity} languages={languages} origin={origin} {...field} /></Tabs.Panel>
-        <Tabs.Panel value="lookups" pt="sm"><Lookups entity={entity} origin={origin} {...field} /></Tabs.Panel>
+        <Tabs.Panel value="features" pt="sm"><Features entity={{ ...shown, members: declared }} languages={languages} origin={origin} {...field} /></Tabs.Panel>
+        <Tabs.Panel value="custom" pt="sm"><CustomFeatures entity={shown} languages={languages} origin={origin} {...field} /></Tabs.Panel>
+        <Tabs.Panel value="lists" pt="sm"><Lists entity={shown} languages={languages} origin={origin} {...field} /></Tabs.Panel>
+        <Tabs.Panel value="forms" pt="sm"><Forms entity={shown} languages={languages} origin={origin} {...field} /></Tabs.Panel>
+        <Tabs.Panel value="lookups" pt="sm"><Lookups entity={shown} origin={origin} {...field} /></Tabs.Panel>
+        <Tabs.Panel value="menus" pt="sm"><MenuEditor entity={shown} entities={entities} languages={languages} origin={origin} {...field} /></Tabs.Panel>
       </Tabs>
     </Stack>
   );
@@ -299,36 +256,6 @@ function EntityTexts({ languages, origin, own, below, onChange }: Omit<FieldProp
         <TextInput size="xs" placeholder="New text, e.g. Plural" value={name} onChange={e => setName(e.currentTarget.value)} />
         <Button size="xs" variant="light" disabled={!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name) || names.includes(name)}
           onClick={() => { onChange(o => set(o, ['texts', name], { '': name })); setName(''); }}>Add</Button>
-      </Group>
-    </div>
-  );
-}
-
-/** Style keys the editor has no field for: key and value (a value in JSON, or plain text). */
-function OtherStyles({ own, below, path, known, onChange }: FieldProps & { known: string[] }) {
-  const [key, setKey] = useState('');
-  const keys = [...new Set([...Object.keys((get(below, path) as YamlObject) ?? {}), ...Object.keys((get(own ?? undefined, path) as YamlObject) ?? {})])]
-    .filter(k => !known.includes(k)).sort();
-  const parse = (text: string): Yaml => { try { return JSON.parse(text) as Yaml; } catch { return text; } };
-  return (
-    <div>
-      <Text size="sm" fw={500} mb={4}>Other styles</Text>
-      {keys.length === 0 && <Text size="xs" c="dimmed">None.</Text>}
-      {keys.map(k => {
-        const e = effective(own, below, [...path, k]);
-        return (
-          <Group key={k} gap="xs" wrap="nowrap" mb={4}>
-            <Text size="xs" ff="monospace" w={150}>{k}</Text>
-            <TextInput key={show(get(own ?? undefined, [...path, k]))} size="xs" style={{ flex: 1 }} placeholder={show(e.below)} defaultValue={e.here ? show(get(own ?? undefined, [...path, k])) : ''}
-              onBlur={ev => { const v = ev.currentTarget.value; onChange(o => set(o, [...path, k], v === '' ? undefined : parse(v))); }} />
-            <Origin here={e.here} below={e.below} onReset={() => onChange(o => set(o, [...path, k], undefined))} />
-          </Group>
-        );
-      })}
-      <Group gap="xs" mt={4}>
-        <TextInput size="xs" placeholder="New style key" value={key} onChange={e => setKey(e.currentTarget.value)} />
-        <Button size="xs" variant="light" disabled={!key.trim() || keys.includes(key) || known.includes(key)}
-          onClick={() => { onChange(o => set(o, [...path, key.trim()], '')); setKey(''); }}>Add</Button>
       </Group>
     </div>
   );
@@ -377,6 +304,66 @@ function Features({ entity, languages, origin, own, below, onChange }: Omit<Fiel
             <ValueField label="List shown to choose (reference)" kind="text" path={at('style', 'list')} {...field} />
           )}
           <OtherStyles path={at('style')} known={['title', 'description', 'width', 'control-source', 'format', 'mandatory', 'initial-value', 'list']} {...field} />
+        </Stack>
+      )}
+    </div>
+  );
+}
+
+// ── Custom features ───────────────────────────────────────────────────────────
+
+/** Types a custom feature's value may have (as for properties). */
+const DATA_TYPES = ['string', 'int', 'long', 'short', 'byte', 'decimal', 'double', 'float', 'bool', 'dateTime', 'guid', 'char'];
+
+/**
+ * Features computed by an expression on the object, e.g. Name + " (" + np(HomeStation.Code) + ")". They are features
+ * like the others: forms, lists and lookups can use them. What a file sets overlays the one below field by field.
+ */
+function CustomFeatures({ entity, languages, origin, own, below, onChange }: Omit<FieldProps, 'path'> & {
+  entity: UiEntity; languages: string[]; origin: (unit: string) => ReactNode;
+}) {
+  const names = entity.members.filter(m => m.kind === 'custom').map(m => m.name).sort();
+  const [chosen, setChosen] = useState<string | null>(names[0] ?? null);
+  const [name, setName] = useState('');
+  const field = { own, below, onChange };
+  const at = (...rest: string[]) => ['customFeatures', chosen!, ...rest];
+  const taken = entity.members.map(m => m.name);
+  const nameError = name && !/^[A-Za-z_][A-Za-z0-9_]*$/.test(name) ? 'Not a name' : taken.includes(name) ? 'A feature has that name' : null;
+  return (
+    <div className="ui-split">
+      <Stack gap={0} className="ui-list">
+        {names.map(n => (
+          <NavLink key={n} label={n} active={n === chosen} onClick={() => setChosen(n)}
+            rightSection={get(own ?? undefined, ['customFeatures', n]) !== undefined && <span className={entity.origins[`customFeatures/${n}`] ? 'ui-set-dot ui-override-dot' : 'ui-set-dot'} />} />
+        ))}
+        {names.length === 0 && <Text size="xs" c="dimmed" p="xs">None yet.</Text>}
+        <Group gap={4} mt="xs" wrap="nowrap" align="flex-start">
+          <TextInput size="xs" placeholder="New custom feature" value={name} error={nameError} onChange={ev => setName(ev.currentTarget.value)} style={{ flex: 1 }} />
+          <ActionIcon size="md" variant="light" disabled={!name || !!nameError} title="Add the custom feature"
+            onClick={() => { onChange(o => set(o, ['customFeatures', name], { expression: '""' })); setChosen(name); setName(''); }}>+</ActionIcon>
+        </Group>
+      </Stack>
+      {chosen && names.includes(chosen) && (
+        <Stack key={chosen} gap="sm" style={{ flex: 1 }}>
+          <Group justify="space-between">
+            <Group gap={6}><Title order={5}>{chosen}</Title>{origin(`customFeatures/${chosen}`)}</Group>
+            {get(own ?? undefined, ['customFeatures', chosen]) !== undefined &&
+              <Button size="xs" variant="subtle" color="red" onClick={() => onChange(o => set(o, ['customFeatures', chosen], undefined))}>
+                {get(below, ['customFeatures', chosen]) === undefined ? 'Delete it' : 'Remove all set here'}</Button>}
+          </Group>
+          <ValueField label="Expression" kind="textarea" path={at('expression')} {...field} />
+          <Text size="xs" c="dimmed">On the object, e.g. Name + " (" + np(HomeStation.Code) + ")": its features, np(...) where a reference may be empty.</Text>
+          <Group grow align="flex-start">
+            <ValueField label="Data type" kind="select" data={DATA_TYPES} path={at('data-type')} {...field} />
+            <ValueField label="Control" kind="suggest" data={CONTROLS} path={at('gui')} {...field} />
+            <ValueField label="Computed again on every change" kind="bool" path={at('style', 'auto-update')} {...field} />
+          </Group>
+          <TextsField label="Title" languages={languages} path={at('style', 'title')} {...field} />
+          <Group grow align="flex-start">
+            <ValueField label="Width" kind="number" path={at('style', 'width')} {...field} />
+            <ValueField label="Format" kind="text" path={at('style', 'format')} {...field} />
+          </Group>
+          <OtherStyles path={at('style')} known={['title', 'width', 'format', 'auto-update']} {...field} />
         </Stack>
       )}
     </div>

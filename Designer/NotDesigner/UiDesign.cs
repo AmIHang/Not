@@ -14,7 +14,8 @@ namespace Not.Designer;
 /// </summary>
 /// <param name="Version">Of the files a save changes.</param>
 /// <param name="File">The layer's UI file the designer edits (relative to the project), null until there is one.</param>
-public sealed record UiView(string Version, string Layer, string? File, IReadOnlyList<string> Languages, IReadOnlyList<UiEntityView> Entities);
+/// <param name="App">Where the project's app runs while developing (its launch settings), if it has one.</param>
+public sealed record UiView(string Version, string Layer, string? File, IReadOnlyList<string> Languages, IReadOnlyList<UiEntityView> Entities, string? App);
 
 /// <summary>
 /// An entity: <see cref="Below"/> the UI without the edited file, <see cref="Own"/> what the file sets for it (null: nothing),
@@ -81,7 +82,18 @@ public static partial class UiDesign
             Cultures(o, languages);
         var folder = System.IO.Path.GetDirectoryName(project.Path)!;
         return new UiView(Version(project, layer), layer.Name, edited == null ? null : System.IO.Path.GetRelativePath(folder, edited).Replace('\\', '/'),
-            [.. languages], entities);
+            [.. languages], entities, AppUrl(folder));
+    }
+
+    /// <summary>The address of the project's web app: the first applicationUrl of a launch settings file next to the project file.</summary>
+    private static string? AppUrl(string folder)
+    {
+        foreach (var settings in Directory.EnumerateDirectories(folder).Select(d => System.IO.Path.Combine(d, "Properties", "launchSettings.json")).Where(File.Exists))
+            if (JsonNode.Parse(File.ReadAllText(settings))?["profiles"] is JsonObject profiles)
+                foreach (var (_, profile) in profiles)
+                    if (profile?["applicationUrl"]?.GetValue<string>() is { } urls)
+                        return urls.Split(';')[0];
+        return null;
     }
 
     /// <summary>The sections whose items are each a unit of an override; an entity's style and texts are units of their own.</summary>

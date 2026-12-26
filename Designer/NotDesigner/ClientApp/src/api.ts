@@ -135,7 +135,8 @@ export interface UiMember { name: string; kind: 'property' | 'reference' | 'coll
 export interface UiEntity { fullName: string; layer: string | null; members: UiMember[]; below: YamlObject; own: YamlObject | null; origins: Record<string, string> }
 
 /** file: the edited UI file (null until there is one); languages: "" is the fallback. */
-export interface UiView { version: string; layer: string; file: string | null; languages: string[]; entities: UiEntity[] }
+/** app: where the project's app runs while developing (it reads its UI again when the files change). */
+export interface UiView { version: string; layer: string; file: string | null; languages: string[]; entities: UiEntity[]; app: string | null }
 
 export const ui = {
   load: (path: string, layer?: string) => call<UiView>('GET', `/ui?path=${encodeURIComponent(path)}${layer ? `&layer=${encodeURIComponent(layer)}` : ''}`),

@@ -49,6 +49,8 @@ public static partial class NotUi
         services.AddSingleton(source).AddSingleton(filters).AddSingleton(steps).AddSingleton<UiWorkflowRuns>().AddSingleton<UiRepository>()
             .AddSingleton<ICommitInterceptor, UiEvents>().AddSingleton<ICommitInterceptor, UiRules>();   // events first, then rules check the result
         services.AddHostedService<KnownObjectsAtStartup>();
+        if (source.Watched)
+            services.AddHostedService<UiWatcher>();
         return new NotUiBuilder(services, filters, steps);
     }
 
@@ -105,7 +107,7 @@ public static partial class NotUi
     /// classes (e.g. System.DateTime) must exist as types with the members the UI uses, initial values must fit the
     /// property types and lookup filters must be registered in code.
     /// </summary>
-    private static void Check(UiDefinition ui, ModelAccess model, UiRepository repository)
+    internal static void Check(UiDefinition ui, ModelAccess model, UiRepository repository)
     {
         var filters = repository.LookupFilters;
         UiExpressions.AllowMethodsOf([.. model.Types, typeof(Not.Core.Persistence.ISession), typeof(IEntityBroker), typeof(IAuthorization)]);

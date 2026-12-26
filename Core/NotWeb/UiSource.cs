@@ -36,10 +36,34 @@ public sealed class UiSource
                 .Concat(events.Select(LayerLoader.LoadEvents))).Ui, canReload: true);
     }
 
-    /// <summary>The UI of a project file (.notproject) and the projects it refers to; reloading reads the project again.</summary>
-    public static UiSource FromProject(string projectFile) => new(() => NotProjectLoader.Resolve(projectFile).Merge().Ui, canReload: true);
+    /// <summary>
+    /// The UI of a project file (.notproject) and the projects it refers to, <paramref name="modules"/> the project files
+    /// of module packages (as the build had them: the generated UI class's Modules); reloading reads the project again.
+    /// With <paramref name="watch"/> (while developing) the UI is read again whenever one of its files changes, e.g.
+    /// when the designer saves.
+    /// </summary>
+    public static UiSource FromProject(string projectFile, IEnumerable<string>? modules = null, bool watch = false)
+    {
+        var packages = modules?.ToList();
+        var files = new List<string>();
+        return new(() =>
+        {
+            var project = NotProjectLoader.Resolve(projectFile, packages);
+            var ui = project.Merge().Ui;
+            files.Clear();
+            files.AddRange(project.Projects.Values.Concat(project.ModelFiles).Concat(project.UiFiles).Concat(project.WorkflowFiles)
+                .Concat(project.RuleFiles).Concat(project.EventFiles).Select(Path.GetFullPath).Distinct());
+            return ui;
+        }, canReload: true) { Files = files, Watched = watch };
+    }
 
     public bool CanReload { get; }
+
+    /// <summary>The files the UI was read from last (a project's only), to watch for changes.</summary>
+    public IReadOnlyList<string> Files { get; private init; } = [];
+
+    /// <summary>Read again whenever one of <see cref="Files"/> changes.</summary>
+    public bool Watched { get; private init; }
 
     public UiDefinition Definition => _current.Definition;
 
