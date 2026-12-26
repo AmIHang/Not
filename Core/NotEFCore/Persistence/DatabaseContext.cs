@@ -29,7 +29,7 @@ namespace Not.Core.Persistence
         /// (after the model has been built and the full constructor chain completed).
         /// Called from Set&lt;T&gt;() and SaveChanges() which are always invoked post-construction.
         /// </summary>
-        private void EnsureTrackerSubscribed()
+        internal void EnsureTrackerSubscribed()
         {
             if (_trackerSubscribed) return;
             _trackerSubscribed = true;
@@ -44,6 +44,30 @@ namespace Not.Core.Persistence
         {
             if (e.FromQuery)
                 LocalizedStringSync.SyncFromShadow(e.Entry);
+            else if (e.Entry.State == Microsoft.EntityFrameworkCore.EntityState.Added)
+                AssignTenant(e.Entry);
+        }
+
+        // ── Tenants ─────────────────────────────────────────────────────────────
+
+        internal Func<int?>? TenantSource { get; set; }
+
+        /// <summary>
+        /// The tenant whose objects (<see cref="Not.Core.Model.ITenantObject"/>) queries return and new ones get; null: all,
+        /// and new ones get none. Read by the query filters at each query.
+        /// </summary>
+        public int? CurrentTenant => TenantSource?.Invoke();
+
+        /// <summary>Gives a new tenant object the current tenant; also one not added (yet), e.g. shown in an empty form.</summary>
+        public void AssignTenant(object entity) => AssignTenant(Entry(entity));
+
+        private void AssignTenant(EntityEntry entry)
+        {
+            if (entry.Entity is not Not.Core.Model.ITenantObject || CurrentTenant is not { } tenant)
+                return;
+            var reference = entry.Reference(Not.Core.Model.ITenantObject.TenantReference);
+            if (reference.CurrentValue == null)
+                reference.CurrentValue = Find(reference.Metadata.TargetEntityType.ClrType, tenant);
         }
 
         // ── DbSet access ──────────────────────────────────────────────────────

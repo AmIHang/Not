@@ -43,7 +43,8 @@ builder.Services.AddNotSecurity(o =>
 builder.Services.AddKnownObjects(typeof(SampleKnown));
 
 var app = builder.Build();
-Seed(app.Services, database);
+if (CreateDatabase(app.Services, database))
+    app.Lifetime.ApplicationStarted.Register(() => Seed(app.Services));   // after the known objects (the tenants) exist
 
 app.UseRequestLocalization(o => o.AddSupportedUICultures("en", "de").SetDefaultCulture("en"));
 app.UseNotSecurity();
@@ -54,27 +55,28 @@ app.MapFallbackToFile("index.html");
 app.Run();
 
 /// <summary>
-/// Creates the database with a few objects on the first start. There are no migrations: a database of an older model
+/// Creates the database; true if it is new. There are no migrations: a database of an older model
 /// (its create script, kept in sample.db.schema, differs) is kept as sample.db.&lt;time&gt;.old and a new one is created.
 /// </summary>
-static void Seed(IServiceProvider services, string database)
+static bool CreateDatabase(IServiceProvider services, string database)
 {
-    using (var scope = services.CreateScope())
+    using var scope = services.CreateScope();
+    var db = scope.ServiceProvider.GetRequiredService<DatabaseContext>();
+    var (schema, script) = (database + ".schema", db.Database.GenerateCreateScript());
+    if (File.Exists(database) && (!File.Exists(schema) || File.ReadAllText(schema) != script))
     {
-        var db = scope.ServiceProvider.GetRequiredService<DatabaseContext>();
-        var (schema, script) = (database + ".schema", db.Database.GenerateCreateScript());
-        if (File.Exists(database) && (!File.Exists(schema) || File.ReadAllText(schema) != script))
-        {
-            var old = $"{database}.{DateTime.Now:yyyyMMddHHmmss}.old";
-            foreach (var suffix in new[] { "", "-wal", "-shm" }.Where(s => File.Exists(database + s)))
-                File.Move(database + suffix, old + suffix);
-        }
-        var created = db.Database.EnsureCreated();
-        File.WriteAllText(schema, script);
-        if (!created)
-            return;
+        var old = $"{database}.{DateTime.Now:yyyyMMddHHmmss}.old";
+        foreach (var suffix in new[] { "", "-wal", "-shm" }.Where(s => File.Exists(database + s)))
+            File.Move(database + suffix, old + suffix);
     }
+    var created = db.Database.EnsureCreated();
+    File.WriteAllText(schema, script);
+    return created;
+}
 
+/// <summary>A few objects for a new database.</summary>
+static void Seed(IServiceProvider services)
+{
     using var session = services.GetRequiredService<ISessionFactory>().Create();
     var north = session.Broker.Create<Region>();
     north.Name = "North";
@@ -96,6 +98,7 @@ static void Seed(IServiceProvider services, string database)
         contact.Birthday = new DateTime(1900 + i * 9, i % 12 + 1, i * 3 % 28 + 1);
         contact.Active = i % 3 != 0;
         contact.HomeStation = i % 4 == 3 ? null : stations[i % 4];
+        contact.Tenant = (i % 2 == 0 ? SampleKnown.South : SampleKnown.West).Get(session);
     }
     session.Commit();
 }

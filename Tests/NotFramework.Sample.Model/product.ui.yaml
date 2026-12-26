@@ -52,6 +52,8 @@ packages:
           Phone: { gui: phone, style: { title: { "": Phone, de: Telefon }, mask: "+00 000 0000", control-source: PhoneBox } }
           Birthday: { style: { title: { "": Birthday, de: Geburtstag }, dateMode: date } }
           Active: { style: { title: { "": Active, de: Aktiv } } }
+          # Set to the current tenant when the contact is added.
+          Tenant: { edit: none, style: { title: { "": Tenant, de: Mandant } } }
           HomeStation:
             style: { title: { "": Home station, de: Heimatbahnhof }, list: complete }
             # Runs in the database, as the filter WithRegion registered in code would; HasRegion is a custom feature of Station.
@@ -67,7 +69,7 @@ packages:
         lists:
           # Replaces the Base layer's list as a whole.
           complete:
-            columns: [Name, { name: Phone, style: { width: 120 } }, HomeStation]
+            columns: [Name, { name: Phone, style: { width: 120 } }, HomeStation, Tenant]
             orderBy: [Name]
           short:
             style: { sortable: false, list-page-length: 10 }
@@ -91,6 +93,7 @@ packages:
                   style: { title: { "": General, de: Allgemein } }
                   items:
                     - { feature: Phone, style: { title-placement: left } }
+                    - feature: Tenant
                     - tile: { name: state, items: [{ feature: Active }] }
                     # Only for active contacts; shows and hides while the user ticks Active.
                     - tile: { name: personal, visibility-condition: Active, items: [{ feature: Birthday }] }

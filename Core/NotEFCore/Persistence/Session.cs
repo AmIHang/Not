@@ -31,6 +31,8 @@ namespace Not.Core.Persistence
             _scope = scope;
             _dbc = _scope.ServiceProvider.GetRequiredService<DatabaseContext>();
             _broker = new EntityBroker(_dbc);
+            _dbc.TenantSource = () => Auth.TenantOid;
+            _dbc.EnsureTrackerSubscribed();   // new objects get their tenant also before the first query
             Current = this;
         }
 

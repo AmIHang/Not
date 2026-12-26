@@ -157,7 +157,7 @@ public sealed class UiTests : IAsyncLifetime
         var list = await Get(client, "/ui/list/Contact", "de");
 
         Assert.Equal(("complete", "Kontakte", 2, true), ((string?)list["list"], (string?)list["title"], (int)list["total"]!, (bool)list["searchable"]!));
-        Assert.Equal(["Name", "Telefon", "Heimatbahnhof"], Names(list["columns"]!, "title"));
+        Assert.Equal(["Name", "Telefon", "Heimatbahnhof", "Mandant"], Names(list["columns"]!, "title"));
         Assert.Equal(("reference", "lookup"), ((string?)list["columns"]![2]!["type"], (string?)list["columns"]![2]!["gui"]));
         Assert.Equal(["Ada", "Bob"], Names(list["rows"]!, "text"));   // orderBy: Name
         var ada = list["rows"]![0]!;
@@ -845,13 +845,13 @@ public sealed class UiTests : IAsyncLifetime
     public async Task Reload_KeepsTheCurrentUiWhenTheNewOneIsInvalid()
     {
         var client = await Start(FilesSource());
-        Edit("product.ui.yaml", "{ width: 120 } }, HomeStation]", "{ width: 120 } }, Nope]");
+        Edit("product.ui.yaml", "{ width: 120 } }, HomeStation, Tenant]", "{ width: 120 } }, Nope]");
 
         var response = await client.PostAsync("/ui/reload", null);
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
         Assert.Contains("'Nope' is no property", await response.Content.ReadAsStringAsync());
-        Assert.Equal(3, (await Get(client, "/ui/list/Contact"))["columns"]!.AsArray().Count);
+        Assert.Equal(4, (await Get(client, "/ui/list/Contact"))["columns"]!.AsArray().Count);
     }
 
     [Fact]
@@ -860,7 +860,7 @@ public sealed class UiTests : IAsyncLifetime
         var client = await Start(FilesSource());
         // The files gain a property the compiled model does not have yet; the UI must not use it before a rebuild.
         Edit("product.yaml", "      - { id: 1, name: Phone, type: string }", "      - { id: 1, name: Phone, type: string }\n      - { id: 9, name: Email, type: string }");
-        Edit("product.ui.yaml", "{ width: 120 } }, HomeStation]", "{ width: 120 } }, HomeStation, Email]");
+        Edit("product.ui.yaml", "{ width: 120 } }, HomeStation, Tenant]", "{ width: 120 } }, HomeStation, Email]");
 
         var response = await client.PostAsync("/ui/reload", null);
 

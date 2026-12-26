@@ -58,6 +58,19 @@ public class InterfaceDefinition
     /// </summary>
     public bool External { get; set; }
     public List<PropertyDefinition> Properties { get; set; } = [];
+    /// <summary>References every implementing class gets; the target has no collection of them.</summary>
+    public List<InterfaceReferenceDefinition> References { get; set; } = [];
+}
+
+/// <summary>A reference of an interface, e.g. Tenant of ITenantObject.</summary>
+public class InterfaceReferenceDefinition
+{
+    /// <summary>Unique among the interface's references; with the layer and interface its stable identity.</summary>
+    public int Id { get; set; }
+    public string Name { get; set; } = "";
+    /// <summary>The class it points to, as the interface's layer sees it.</summary>
+    public string Class { get; set; } = "";
+    public bool Required { get; set; }
 }
 
 public record PropertyDefinition

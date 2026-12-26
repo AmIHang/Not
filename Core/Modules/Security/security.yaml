@@ -8,6 +8,15 @@ name: Security
 namespace: Not.Modules.Security
 cidPrefix: 32001
 dependsOn: [System]
+interfaces:
+  # Objects of one tenant: a user's session sees only those of the current tenant, and new ones get it.
+  # An object without a tenant belongs to every tenant. Only on root classes.
+  - cid: 9
+    name: ITenantObject
+    namespace: Not.Core.Model
+    external: true
+    references:
+      - { id: 1, name: Tenant, class: Tenant }
 classes:
   - cid: 1
     name: User

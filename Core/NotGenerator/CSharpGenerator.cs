@@ -34,6 +34,8 @@ public static class CSharpGenerator
             sb.Append($"\nnamespace {i.Namespace}\n{{\n    public partial interface {i.Definition.Name}\n    {{\n");
             foreach (var p in i.Definition.Properties)
                 sb.Append($"        {ClrType(p)} {p.Name} {{ get; set; }}\n");
+            foreach (var r in i.Definition.References)
+                sb.Append($"        {TypeName(classes, i.ReferenceTargets[r.Name])}? {r.Name} {{ get; set; }}\n");
             sb.Append("    }\n}\n");
         }
 
@@ -110,6 +112,13 @@ public static class CSharpGenerator
         var required = one.Multiplicity == Multiplicity.One ? " { IsRequired = true }" : "";
         var om = members[other.Class];
         var m = members[one.Class];
+        if (other.Property == "")
+        {
+            // A reference of an interface: nothing on the target to keep in step.
+            m.Infos.Add($"public static readonly {Property}.ReferencePropertyInfo<{oneType}, {otherType}> {one.Property}Info = new(\"{one.Property}\"){required};");
+            AddSyncedReference(m, otherType, one.Property, $"{Field(one.Property)} = value");
+            return;
+        }
         m.Infos.Add($"public static readonly {Property}.ReferencePropertyInfo<{oneType}, {otherType}> {one.Property}Info = new(\"{one.Property}\", inverseNavigation: \"{other.Property}\"){required};");
 
         if (other.Multiplicity == Multiplicity.Many)

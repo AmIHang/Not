@@ -781,7 +781,7 @@ public static partial class NotUi
             if (classInfo.Type.IsAbstract)
                 return (null, null, null, Problem(400, $"'{entity}' is abstract; create a derived entity instead."));
             // Only a save adds the object to the session; showing an empty form must not.
-            item = forSave ? model.Create(classInfo.Type) : (BusinessObject)Activator.CreateInstance(classInfo.Type)!;
+            item = forSave ? model.Create(classInfo.Type) : model.New(classInfo.Type);
             foreach (var (name, feature) in view.Features)
                 if (feature.Style.GetValueOrDefault(UiStyles.InitialValue) is { } initial)
                     model.SetValue(item, model.Property(classInfo.Type, name), InitialJson(initial));

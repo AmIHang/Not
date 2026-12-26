@@ -741,7 +741,7 @@ internal static class UiMerger
                     PropertyType.LocalizedString => MemberKind.LocalizedText,
                     _ => MemberKind.Scalar,
                 };
-            foreach (var end in associations.SelectMany(a => new[] { a.Source, a.Target }).Where(e => e.Class == level.FullName))
+            foreach (var end in associations.SelectMany(a => new[] { a.Source, a.Target }).Where(e => e.Class == level.FullName && e.Property != ""))
                 members[end.Property] = end.Multiplicity == Multiplicity.Many ? MemberKind.Collection : MemberKind.Reference;
         }
         return members;

@@ -42,6 +42,8 @@ public class ModelClass(string layer, int cid, ClassDefinition definition, strin
 public record ModelInterface(string Layer, int Cid, InterfaceDefinition Definition, string Namespace)
 {
     public string FullName => ModelMerger.FullName(Namespace, Definition.Name);
+    /// <summary>Full name of the class each of <see cref="InterfaceDefinition.References"/> points to, by reference name.</summary>
+    public Dictionary<string, string> ReferenceTargets { get; } = [];
 }
 
 /// <summary>
@@ -52,7 +54,7 @@ public record ModelProperty(string Layer, string? Interface, PropertyDefinition 
 
 public record ModelAssociation(string Layer, int Id, ModelAssociationEnd Source, ModelAssociationEnd Target);
 
-/// <summary>Class is the full name of the class.</summary>
+/// <summary>Class is the full name of the class. Property is "" on the target of an interface's reference: it has no collection.</summary>
 public record ModelAssociationEnd(string Class, string Property, Multiplicity Multiplicity);
 
 public enum Multiplicity { ZeroOrOne, One, Many }

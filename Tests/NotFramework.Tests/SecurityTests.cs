@@ -104,6 +104,15 @@ public sealed class SecurityTests : IAsyncLifetime
         return (await response.Content.ReadFromJsonAsync<JsonNode>())!;
     }
 
+    /// <summary>The form item of a feature, at any depth of sections, tiles and tabs.</summary>
+    private static JsonNode? Feature(JsonNode? node, string name) => node switch
+    {
+        JsonObject o when (string?)o["name"] == name && o.ContainsKey("value") => o,
+        JsonObject o => o.Select(p => Feature(p.Value, name)).FirstOrDefault(f => f != null),
+        JsonArray a => a.Select(i => Feature(i, name)).FirstOrDefault(f => f != null),
+        _ => null,
+    };
+
     private static List<string?> Titles(JsonNode menu) => [.. menu["items"]!.AsArray().Select(i => (string?)i!["title"])];
 
     private static List<string?> Commands(JsonNode menu)
@@ -193,6 +202,39 @@ public sealed class SecurityTests : IAsyncLifetime
         Assert.Contains("stations", Commands(main));
         Assert.Contains("users", Commands(main));
         Assert.Equal(HttpStatusCode.Conflict, (await admin.PostAsync("/ui/reload", null)).StatusCode);   // permitted; the compiled UI cannot reload
+    }
+
+    [Fact]
+    public async Task TenantObjects_AreSeenAndAddedInTheCurrentTenant()
+    {
+        using (var session = _app.Services.GetRequiredService<ISessionFactory>().Create())
+        {
+            foreach (var (name, tenant) in new[] { ("Everywhere", (Tenant?)null), ("South", SampleKnown.South.Get(session)), ("West", SampleKnown.West.Get(session)) })
+                session.Broker.Create<Sample.Base.Contact>().Set(c => (c.Name, c.Tenant) = (name, tenant));
+            session.Commit();
+        }
+        var (admin, me) = await SignIn("admin", "secret");
+        async Task<List<string?>> Contacts() => [.. (await Get(admin, "/ui/list/Contact"))["rows"]!.AsArray().Select(r => (string?)r!["text"])];
+        async Task SwitchTo(string tenant)
+            => await admin.PostAsJsonAsync("/ui/auth/tenant", new { tenant = (int)me["tenants"]!.AsArray().Single(t => (string?)t!["name"] == tenant)!["oid"]! });
+
+        Assert.Equal(["Everywhere"], await Contacts());   // in the north: only what belongs to every tenant
+        await SwitchTo("Süd");
+        Assert.Equal(["Everywhere", "South"], await Contacts());
+        var empty = await Get(admin, "/ui/form/Contact/new");   // shows the tenant it will get
+        Assert.Equal("Süd", (string?)Feature(empty, "Tenant")!["value"]!["text"]);
+        var added = await admin.PostAsJsonAsync("/ui/form/Contact/new", new { Name = "New" });
+        Assert.Equal(HttpStatusCode.Created, added.StatusCode);
+        var oid = (int)(await added.Content.ReadFromJsonAsync<JsonNode>())!["oid"]!;
+
+        await SwitchTo("West");
+        Assert.Equal(["Everywhere", "West"], await Contacts());
+        Assert.Equal(HttpStatusCode.NotFound, (await admin.GetAsync($"/ui/form/Contact/{oid}")).StatusCode);   // of the south
+
+        using var system = _app.Services.GetRequiredService<ISessionFactory>().Create();   // sees every tenant
+        Assert.Equal([("Everywhere", null), ("New", "S"), ("South", "S"), ("West", "W")],
+            system.Query<Sample.Base.Contact>().OrderBy(c => c.Name).Select(c => new { c.Name, Tenant = c.Tenant == null ? null : c.Tenant.ShortName })
+                .AsEnumerable().Select(c => (c.Name, c.Tenant)));
     }
 
     [Fact]

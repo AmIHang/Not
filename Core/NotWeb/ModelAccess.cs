@@ -50,6 +50,14 @@ internal sealed class ModelAccess
     /// <summary>Creates an object that the next commit saves.</summary>
     public BusinessObject Create(Type type) => (BusinessObject)_session.Broker.Create(type);
 
+    /// <summary>An object to show in an empty form: not added to the session, but with what a new object gets (its tenant).</summary>
+    public BusinessObject New(Type type)
+    {
+        var item = (BusinessObject)Activator.CreateInstance(type)!;
+        _session.GetService<DatabaseContext>()?.AssignTenant(item);
+        return item;
+    }
+
     /// <summary>Own and inherited properties, base class first.</summary>
     public IEnumerable<MetaProperty> PropertiesOf(Type type)
     {

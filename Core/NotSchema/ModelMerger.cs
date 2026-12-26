@@ -58,6 +58,19 @@ public static class ModelMerger
                 navigations[FullName(ns, c.Name)] = [];
             }
 
+            // An interface may point to a class of its own layer, so its references resolve once the classes are there.
+            foreach (var i in layer.Interfaces)
+            {
+                var mi = interfaces[FullName(i.Namespace ?? layer.Namespace, i.Name)];
+                foreach (var r in i.References)
+                {
+                    Require(r.Name != "" && r.Id > 0, $"Interface '{i.Name}': a reference needs a name and an id.");
+                    Require(!mi.ReferenceTargets.ContainsKey(r.Name) && i.References.Count(x => x.Id == r.Id) == 1,
+                        $"Interface '{i.Name}': reference '{r.Name}' or its id {r.Id} is used twice.");
+                    mi.ReferenceTargets[r.Name] = Find(classes, r.Class, "class", $"Interface '{i.Name}' references", i.Namespace ?? layer.Namespace).FullName;
+                }
+            }
+
             // References resolve against what this layer sees: its own and lower layers' types, so a higher layer
             // adding a type of the same name never makes them ambiguous. A name in the same namespace comes first.
             foreach (var c in layer.Classes.Where(c => c.Base != null))
@@ -66,11 +79,11 @@ public static class ModelMerger
 
             foreach (var c in layer.Classes)
                 Extend(classes[FullName(c.Namespace ?? layer.Namespace, c.Name)], layer.Name, c.Properties, c.Interfaces, interfaces, navigations,
-                    c.Namespace ?? layer.Namespace);
+                    associations, c.Namespace ?? layer.Namespace);
 
             foreach (var e in layer.Extensions)
                 Extend(Find(classes, e.Class, "class", $"Layer '{layer.Name}' extends", layer.Namespace), layer.Name, e.Properties, e.Interfaces,
-                    interfaces, navigations, layer.Namespace);
+                    interfaces, navigations, associations, layer.Namespace);
 
             var associationIds = new HashSet<int>();
             foreach (var a in layer.Associations)
@@ -89,6 +102,9 @@ public static class ModelMerger
             CheckBase(c, classes);
         CheckTables(classes.Values);
         MoveRedeclaredPropertiesToBase(classes, navigations);
+        // An interface's reference a base class has already (the base takes on the interface too).
+        associations.RemoveAll(a => a.Target.Property == "" && BasesOf(classes[a.Source.Class], classes)
+            .Any(b => associations.Any(x => x.Source.Class == b.FullName && x.Source.Property == a.Source.Property)));
 
         var classList = classes.Values.ToList();
         return new MergedModel
@@ -173,7 +189,8 @@ public static class ModelMerger
     }
 
     private static void Extend(ModelClass c, string layer, List<PropertyDefinition> properties, List<string> interfaceNames,
-        Dictionary<string, ModelInterface> interfaces, Dictionary<string, HashSet<string>> navigations, string ns)
+        Dictionary<string, ModelInterface> interfaces, Dictionary<string, HashSet<string>> navigations, List<ModelAssociation> associations,
+        string ns)
     {
         CheckProperties(c.Name, layer, properties);
         // Ids of this layer's earlier declarations on the same class (class body or another extension).
@@ -191,6 +208,14 @@ public static class ModelMerger
             c.Interfaces.Add(i.FullName);
             foreach (var p in i.Definition.Properties)
                 AddProperty(c, new ModelProperty(i.Layer, i.FullName, p), navigations);
+            foreach (var r in i.Definition.References)
+            {
+                Require(!c.Properties.Any(p => p.Definition.Name == r.Name) && navigations[c.FullName].Add(r.Name),
+                    $"Class '{c.Name}' already has a member '{r.Name}'.");
+                associations.Add(new ModelAssociation(i.Layer, r.Id,
+                    new ModelAssociationEnd(c.FullName, r.Name, r.Required ? Multiplicity.One : Multiplicity.ZeroOrOne),
+                    new ModelAssociationEnd(i.ReferenceTargets[r.Name], "", Multiplicity.Many)));
+            }
         }
     }
 
@@ -256,6 +281,12 @@ public static class ModelMerger
                 $"Layer '{layer.Name}': association {id} has invalid multiplicity '{end.Multiplicity}' (use 0..1, 1 or *)."),
         };
         return new ModelAssociationEnd(c.FullName, end.Property, multiplicity);
+    }
+
+    private static IEnumerable<ModelClass> BasesOf(ModelClass c, Dictionary<string, ModelClass> classes)
+    {
+        for (var b = c.Base; b != null; b = classes[b].Base)
+            yield return classes[b];
     }
 
     private static void CheckBase(ModelClass c, Dictionary<string, ModelClass> classes)

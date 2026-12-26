@@ -366,6 +366,30 @@ public class SchemaTests
     }
 
     [Fact]
+    public void Merge_InterfaceReference_GoesToEveryImplementingClass_WithoutACollectionOnTheTarget()
+    {
+        var model = ModelMerger.Merge([LayerLoader.Parse("""
+            name: A
+            cidPrefix: 9
+            interfaces: [{ cid: 9, name: IOwned, references: [{ id: 1, name: Owner, class: Person, required: true }] }]
+            classes:
+              - { cid: 1, name: Person }
+              - { cid: 2, name: Root, interfaces: [IOwned] }
+              - { cid: 3, name: Leaf, base: Root, interfaces: [IOwned] }
+              - { cid: 4, name: Other, interfaces: [IOwned] }
+            """)], "A");
+
+        Assert.Equal([("Root", "Owner", Multiplicity.One, "Person", ""), ("Other", "Owner", Multiplicity.One, "Person", "")],
+            model.Associations.Select(a => (a.Source.Class, a.Source.Property, a.Source.Multiplicity, a.Target.Class, a.Target.Property)));
+        Assert.Equal("Person", Assert.Single(model.Interfaces).ReferenceTargets["Owner"]);
+    }
+
+    [Fact]
+    public void Merge_InterfaceReference_ToAnUnknownClass()
+        => Assert.Contains("Interface 'IOwned' references unknown class 'Nobody'",
+            MergeError("name: A\ncidPrefix: 9\ninterfaces: [{ cid: 1, name: IOwned, references: [{ id: 1, name: Owner, class: Nobody }] }]"));
+
+    [Fact]
     public void Merge_UnknownInterface()
         => Assert.Contains("uses unknown interface 'INope'", MergeError("name: A\ncidPrefix: 9\nclasses: [{ cid: 1, name: X, interfaces: [INope] }]"));
 
