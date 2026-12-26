@@ -4,7 +4,7 @@ import {
   TextInput, Title, Tooltip, UnstyledButton,
 } from '@mantine/core';
 import { useDebouncedValue } from '@mantine/hooks';
-import { api, type Defaults, type FrameworkVersion, type ProjectKind, type ProjectSummary } from './api';
+import { api, modules, type Defaults, type FrameworkVersion, type ModuleFound, type ModuleSource, type ProjectKind, type ProjectSummary } from './api';
 
 // ── Recent projects ───────────────────────────────────────────────────────────
 
@@ -34,13 +34,15 @@ function saveRecent(list: Recent[]) {
 export function App() {
   const [project, setProject] = useState<ProjectSummary | null>(null);
   const [log, setLog] = useState<string[]>([]);
+  const [created, setCreated] = useState(false);
   const [defaults, setDefaults] = useState<Defaults | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   useEffect(() => { api.defaults().then(setDefaults).catch(e => setProblem((e as Error).message)); }, []);
   const show = (p: ProjectSummary, created: string[] = []) => {
     saveRecent([{ path: p.path, name: p.name, version: p.version, kind: p.kind }, ...loadRecent().filter(r => r.path !== p.path)]);
-    setProject(p); setLog(created);
+    setProject(p); setLog(created); setCreated(created.length > 0);
   };
+  const changed = (p: ProjectSummary, done: string[]) => { setProject(p); setLog(done); setCreated(false); };
 
   return (
     <AppShell header={{ height: 56 }} padding="md">
@@ -54,7 +56,7 @@ export function App() {
         </Group>
       </AppShell.Header>
       <AppShell.Main>
-        {project ? <ProjectView project={project} log={log} /> : <Start defaults={defaults} problem={problem} setProblem={setProblem} onOpen={show} />}
+        {project ? <ProjectView project={project} log={log} created={created} onChanged={changed} /> : <Start defaults={defaults} problem={problem} setProblem={setProblem} onOpen={show} />}
       </AppShell.Main>
     </AppShell>
   );
@@ -231,7 +233,10 @@ function OpenProjectForm({ onOpen }: { onOpen: (p: ProjectSummary) => void }) {
   );
 }
 
-function ProjectView({ project, log }: { project: ProjectSummary; log: string[] }) {
+function ProjectView({ project, log, created, onChanged }: {
+  project: ProjectSummary; log: string[]; created: boolean; onChanged: (p: ProjectSummary, log: string[]) => void;
+}) {
+  const [adding, setAdding] = useState(false);
   return (
     <Stack>
       <div>
@@ -243,14 +248,19 @@ function ProjectView({ project, log }: { project: ProjectSummary; log: string[] 
         <Text c="dimmed" size="sm">{project.path}</Text>
       </div>
       {log.length > 0 && (
-        <Alert color="green" title="Created">
-          <Text size="sm">Next: build the client (in {project.name}.Web/ClientApp: <Code>npm install</Code>, <Code>npm run build</Code>), then run the host (<Code>dotnet run --project {project.name}.Web</Code>) and sign in as admin/admin.</Text>
+        <Alert color="green" title={created ? 'Created' : 'Done'} withCloseButton onClose={() => onChanged(project, [])}>
+          {created && project.kind === 'application' && (
+            <Text size="sm">Next: build the client (in {project.name}.Web/ClientApp: <Code>npm install</Code>, <Code>npm run build</Code>), then run the host (<Code>dotnet run --project {project.name}.Web</Code>) and sign in as admin/admin.</Text>
+          )}
           <Text className="designer-files" mt="xs">{log.map(l => <div key={l}>{l}</div>)}</Text>
         </Alert>
       )}
-      {project.references.length > 0 && (
-        <Card withBorder>
-          <Title order={5} mb="xs">Builds on</Title>
+      <Card withBorder>
+          <Group justify="space-between" mb="xs">
+            <Title order={5}>Builds on</Title>
+            <Button size="xs" variant="light" onClick={() => setAdding(true)}>Add module</Button>
+          </Group>
+          {project.references.length === 0 ? <Text size="sm" c="dimmed">No modules yet.</Text> : (
           <Table>
             <Table.Tbody>
               {project.references.map(r => (
@@ -266,8 +276,11 @@ function ProjectView({ project, log }: { project: ProjectSummary; log: string[] 
               ))}
             </Table.Tbody>
           </Table>
+          )}
         </Card>
-      )}
+      <Modal opened={adding} onClose={() => setAdding(false)} title="Add module" size="xl">
+        <AddModule project={project} onAdded={(p, done) => { setAdding(false); onChanged(p, done); }} />
+      </Modal>
       <Accordion multiple variant="separated" defaultValue={project.layers.filter(l => l.own).map(l => l.name)}>
         {[...project.layers].reverse().map(layer => (
           <Accordion.Item key={layer.name} value={layer.name}>
@@ -284,6 +297,114 @@ function ProjectView({ project, log }: { project: ProjectSummary; log: string[] 
         ))}
       </Accordion>
     </Stack>
+  );
+}
+
+// ── Modules ───────────────────────────────────────────────────────────────────
+
+/** Search the project's package sources for modules and add one; the sources themselves below. */
+function AddModule({ project, onAdded }: { project: ProjectSummary; onAdded: (p: ProjectSummary, log: string[]) => void }) {
+  const [text, setText] = useState('');
+  const [prerelease, setPrerelease] = useState(false);
+  const [found, setFound] = useState<ModuleFound[]>([]);
+  const [problems, setProblems] = useState<string[]>([]);
+  const [problem, setProblem] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [chosen, setChosen] = useState<Record<string, string>>({});
+  const [busy, setBusy] = useState<string | null>(null);
+  const [sourcesChanged, setSourcesChanged] = useState(0);
+  const [q] = useDebouncedValue(text.trim(), 300);
+  const has = new Set(project.references.map(r => r.id?.toLowerCase()));
+
+  useEffect(() => {
+    let cancelled = false;
+    setLoading(true); setProblem(null);
+    modules.search(project.path, q, prerelease)
+      .then(r => { if (!cancelled) { setFound(r.modules); setProblems(r.problems); } })
+      .catch(e => !cancelled && setProblem((e as Error).message))
+      .finally(() => !cancelled && setLoading(false));
+    return () => { cancelled = true; };
+  }, [project.path, q, prerelease, sourcesChanged]);
+
+  const add = (m: ModuleFound) => {
+    setBusy(m.id); setProblem(null);
+    modules.add(project.path, m.id, chosen[m.id] ?? m.versions[0])
+      .then(r => onAdded(r.project, r.log)).catch(e => setProblem((e as Error).message)).finally(() => setBusy(null));
+  };
+
+  return (
+    <Stack>
+      {problem && <Alert color="red">{problem}</Alert>}
+      <Group align="flex-end">
+        <TextInput label="Search" placeholder="Name" style={{ flex: 1 }} value={text} onChange={e => setText(e.currentTarget.value)} data-autofocus />
+        <Checkbox label="Prerelease" mb={8} checked={prerelease} onChange={e => setPrerelease(e.currentTarget.checked)} />
+      </Group>
+      {problems.map(p => <Alert key={p} color="yellow">{p}</Alert>)}
+      {loading ? <Text size="sm" c="dimmed">Searching…</Text>
+        : found.length === 0 ? <Text size="sm" c="dimmed">No modules in the sources{q && ` for "${q}"`}.</Text> : (
+        <Table>
+          <Table.Tbody>
+            {found.map(m => (
+              <Table.Tr key={m.id}>
+                <Table.Td>
+                  <Text fw={500} title={m.id}>{m.name}</Text>
+                  {m.description && <Text size="xs" c="dimmed">{m.description}</Text>}
+                </Table.Td>
+                <Table.Td><Text size="xs" c="dimmed">{m.sources.join(', ')}</Text></Table.Td>
+                <Table.Td w={130}>
+                  <Select size="xs" allowDeselect={false} data={m.versions} value={chosen[m.id] ?? m.versions[0]} onChange={v => v && setChosen({ ...chosen, [m.id]: v })} />
+                </Table.Td>
+                <Table.Td w={90}>
+                  {has.has(m.id.toLowerCase()) ? <Text size="sm" c="dimmed">added</Text>
+                    : <Button size="xs" loading={busy === m.id} disabled={busy !== null} onClick={() => add(m)}>Add</Button>}
+                </Table.Td>
+              </Table.Tr>
+            ))}
+          </Table.Tbody>
+        </Table>
+      )}
+      <Sources path={project.path} onChanged={() => setSourcesChanged(n => n + 1)} />
+    </Stack>
+  );
+}
+
+/** The package sources: those of the project's nuget.config can be removed, new ones go there. */
+function Sources({ path, onChanged }: { path: string; onChanged: () => void }) {
+  const [sources, setSources] = useState<ModuleSource[]>([]);
+  const [name, setName] = useState('');
+  const [url, setUrl] = useState('');
+  const [problem, setProblem] = useState<string | null>(null);
+  useEffect(() => { modules.sources(path).then(setSources).catch(e => setProblem((e as Error).message)); }, [path]);
+  const change = (work: Promise<ModuleSource[]>) => work
+    .then(s => { setSources(s); setProblem(null); onChanged(); return true; })
+    .catch(e => { setProblem((e as Error).message); return false; });
+
+  return (
+    <Card withBorder>
+      <Title order={6} mb="xs">Sources</Title>
+      {problem && <Alert color="red" mb="xs">{problem}</Alert>}
+      <Table>
+        <Table.Tbody>
+          {sources.map(s => (
+            <Table.Tr key={s.name} c={s.enabled ? undefined : 'dimmed'}>
+              <Table.Td>{s.name}</Table.Td>
+              <Table.Td className="designer-files">{s.url}</Table.Td>
+              <Table.Td><Text size="xs" c="dimmed">{s.inProject ? 'project' : 'user'}{s.enabled ? '' : ', disabled'}</Text></Table.Td>
+              <Table.Td w={40}>
+                {s.inProject && <ActionIcon variant="subtle" color="gray" title="Remove from the project" onClick={() => void change(modules.removeSource(path, s.name))}>✕</ActionIcon>}
+              </Table.Td>
+            </Table.Tr>
+          ))}
+        </Table.Tbody>
+      </Table>
+      <form onSubmit={e => { e.preventDefault(); void change(modules.addSource(path, name, url)).then(ok => { if (ok) { setName(''); setUrl(''); } }); }}>
+        <Group mt="xs" align="flex-end" wrap="nowrap">
+          <TextInput size="xs" label="Name" value={name} onChange={e => setName(e.currentTarget.value)} required />
+          <TextInput size="xs" label="URL or folder" style={{ flex: 1 }} value={url} onChange={e => setUrl(e.currentTarget.value)} required />
+          <Button size="xs" type="submit" variant="light">Add source</Button>
+        </Group>
+      </form>
+    </Card>
   );
 }
 

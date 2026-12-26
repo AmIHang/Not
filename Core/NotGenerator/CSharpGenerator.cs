@@ -68,7 +68,8 @@ public static class CSharpGenerator
         sb.Append($"        protected override global::System.Collections.Generic.IEnumerable<{Model}.Metadata.ClassInfo> GetClassInfos()\n        {{\n");
         foreach (var c in model.Classes)
             sb.Append($"            yield return {TypeName(classes, c.FullName)}.ClassInfo;\n");
-        sb.Append("        }\n    }\n\n");
+        // An iterator also when there are no classes yet (a new module on System alone).
+        sb.Append("            yield break;\n        }\n    }\n\n");
 
         // The merged UI travels as JSON, so the model assembly needs no UI dependency.
         sb.Append($"    public static class {UiName(top)}\n    {{\n");

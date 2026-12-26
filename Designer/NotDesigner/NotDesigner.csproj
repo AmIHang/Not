@@ -15,6 +15,10 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\Core\NotSchema\NotSchema.csproj" />
+    <!-- Package sources, searching them for modules and fetching packages (ModuleCatalog). -->
+    <PackageReference Include="NuGet.Protocol" Version="8.0.1" />
+    <!-- NuGet brings an older one with known vulnerabilities. -->
+    <PackageReference Include="System.Security.Cryptography.Pkcs" Version="10.0.16" />
   </ItemGroup>
 
   <ItemGroup>

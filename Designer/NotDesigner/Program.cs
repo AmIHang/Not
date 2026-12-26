@@ -46,22 +46,58 @@ api.MapPost("/project", (NewProject project) => Answer(() =>
     return new { project = ProjectSummary.Open(file), log };
 }));
 
+// The package sources of a project (its nuget.config and the user's), to add modules from.
+string ProjectFile(string path) => NotProjectLoader.FileIn(path);
+string Root(string path) => Path.GetDirectoryName(ProjectFile(path))!;
+api.MapGet("/sources", (string path) => Answer(() => ModuleCatalog.Sources(Root(path))));
+api.MapPost("/sources", (SourceChange change) => Answer(() =>
+{
+    ModuleCatalog.AddSource(Root(change.Path), change.Name, change.Url);
+    return ModuleCatalog.Sources(Root(change.Path));
+}));
+api.MapDelete("/sources", (string path, string name) => Answer(() =>
+{
+    ModuleCatalog.RemoveSource(Root(path), name);
+    return ModuleCatalog.Sources(Root(path));
+}));
+
+// Modules of the project's sources, and adding one to the project.
+api.MapGet("/modules", (string path, string? q, bool? prerelease, CancellationToken cancel) => AnswerAsync(async () =>
+{
+    var (modules, problems) = await ModuleCatalog.SearchAsync(Root(path), q, prerelease == true, cancel);
+    return new { modules, problems };
+}));
+api.MapPost("/modules", (ModuleChange change, CancellationToken cancel) => AnswerAsync(async () =>
+{
+    var file = ProjectFile(change.Path);
+    var log = await ModuleCatalog.AddAsync(file, change.Id, change.Version, cancel);
+    return new { project = ProjectSummary.Open(file), log };
+}));
+
 app.MapFallbackToFile("index.html");
 app.Run();
 
 // What the user can fix (a name, a path, a file) comes back as a problem with its message.
-static IResult Answer<T>(Func<T> work)
+static IResult Answer<T>(Func<T> work) => AnswerAsync(() => Task.FromResult(work())).GetAwaiter().GetResult();
+
+static async Task<IResult> AnswerAsync<T>(Func<Task<T>> work)
 {
     try
     {
-        return Results.Ok(work());
+        return Results.Ok(await work());
     }
     catch (Exception e) when (e is ModelDefinitionException or ArgumentException or IOException or InvalidOperationException or UnauthorizedAccessException
-                                  or YamlDotNet.Core.YamlException)
+                                  or YamlDotNet.Core.YamlException or NuGet.Protocol.Core.Types.FatalProtocolException)
     {
         return Results.Problem(e.Message, statusCode: 400);
     }
 }
+
+/// <summary>A source to add to the project <see cref="Path"/> (its file or folder).</summary>
+internal sealed record SourceChange(string Path, string Name, string Url);
+
+/// <summary>A module to add to the project <see cref="Path"/>: its package id and version.</summary>
+internal sealed record ModuleChange(string Path, string Id, string Version);
 
 /// <summary>The framework the designer is part of: the folder with not.notproject above it, and that repository's origin.</summary>
 internal static class Framework
