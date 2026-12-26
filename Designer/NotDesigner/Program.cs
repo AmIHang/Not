@@ -83,6 +83,14 @@ api.MapPost("/model", (ModelChange change) => Answer(() =>
     return new { model, written };
 }));
 
+// The UI of a layer as the designer edits it, and saving it.
+api.MapGet("/ui", (string path, string? layer) => Answer(() => UiDesign.Load(path, layer)));
+api.MapPost("/ui", (UiChange change) => Answer(() =>
+{
+    var (ui, written) = UiDesign.Save(change, store);
+    return new { ui, written };
+}));
+
 app.MapFallbackToFile("index.html");
 app.Run();
 

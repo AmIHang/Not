@@ -91,3 +91,60 @@
 .er-reference .react-flow__edge-path { stroke: var(--mantine-color-green-7); }
 .er-property-row { padding: 4px 0; & + & { border-top: 1px solid var(--mantine-color-default-border); } }
 .er-related { padding: 1px 0; & + & { border-top: 1px solid var(--mantine-color-default-border); } }
+
+// ── The UI: the chosen entity's UI, the tree on the right ─────────────────────
+.ui-designer {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) clamp(200px, 20%, 300px);
+  height: calc(100dvh - 190px);
+  min-height: 420px;
+  border: 1px solid var(--mantine-color-default-border);
+  border-radius: var(--mantine-radius-sm);
+  overflow: hidden;
+  > * { min-width: 0; min-height: 0; }
+}
+.ui-content { flex: 1; min-height: 0; }
+.ui-split { display: flex; gap: var(--mantine-spacing-md); align-items: flex-start; }
+.ui-list { width: 220px; flex: none; border-right: 1px solid var(--mantine-color-default-border); padding-right: var(--mantine-spacing-xs); }
+.ui-set-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--mantine-color-blue-5); }
+.ui-override-dot { background: var(--mantine-color-orange-6); }
+.ui-diff {
+  margin: 0; padding: 6px 8px; border-radius: 4px; background: var(--mantine-color-gray-0);
+  font-family: ui-monospace, monospace; font-size: 12px; white-space: pre; overflow-x: auto;
+  .ui-diff-new { background: var(--mantine-color-green-1); }
+  .ui-diff-gone { background: var(--mantine-color-red-1); text-decoration: line-through; text-decoration-color: var(--mantine-color-red-4); }
+}
+
+// ── The form builder: the preview, the parts and features beside it ───────────
+.fb { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: var(--mantine-spacing-md); align-items: start; }
+.fb-preview {
+  padding: var(--mantine-spacing-sm); border: 1px solid var(--mantine-color-default-border); border-radius: 6px;
+  background: var(--mantine-color-body); min-height: 200px;
+}
+.fb-side { position: sticky; top: 0; }
+// Where a dragged item can go: a thin bar that grows under the mouse.
+.fb-zone { height: 6px; margin: 1px 0; border-radius: 3px; transition: height 0.1s, background 0.1s; }
+.fb-zone-vertical { width: 6px; height: auto; margin: 0 1px; align-self: stretch; }
+.fb-zone-over { height: 18px; background: var(--mantine-color-blue-2); outline: 1px dashed var(--mantine-color-blue-5); }
+.fb-zone-vertical.fb-zone-over { width: 18px; height: auto; }
+.fb-item { padding: 4px 6px; border-radius: 4px; border: 1px solid transparent; cursor: grab; }
+.fb-item:hover { border-color: var(--mantine-color-default-border); }
+.fb-chosen, .fb-chosen:hover { border-color: var(--mantine-color-blue-5); background: var(--mantine-color-blue-0); }
+.fb-field { display: flex; flex-direction: column; gap: 2px; &.fb-left { flex-direction: row; align-items: center; gap: 8px; > :first-child { width: 120px; } > :last-child { flex: 1; } } }
+.fb-input { height: 26px; border: 1px solid var(--mantine-color-gray-4); border-radius: 4px; background: var(--mantine-color-body); font-size: 11px; color: var(--mantine-color-dimmed); padding: 4px 6px; }
+.fb-select { background: linear-gradient(to left, var(--mantine-color-gray-1) 22px, var(--mantine-color-body) 22px); }
+.fb-unknown { border-color: var(--mantine-color-red-4); color: var(--mantine-color-red-7); }
+.fb-check { width: 16px; height: 16px; border: 1px solid var(--mantine-color-gray-5); border-radius: 3px; }
+.fb-table { border: 1px solid var(--mantine-color-gray-4); border-radius: 4px; div { height: 14px; border-top: 1px solid var(--mantine-color-gray-2); } div:first-child { border-top: 0; background: var(--mantine-color-gray-1); } }
+.fb-section { border-top: 2px solid var(--mantine-color-gray-3); margin-top: 4px; }
+.fb-slot { padding-left: 6px; min-height: 20px; }
+.fb-tiles { display: flex; align-items: stretch; gap: 0; > .fb-tile-paper { flex: 1; min-width: 0; } }
+.fb-tile-paper { padding: 2px; }
+.fb-tabs { border: 1px dashed var(--mantine-color-gray-4); }
+.fb-choose { border: 1px dashed var(--mantine-color-orange-4); }
+.fb-branch { border-left: 2px solid var(--mantine-color-orange-2); margin: 4px 0; padding-left: 6px; }
+.fb-palette-item {
+  font-size: 12px; padding: 2px 8px; border-radius: 12px; cursor: grab; user-select: none;
+  background: var(--mantine-color-gray-1); border: 1px solid var(--mantine-color-gray-3);
+  &:hover { background: var(--mantine-color-blue-0); border-color: var(--mantine-color-blue-3); }
+}

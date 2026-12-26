@@ -42,25 +42,41 @@ public sealed partial class YamlText
 
     private void Splice(int start, int end, string with)
     {
+        var before = Text;
         Text = Text[..start] + with + Text[end..];
-        Read();
+        try
+        {
+            Read();
+        }
+        catch (YamlDotNet.Core.YamlException e)
+        {
+            // A change that would break the file is a bug of the change: the text stays as it was.
+            var broken = Text;
+            Text = before;
+            Read();
+            throw new InvalidOperationException($"The change would make the YAML invalid ({e.Message}):\n{broken}");
+        }
     }
 
     // ── Values ────────────────────────────────────────────────────────────────
 
-    [GeneratedRegex(@"^[A-Za-z_][A-Za-z0-9_./\-]*$")]
+    // Letters, digits, _ . / - and spaces between them: no ':', '#', ',' or brackets that would end or open something.
+    [GeneratedRegex(@"^[A-Za-z_]([A-Za-z0-9_./\- ]*[A-Za-z0-9_./\-])?$")]
     private static partial Regex Plain();
 
     private static readonly HashSet<string> Reserved = new(StringComparer.OrdinalIgnoreCase) { "true", "false", "null", "yes", "no", "on", "off", "y", "n" };
 
-    /// <summary>A value as YAML: plain where it reads as the same text, else in double quotes.</summary>
+    /// <summary>A value as YAML: plain where it reads as the same text (not as a number or a boolean), else in double quotes.</summary>
     public static string Scalar(object value) => value switch
     {
         bool b => b ? "true" : "false",
         int or long or decimal or double => Convert.ToString(value, CultureInfo.InvariantCulture)!,
-        string s when Plain().IsMatch(s) && !Reserved.Contains(s) => s,
-        _ => System.Text.Json.JsonSerializer.Serialize(value.ToString()),
+        string s when Plain().IsMatch(s) && !Reserved.Contains(s) && !double.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out _) => s,
+        // Double quotes escape only what they must (", \ and control characters): "a > b" stays readable.
+        _ => System.Text.Json.JsonSerializer.Serialize(value.ToString(), Quoted),
     };
+
+    private static readonly System.Text.Json.JsonSerializerOptions Quoted = new() { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
     /// <summary>A flow sequence of values, e.g. [Security, Contacts].</summary>
     public static string Flow(IEnumerable<string> items) => $"[{string.Join(", ", items.Select(Scalar))}]";
@@ -161,7 +177,9 @@ public sealed partial class YamlText
                 pairs[index] = (key, value);
             else if (value != null)
                 pairs.Insert(before.Select(b => pairs.FindIndex(p => p.Key == b)).FirstOrDefault(i => i >= 0, pairs.Count), (key, value));
-            Splice((int)map.Start.Index, EndOf(map), pairs.Count == 0 ? "{}" : $"{{ {string.Join(", ", pairs.Select(p => $"{p.Key}: {p.Value}"))} }}");
+            if (value?.Contains('\n') == true)
+                throw new InvalidOperationException($"'{key}' is in a mapping written as {{ }}: its value must be one line.");
+            Splice((int)map.Start.Index, EndOf(map), pairs.Count == 0 ? "{}" : $"{{ {string.Join(", ", pairs.Select(p => $"{Scalar(p.Key)}: {p.Value}"))} }}");
             return;
         }
         var keyNode = KeyOf(map, key);
@@ -169,7 +187,14 @@ public sealed partial class YamlText
         {
             var old = Get(map, key)!;
             if (value != null)
-                Splice(ColonAfter(keyNode) + 1, IsFlow(old) ? EndOf(old) : ContentEnd(old), " " + value);
+            {
+                // A block value goes with the rest of its last line: a comment there was about it.
+                var after = After(value, Column((int)keyNode.Start.Index));
+                if (IsFlow(old))
+                    Splice(ColonAfter(keyNode) + 1, EndOf(old), after.TrimEnd('\n'));
+                else
+                    Splice(ColonAfter(keyNode) + 1, NextLine(ContentEnd(old)), after);
+            }
             else if (keyNode == map.Children[0].Key && Text[LineStart((int)keyNode.Start.Index)..(int)keyNode.Start.Index].Trim() != "")
                 throw new InvalidOperationException($"'{key}' cannot be removed: its item starts with it.");
             else
@@ -178,12 +203,48 @@ public sealed partial class YamlText
         }
         if (value == null)
             return;
-        var line = $"{Spaces(Column((int)map.Children[0].Key.Start.Index))}{key}: {value}{_newLine}";
+        var column = Column((int)map.Children[0].Key.Start.Index);
+        var line = $"{Spaces(column)}{Scalar(key)}:{After(value, column)}";
         var next = before.Select(b => KeyOf(map, b)).FirstOrDefault(k => k != null);
         if (next != null && next != map.Children[0].Key)
             InsertLines(LineStart((int)next.Start.Index), line);
         else
             InsertLines(NextLine(ContentEnd(map)), line);
+    }
+
+    /// <summary>
+    /// A value after its key's colon: " value" for one line; block lines (indented from 0) below the key, two further in
+    /// than it (at <paramref name="column"/>). Ends with a line break.
+    /// </summary>
+    private static string After(string value, int column)
+        => !value.Contains('\n') ? $" {value}{_newLine}"
+            : _newLine + string.Concat(value.ReplaceLineEndings("\n").TrimEnd('\n').Split('\n').Select(l => (l == "" ? "" : Spaces(column + 2) + l) + _newLine));
+
+    // ── Comments ──────────────────────────────────────────────────────────────
+
+    /// <summary>Removes the comment lines (# ... alone on their line) that match.</summary>
+    public void RemoveComments(Regex comment)
+    {
+        var lines = Text.Split('\n');
+        var kept = lines.Where(l => !(l.TrimStart().StartsWith('#') && comment.IsMatch(l.Trim()))).ToArray();
+        if (kept.Length != lines.Length)
+        {
+            Text = string.Join('\n', kept);
+            Read();
+        }
+    }
+
+    /// <summary>Puts a comment line above a key of a block mapping and one below its value, in the key's indentation.</summary>
+    public void Wrap(At at, string key, string above, string below)
+    {
+        var map = at(Root);
+        if (IsFlow(map))
+            throw new InvalidOperationException($"'{key}' is in a mapping written as {{ }}: comments cannot go around it.");
+        var keyNode = KeyOf(map, key) ?? throw new InvalidOperationException($"There is no '{key}' to put comments around.");
+        var indent = Spaces(Column((int)keyNode.Start.Index));
+        InsertLines(NextLine(ContentEnd(Get(map, key)!)), $"{indent}# {below}{_newLine}");
+        keyNode = KeyOf(at(Root), key)!;
+        InsertLines(LineStart((int)keyNode.Start.Index), $"{indent}# {above}{_newLine}");
     }
 
     // ── Sequences ─────────────────────────────────────────────────────────────

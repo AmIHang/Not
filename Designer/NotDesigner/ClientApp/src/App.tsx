@@ -5,6 +5,7 @@ import {
 } from '@mantine/core';
 import { useDebouncedValue } from '@mantine/hooks';
 import { ModelDesigner } from './Model';
+import { UiDesigner } from './Ui';
 import { api, modules, type Defaults, type FrameworkVersion, type ModuleFound, type ModuleSource, type ProjectKind, type ProjectSummary } from './api';
 
 // ── Recent projects ───────────────────────────────────────────────────────────
@@ -253,6 +254,7 @@ function ProjectView({ project, log, created, onChanged }: {
         <Tabs.List>
           <Tabs.Tab value="overview">Overview</Tabs.Tab>
           <Tabs.Tab value="model">Model</Tabs.Tab>
+          <Tabs.Tab value="ui">UI</Tabs.Tab>
         </Tabs.List>
         <Tabs.Panel value="overview" pt="sm">
           <Stack>
@@ -308,6 +310,7 @@ function ProjectView({ project, log, created, onChanged }: {
           </Stack>
         </Tabs.Panel>
         <Tabs.Panel value="model" pt="sm"><ModelDesigner path={project.path} /></Tabs.Panel>
+        <Tabs.Panel value="ui" pt="sm"><UiDesigner path={project.path} /></Tabs.Panel>
       </Tabs>
     </Stack>
   );

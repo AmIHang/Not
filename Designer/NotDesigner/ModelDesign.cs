@@ -329,20 +329,26 @@ public static class ModelDesign
     // ── Sheets ────────────────────────────────────────────────────────────────
 
     /// <summary>The layer's sheets file, and its entry in the project file if it has none yet.</summary>
-    private static void Sheets(ResolvedProject project, ResolvedLayer layer, SheetsDefinition sheets, Dictionary<string, string> files)
+    /// <summary>
+    /// A new file of a layer, next to its first model file (shop.yaml: shop.sheets.yaml), entered in the project file under
+    /// <paramref name="key"/> (the project file's new text goes into <paramref name="files"/>). Gives its path.
+    /// </summary>
+    internal static string NewLayerFile(ResolvedProject project, ResolvedLayer layer, string key, string extension, string[] before, Dictionary<string, string> files)
     {
         var folder = System.IO.Path.GetDirectoryName(project.Path)!;
-        var file = layer.Files.Sheets.FirstOrDefault();
-        if (file == null)
-        {
-            var model = layer.Files.Model[0];
-            file = System.IO.Path.Combine(System.IO.Path.GetDirectoryName(model)!, System.IO.Path.GetFileNameWithoutExtension(model) + ".sheets.yaml");
-            var yaml = new YamlText(File.ReadAllText(project.Path));
-            YamlMappingNode At(YamlMappingNode root) => YamlText.Items(root, "layers").OfType<YamlMappingNode>()
-                .First(l => YamlText.Items(l, "model").OfType<YamlScalarNode>().Any(m => System.IO.Path.GetFullPath(System.IO.Path.Combine(folder, m.Value!)) == model));
-            yaml.Set(At, "sheets", YamlText.Flow([System.IO.Path.GetRelativePath(folder, file).Replace('\\', '/')]), "code");
-            files[project.Path] = yaml.Result;
-        }
+        var model = layer.Files.Model[0];
+        var file = System.IO.Path.Combine(System.IO.Path.GetDirectoryName(model)!, System.IO.Path.GetFileNameWithoutExtension(model) + extension);
+        var yaml = new YamlText(files.GetValueOrDefault(project.Path) ?? File.ReadAllText(project.Path));
+        YamlMappingNode At(YamlMappingNode root) => YamlText.Items(root, "layers").OfType<YamlMappingNode>()
+            .First(l => YamlText.Items(l, "model").OfType<YamlScalarNode>().Any(m => System.IO.Path.GetFullPath(System.IO.Path.Combine(folder, m.Value!)) == model));
+        yaml.Set(At, key, YamlText.Flow([System.IO.Path.GetRelativePath(folder, file).Replace('\\', '/')]), before);
+        files[project.Path] = yaml.Result;
+        return file;
+    }
+
+    private static void Sheets(ResolvedProject project, ResolvedLayer layer, SheetsDefinition sheets, Dictionary<string, string> files)
+    {
+        var file = layer.Files.Sheets.FirstOrDefault() ?? NewLayerFile(project, layer, "sheets", ".sheets.yaml", ["code"], files);
         var old = File.Exists(file) ? File.ReadAllText(file) : null;
         var header = old == null
             ? $"# Where the designer draws the classes of the {layer.Name} layer: the sheets of each package, the classes on them and their places.\n"

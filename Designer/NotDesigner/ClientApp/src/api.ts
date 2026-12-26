@@ -120,3 +120,26 @@ export const model = {
   save: (path: string, version: string, layer: string, own: OwnLayer, sheets: Sheets) =>
     call<{ model: ModelView; written: string[] }>('POST', '/model', { path, version, layer, ...own, sheets }),
 };
+
+// ── The UI (how entities are shown), as the layer's UI file writes it ───────
+
+/** A JSON value of a YAML file: what a UI file holds, in its own keys (style, features, lists, edit-condition, ...). */
+export type Yaml = string | number | boolean | null | Yaml[] | { [key: string]: Yaml };
+export type YamlObject = { [key: string]: Yaml };
+
+/** A property, reference, collection or custom feature; type: of a property, or the class referred to. */
+export interface UiMember { name: string; kind: 'property' | 'reference' | 'collection' | 'custom'; type: string | null }
+
+/** below: the UI without the edited file; own: what the file sets for the entity (null: nothing). layer null: a platform type. */
+/** origins: per unit (style, texts, features/Name, lists/all, ...) the highest layer below whose UI file sets it. */
+export interface UiEntity { fullName: string; layer: string | null; members: UiMember[]; below: YamlObject; own: YamlObject | null; origins: Record<string, string> }
+
+/** file: the edited UI file (null until there is one); languages: "" is the fallback. */
+export interface UiView { version: string; layer: string; file: string | null; languages: string[]; entities: UiEntity[] }
+
+export const ui = {
+  load: (path: string, layer?: string) => call<UiView>('GET', `/ui?path=${encodeURIComponent(path)}${layer ? `&layer=${encodeURIComponent(layer)}` : ''}`),
+  /** Saves the entities whose part of the file changes, as it shall be (null: the file sets nothing for it). */
+  save: (path: string, version: string, layer: string, entities: Record<string, YamlObject | null>) =>
+    call<{ ui: UiView; written: string[] }>('POST', '/ui', { path, version, layer, entities }),
+};
