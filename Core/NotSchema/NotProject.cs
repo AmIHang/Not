@@ -159,15 +159,17 @@ public static class NotProjectLoader
 
     /// <summary>
     /// Reads the project and the projects it refers to, and orders the layers its top layer needs. <paramref name="packages"/>:
-    /// the project files of the restored packages (NotModule items), where references without a path are found.
+    /// the project files of the restored packages (NotModule items), where references without a path are found; with
+    /// <paramref name="fromPackages"/> (a release) also those with a path that give an id and a version, and the .user file
+    /// does not count.
     /// </summary>
-    public static ResolvedProject Resolve(string path, IEnumerable<string>? packages = null)
+    public static ResolvedProject Resolve(string path, IEnumerable<string>? packages = null, bool fromPackages = false)
     {
         path = System.IO.Path.GetFullPath(path);
         var definition = Parse(File.ReadAllText(path));
         Require(definition.Layers.Count > 0, $"Project '{path}' has no layers.");
         var all = new Dictionary<string, ResolvedLayer>();
-        var projects = Collect(path, definition, all, Packages(packages ?? []), Overrides(path));
+        var projects = Collect(path, definition, all, Packages(packages ?? []), fromPackages ? [] : Overrides(path), fromPackages);
         var top = Layer(path, definition.Layers[^1], own: true).Name;
 
         var order = new List<ResolvedLayer>();
@@ -216,7 +218,7 @@ public static class NotProjectLoader
     /// copy. A reference is found in the .user file's folder for its id, else in its path, else among the packages.
     /// </summary>
     private static Dictionary<string, string> Collect(string path, NotProjectDefinition definition, Dictionary<string, ResolvedLayer> all,
-        Dictionary<Guid, string> packages, Dictionary<Guid, string> overrides)
+        Dictionary<Guid, string> packages, Dictionary<Guid, string> overrides, bool fromPackages)
     {
         var queue = new Queue<(string Path, NotProjectDefinition Definition, bool Own)>([(path, definition, true)]);
         var chosen = new Dictionary<string, (string Path, NotProjectDefinition Definition)> { [definition.Identity] = (path, definition) };
@@ -234,7 +236,7 @@ public static class NotProjectLoader
                     (file, referenced) = read;
                 else
                 {
-                    (file, var where) = Locate(project.Path, project.Definition, reference, packages, overrides);
+                    (file, var where) = Locate(project.Path, project.Definition, reference, packages, overrides, fromPackages);
                     referenced = Parse(File.ReadAllText(file));
                     if (reference.Id != null)
                         Require(referenced.Id == reference.Id, $"Project '{project.Definition.Name}' refers to '{reference.Name}' ({reference.Id}) in '{where}', "
@@ -257,11 +259,12 @@ public static class NotProjectLoader
 
     /// <summary>The project file a reference means, and where it was found (for messages).</summary>
     private static (string File, string Where) Locate(string from, NotProjectDefinition by, NotProjectReference reference,
-        Dictionary<Guid, string> packages, Dictionary<Guid, string> overrides)
+        Dictionary<Guid, string> packages, Dictionary<Guid, string> overrides, bool fromPackages)
     {
         if (reference.Id is { } id && overrides.TryGetValue(id, out var local))
             return (FileIn(local), local);
-        if (reference.Path is { Length: > 0 } relative)
+        // For a release, a project with an id and a version comes from its package, wherever it is while developing.
+        if (reference.Path is { Length: > 0 } relative && !(fromPackages && reference.Id != null && reference.Version != null))
             return (FileIn(System.IO.Path.GetFullPath(System.IO.Path.Combine(System.IO.Path.GetDirectoryName(from)!, relative))), relative);
         Require(reference.Id != null, $"Project '{by.Name}' refers to '{reference.Name}' with neither a path nor an id (a package needs its id).");
         Require(packages.TryGetValue(reference.Id!.Value, out var package),

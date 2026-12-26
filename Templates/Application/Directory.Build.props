@@ -1,0 +1,15 @@
+<Project>
+  <!--
+    The framework version __Name__ builds on, for a release (-p:NotFromPackages=true), where the framework comes from its
+    packages: the one of the framework reference in __name__.notproject, or a later fix of it. Keep both the same.
+  -->
+  <PropertyGroup>
+    <NotFrameworkVersion>[__NotVersion__, __NotNextFeature__)</NotFrameworkVersion>
+    <!--
+      packages.lock.json keeps the exact package versions restored; a release build, with other packages, keeps its own.
+      A build with -p:RestoreLockedMode=true fails instead of taking other versions.
+    -->
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+    <NuGetLockFilePath Condition="'$(NotFromPackages)' == 'true'">packages.release.lock.json</NuGetLockFilePath>
+  </PropertyGroup>
+</Project>

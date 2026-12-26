@@ -3,12 +3,13 @@ using Not.Schema;
 
 if (args.Length < 3)
 {
-    Console.Error.WriteLine("usage: NotGenerator --project <.notproject file> <output .cs file> [--modules <file>] [--code <file>] [--packages <.props file>]");
-    Console.Error.WriteLine("       NotGenerator --pack <.notproject file> <output folder> [--modules <file>]");
+    Console.Error.WriteLine("usage: NotGenerator --project <.notproject file> <output .cs file> [--modules <file>] [--code <file>] [--packages <.props file>] [--from-packages]");
+    Console.Error.WriteLine("       NotGenerator --pack <.notproject file> <output folder> [--modules <file>] [--from-packages]");
     Console.Error.WriteLine("       NotGenerator <top layer> <output .cs file> <layer .yaml file>... [--ui <ui .yaml file>...] [--workflows <workflow .yaml file>...] [--rules <rule .yaml file>...] [--events <event .yaml file>...]");
     Console.Error.WriteLine("--modules: a file with the project files of the restored packages, one per line (NotModule items).");
     Console.Error.WriteLine("--code: where to write the C# files of the layers of other projects, one per line, for the build to compile.");
     Console.Error.WriteLine("--packages: the .props file with the package references the project file names; written anew when it is not up to date.");
+    Console.Error.WriteLine("--from-packages: for a release, projects referred to with an id and a version come from packages, also those with a path.");
     return 1;
 }
 
@@ -26,9 +27,10 @@ IEnumerable<string> Lines(string? file) => file == null || !File.Exists(file) ? 
 try
 {
     var modules = Lines(Option("--modules")).ToList();
+    var fromPackages = args.Contains("--from-packages");
     if (args[0] == "--pack")
     {
-        Console.WriteLine(NotPackager.Pack(args[1], args[2], modules, Framework.Unpackaged()));
+        Console.WriteLine(NotPackager.Pack(args[1], args[2], modules, fromPackages));
         return 0;
     }
 
@@ -43,7 +45,7 @@ try
             Console.Error.WriteLine($"The package references of {definition.Name} changed ({Path.GetFileName(props)} is written anew): build again, which restores them.");
             return 2;
         }
-        var project = NotProjectLoader.Resolve(args[1], modules);
+        var project = NotProjectLoader.Resolve(args[1], modules, fromPackages);
         if (Option("--code") is { } code)
             Write(code, string.Join('\n', project.ReferencedCodeFiles));
         model = project.Merge();
@@ -73,18 +75,4 @@ static void Write(string file, string text)
 {
     if (!File.Exists(file) || File.ReadAllText(file) != text)
         File.WriteAllText(file, text);
-}
-
-/// <summary>The framework this generator is part of (the folder with not.notproject above it).</summary>
-internal static class Framework
-{
-    /// <summary>Projects that are no packages yet, so packages refer to them without a package dependency: the framework.</summary>
-    // shortcut: until the framework itself comes as packages; then every reference becomes a dependency.
-    public static IReadOnlySet<Guid> Unpackaged()
-    {
-        for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir != null; dir = dir.Parent)
-            if (Path.Combine(dir.FullName, "not" + NotProjectLoader.Extension) is var file && File.Exists(file))
-                return NotProjectLoader.Parse(File.ReadAllText(file)).Id is { } id ? new HashSet<Guid> { id } : new HashSet<Guid>();
-        return new HashSet<Guid>();
-    }
 }

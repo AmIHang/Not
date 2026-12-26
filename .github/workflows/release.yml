@@ -1,0 +1,55 @@
+# Releases the framework from a release branch (release/1.2): checks that the version in not.notproject belongs to the
+# branch (1.2.x), builds and tests it, publishes its packages to GitHub Packages of the repository's owner and tags the
+# commit v<version>. The packages: the libraries NotFramework.<name>, the build package NotFramework.Build (the
+# generator and its targets) and the framework's layers as a NotModule package (id: the id of not.notproject). A version
+# released already is built and tested again, not published or tagged again.
+name: release
+on:
+  push:
+    branches: ['release/**']
+permissions:
+  contents: write
+  packages: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Version
+        id: version
+        run: |
+          # The version, without quotes or a carriage return.
+          version=$(sed -n 's/^version: *//p' not.notproject | tr -d "\"'\r")
+          line=${GITHUB_REF_NAME#release/}
+          case "$version" in
+            "$line".*) echo "version=$version" >> "$GITHUB_OUTPUT" ;;
+            *) echo "::error::version $version in not.notproject does not belong to $GITHUB_REF_NAME"; exit 1 ;;
+          esac
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - run: dotnet build NotFramework.slnx -c Release -p:Version=${{ steps.version.outputs.version }}
+      - run: dotnet test NotFramework.slnx -c Release --no-build
+      - name: Pack
+        run: |
+          version=${{ steps.version.outputs.version }}
+          for project in NotModel NotCore NotEFCore NotSchema NotSqlite NotPgSql NotWeb; do
+            dotnet pack "Core/$project" -c Release --no-build -p:Version=$version -o packages
+          done
+          dotnet build Core/NotGenerator -c Release -t:PackFrameworkBuild -p:Version=$version -p:PackageOutputPath="$PWD/packages"
+          dotnet Core/NotGenerator/bin/Release/net10.0/NotGenerator.dll --pack not.notproject packages
+      - name: Publish
+        run: >-
+          dotnet nuget push "packages/*.nupkg" --skip-duplicate
+          --source "https://nuget.pkg.github.com/${{ github.repository_owner }}/index.json" --api-key "${{ secrets.GITHUB_TOKEN }}"
+      - name: Tag
+        run: |
+          tag=v${{ steps.version.outputs.version }}
+          if git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
+            echo "$tag exists already"
+          else
+            git tag "$tag"
+            git push origin "$tag"
+          fi

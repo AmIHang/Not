@@ -93,17 +93,34 @@ public sealed class PackageTests : IDisposable
     }
 
     [Fact]
-    public void APackage_DependsOnNoPackageForWhatIsNoPackage()
+    public void APackage_NeedsWhatItBuildsOnInTheVersionItWasBuiltWith_WhenItsReferenceGivesNone()
     {
         Lib();
         var app = App($"{{ id: {LibId}, name: Lib, path: lib }}");
         File.AppendAllText(app, "version: 0.4.0\n");
 
-        var file = NotPackager.Pack(app, Path.Combine(_dir.FullName, "out"), unpackaged: new HashSet<Guid> { Guid.Parse(LibId) });
+        var file = NotPackager.Pack(app, Path.Combine(_dir.FullName, "out"));
 
         using var zip = ZipFile.OpenRead(file);
-        Assert.DoesNotContain("<dependency", Read(zip, $"{AppId}.nuspec"));
-        Assert.Equal("1.2.3", NotProjectLoader.Parse(Read(zip, "not/app.notproject")).References[0].Version);   // the version it was built with
+        Assert.Contains($"<dependency id=\"{LibId}\" version=\"[1.2.3, 1.3.0)\"", Read(zip, $"{AppId}.nuspec"));
+        Assert.Equal("1.2.3", NotProjectLoader.Parse(Read(zip, "not/app.notproject")).References[0].Version);
+    }
+
+    [Fact]
+    public void ARelease_TakesFromPackagesWhatHasAPathWhileDeveloping()
+    {
+        Lib("work");
+        var package = Lib("packages/lib/1.2.3/not");
+        var app = App($"{{ id: {LibId}, name: Lib, path: work, version: 1.2.0 }}");
+
+        Assert.Equal(Path.Combine(_dir.FullName, "work", "lib.notproject"), NotProjectLoader.Resolve(app, [package]).Layers[0].Project);
+        Assert.Equal(Path.GetFullPath(package), NotProjectLoader.Resolve(app, [package], fromPackages: true).Layers[0].Project);
+
+        var props = Path.Combine(_dir.FullName, "app.packages.props");
+        PackageReferences.Update(NotProjectLoader.Parse(File.ReadAllText(app)), props);
+        var text = File.ReadAllText(props);
+        Assert.Contains("<ItemGroup Condition=\"'$(NotFromPackages)' == 'true'\">", text);
+        Assert.True(text.IndexOf($"Include=\"{LibId}\"", StringComparison.Ordinal) > text.IndexOf("NotFromPackages", StringComparison.Ordinal));   // only for a release
     }
 
     [Fact]

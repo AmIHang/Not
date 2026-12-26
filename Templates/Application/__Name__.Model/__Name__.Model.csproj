@@ -4,14 +4,22 @@
     <TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
-    <!-- The project's layers and the framework's ones they build on. -->
+    <!-- The project's layers and those they build on. -->
     <NotProject>..\__name__.notproject</NotProject>
   </PropertyGroup>
 
-  <ItemGroup>
+  <!-- The projects it takes from packages (the build keeps the file up to date); here, so the first restore has them. -->
+  <Import Project="..\__name__.packages.props" Condition="Exists('..\__name__.packages.props')" />
+
+  <!-- The framework: from its submodule while developing, from its packages for a release (-p:NotFromPackages=true). -->
+  <ItemGroup Condition="'$(NotFromPackages)' != 'true'">
     <ProjectReference Include="__NotFromSub__\Core\NotEFCore\NotEFCore.csproj" />
   </ItemGroup>
+  <ItemGroup Condition="'$(NotFromPackages)' == 'true'">
+    <PackageReference Include="NotFramework.EFCore" Version="$(NotFrameworkVersion)" />
+    <PackageReference Include="NotFramework.Build" Version="$(NotFrameworkVersion)" PrivateAssets="all" />
+  </ItemGroup>
 
-  <Import Project="__NotFromSub__\Core\NotGenerator\build\NotGenerator.targets" />
+  <Import Project="__NotFromSub__\Core\NotGenerator\build\NotGenerator.targets" Condition="'$(NotFromPackages)' != 'true'" />
 
 </Project>

@@ -22,12 +22,11 @@ public static class NotPackager
 
     /// <summary>
     /// Packs the project into <paramref name="output"/> and gives the package's path. <paramref name="packages"/>: the
-    /// projects of restored packages, as a build gets them. <paramref name="unpackaged"/>: projects that are no packages
-    /// (yet), which the package refers to without a package dependency.
+    /// projects of restored packages, as a build gets them; <paramref name="fromPackages"/>: as a release build reads them.
     /// </summary>
-    public static string Pack(string projectFile, string output, IEnumerable<string>? packages = null, IReadOnlySet<Guid>? unpackaged = null)
+    public static string Pack(string projectFile, string output, IEnumerable<string>? packages = null, bool fromPackages = false)
     {
-        var project = NotProjectLoader.Resolve(projectFile, packages);   // fails as a build of it would
+        var project = NotProjectLoader.Resolve(projectFile, packages, fromPackages);   // fails as a build of it would
         var definition = project.Definition;
         Require(definition.Id is not null, $"Project '{definition.Name}' has no id; a package is known by it.");
         Require(NotVersion.TryParse(definition.Version, out _), $"Project '{definition.Name}' has no version (major.feature.fix); a package needs one.");
@@ -69,9 +68,8 @@ public static class NotPackager
                 ?? throw new ModelDefinitionException($"Project '{definition.Name}' builds on '{referenced.Name}', which has no version; a package needs the one it builds on.");
             var version = NotVersion.Parse(lowest, $"Project '{definition.Name}', reference '{referenced.Name}'");
             packaged.References.Add(new NotProjectReference { Id = referenced.Id, Name = referenced.Name, Version = version.ToString() });
-            if (unpackaged?.Contains(referenced.Id!.Value) != true)
-                dependencies.Add(new PackageDependency(referenced.Id!.Value.ToString(),
-                    new VersionRange(new NuGetVersion(version.ToString()), true, new NuGetVersion(version.Major, version.Feature + 1, 0), false)));
+            dependencies.Add(new PackageDependency(referenced.Id!.Value.ToString(),
+                new VersionRange(new NuGetVersion(version.ToString()), true, new NuGetVersion(version.Major, version.Feature + 1, 0), false)));
         }
         builder.DependencyGroups.Add(new PackageDependencyGroup(NuGetFramework.AnyFramework, dependencies));
 

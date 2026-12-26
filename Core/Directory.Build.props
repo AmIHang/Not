@@ -1,0 +1,16 @@
+<Project>
+  <!--
+    The framework's libraries as packages NotFramework.<name> (NotCore is NotFramework.Core): projects use them for a
+    release, their submodule's projects while developing. A release gives the version: -p:Version=1.2.3 (the one of
+    not.notproject). Symbols and source links come along, so debugging reaches the framework's code.
+  -->
+  <PropertyGroup>
+    <PackageId>NotFramework.$(MSBuildProjectName.Substring(3))</PackageId>
+    <Authors>NotFramework</Authors>
+    <Description>NotFramework: $(MSBuildProjectName.Substring(3)).</Description>
+    <RepositoryUrl>https://github.com/AmIHang/Not</RepositoryUrl>
+    <PublishRepositoryUrl>true</PublishRepositoryUrl>
+    <IncludeSymbols>true</IncludeSymbols>
+    <SymbolPackageFormat>snupkg</SymbolPackageFormat>
+  </PropertyGroup>
+</Project>

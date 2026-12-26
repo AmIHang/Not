@@ -13,9 +13,9 @@ jobs:
   release:
     runs-on: ubuntu-latest
     steps:
+      # Without submodules: a release takes the framework and modules from their packages.
       - uses: actions/checkout@v4
         with:
-          submodules: recursive
           fetch-depth: 0
       - name: Version
         id: version
@@ -30,8 +30,13 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 10.0.x
-      - run: dotnet build __Name__.slnx -c Release -p:RestoreLockedMode=true
-      - run: dotnet build __Name__.Model -c Release -t:NotPack
+      # GitHub Packages needs a sign-in to read packages, also public ones.
+      - name: Package sources
+        run: >-
+          dotnet nuget add source "__FrameworkFeed__" --name not
+          --username "${{ github.actor }}" --password "${{ secrets.GITHUB_TOKEN }}" --store-password-in-clear-text
+      - run: dotnet build __Name__.slnx -c Release -p:NotFromPackages=true
+      - run: dotnet build __Name__.Model -c Release -p:NotFromPackages=true -t:NotPack
       - name: Publish
         run: >-
           dotnet nuget push "__Name__.Model/bin/packages/*.nupkg" --skip-duplicate

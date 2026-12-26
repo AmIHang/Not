@@ -6,6 +6,8 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <RootNamespace>Not.Generator</RootNamespace>
+    <!-- Not packed as a library: PackFrameworkBuild packs it as the build package NotFramework.Build. -->
+    <IsPackable>false</IsPackable>
   </PropertyGroup>
 
   <ItemGroup>
@@ -15,5 +17,19 @@
     <!-- NuGet.Packaging brings an older one with known vulnerabilities. -->
     <PackageReference Include="System.Security.Cryptography.Pkcs" Version="10.0.16" />
   </ItemGroup>
+
+  <!--
+    dotnet build -t:PackFrameworkBuild -c Release -p:Version=1.2.3 -p:PackageOutputPath=<folder>: the generator (in
+    tools) and its targets (in build) as the package NotFramework.Build, which model projects use for a release.
+  -->
+  <Target Name="PackFrameworkBuild">
+    <PropertyGroup>
+      <NotStage>$(MSBuildProjectDirectory)\$(BaseIntermediateOutputPath)build-package\</NotStage>
+    </PropertyGroup>
+    <MSBuild Projects="$(MSBuildProjectFullPath)" Targets="Publish" Properties="Configuration=$(Configuration);PublishDir=$(NotStage)tools\" />
+    <Copy SourceFiles="build\NotGenerator.targets;package\NotFramework.Build.props;package\NotFramework.Build.targets" DestinationFolder="$(NotStage)build" />
+    <MSBuild Projects="$(MSBuildProjectFullPath)" Targets="Pack"
+             Properties="Configuration=$(Configuration);IsPackable=true;IncludeSymbols=false;NoBuild=true;NuspecFile=$(MSBuildProjectDirectory)\package\NotFramework.Build.nuspec;NuspecBasePath=$(NotStage);NuspecProperties=version=$(Version);PackageOutputPath=$(PackageOutputPath)" />
+  </Target>
 
 </Project>

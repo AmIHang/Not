@@ -8,8 +8,16 @@
 
   <ItemGroup>
     <ProjectReference Include="..\__Name__.Model\__Name__.Model.csproj" />
+  </ItemGroup>
+
+  <!-- The framework: from its submodule while developing, from its packages for a release (-p:NotFromPackages=true). -->
+  <ItemGroup Condition="'$(NotFromPackages)' != 'true'">
     <ProjectReference Include="__NotFromSub__\Core\NotWeb\NotWeb.csproj" />
     <ProjectReference Include="__NotFromSub__\Core\__DbProject__\__DbProject__.csproj" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(NotFromPackages)' == 'true'">
+    <PackageReference Include="NotFramework.Web" Version="$(NotFrameworkVersion)" />
+    <PackageReference Include="NotFramework.__DbPackage__" Version="$(NotFrameworkVersion)" />
   </ItemGroup>
 
 </Project>

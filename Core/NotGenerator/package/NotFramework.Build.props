@@ -1,0 +1,7 @@
+<Project>
+  <!-- The generator of this package; NotGenerator.targets then needs no generator project. -->
+  <PropertyGroup>
+    <NotGeneratorPath>$(MSBuildThisFileDirectory)..\tools\NotGenerator.dll</NotGeneratorPath>
+    <NotFromBuildPackage>true</NotFromBuildPackage>
+  </PropertyGroup>
+</Project>

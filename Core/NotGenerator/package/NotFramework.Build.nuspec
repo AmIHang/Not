@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The package NotFramework.Build (see the target PackFrameworkBuild in NotGenerator.csproj): the generator and its targets. -->
+<package xmlns="http://schemas.microsoft.com/packaging/2013/05/nuspec.xsd">
+  <metadata>
+    <id>NotFramework.Build</id>
+    <version>$version$</version>
+    <authors>NotFramework</authors>
+    <description>NotFramework's build: generates the model of a Not project from its .notproject and packs projects as NotModule packages.</description>
+    <developmentDependency>true</developmentDependency>
+    <repository type="git" url="https://github.com/AmIHang/Not" />
+  </metadata>
+  <files>
+    <file src="tools/**" target="" />
+    <file src="build/**" target="" />
+  </files>
+</package>

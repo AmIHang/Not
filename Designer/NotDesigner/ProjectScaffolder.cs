@@ -72,6 +72,9 @@ public static partial class ProjectScaffolder
         // The framework by its id, at least in the version the project is made with.
         var made = NotProjectLoader.Parse(File.ReadAllText(frameworkFile));
         var reference = $"{{ {(made.Id is { } id ? $"id: {id}, " : "")}name: {made.Name}, path: {framework}{(made.Version is { } v ? $", version: {v}" : "")}{origin} }}";
+        var version = NotVersion.TryParse(made.Version, out var parsed) ? parsed : new NotVersion(0, 0, 0);
+        // Where a release gets the framework's packages: GitHub Packages of the owner of its repository.
+        var owner = GitHubOwner(project.Framework.Git ?? Origin(System.IO.Path.Combine(root, framework)));
 
         // Paths to the framework from the project's sub folders; one on another drive stays absolute.
         var rooted = System.IO.Path.IsPathRooted(framework);
@@ -86,7 +89,11 @@ public static partial class ProjectScaffolder
             ["__Reference__"] = reference,
             ["__NotFromSub__"] = rooted ? framework : "../" + framework,
             ["__NotFromClient__"] = rooted ? framework : "../../" + framework,
+            ["__NotVersion__"] = version.ToString(),
+            ["__NotNextFeature__"] = new NotVersion(version.Major, version.Feature + 1, 0).ToString(),
+            ["__FrameworkFeed__"] = $"https://nuget.pkg.github.com/{owner ?? "OWNER"}/index.json",
             ["__DbProject__"] = project.Database == ProjectDatabase.Sqlite ? "NotSqlite" : "NotPgSql",
+            ["__DbPackage__"] = project.Database == ProjectDatabase.Sqlite ? "Sqlite" : "PgSql",
             ["__DbNamespace__"] = project.Database == ProjectDatabase.Sqlite ? "Not.Sqlite" : "Not.PgSql",
             ["__DbSetup__"] = (project.Database == ProjectDatabase.Sqlite ? "AddNotSQLite" : "AddNotPgSql")
                 + $"<{ns}.{project.Name}Model>(builder.Configuration.GetConnectionString(\"{project.Name}\")!)",
@@ -109,9 +116,29 @@ public static partial class ProjectScaffolder
         }
 
         var file = System.IO.Path.Combine(root, project.Name.ToLowerInvariant() + NotProjectLoader.Extension);
+        // The package references the build would write, so its first build need not write them and ask for another.
+        PackageReferences.Update(NotProjectLoader.Parse(File.ReadAllText(file)), System.IO.Path.ChangeExtension(file, ".packages.props"));
         NotProjectLoader.Resolve(file).Merge();   // what the build will do: fails here, not in the user's first build
         return file;
     }
+
+    /// <summary>The repository a folder's origin is, or null (no git, no origin).</summary>
+    private static string? Origin(string folder)
+    {
+        try
+        {
+            return Git(folder, "remote", "get-url", "origin").Trim() is { Length: > 0 } url ? url : null;
+        }
+        catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>The owner of a GitHub repository (https://github.com/owner/repo or git@github.com:owner/repo), else null.</summary>
+    private static string? GitHubOwner(string? repository)
+        => repository is null ? null
+            : System.Text.RegularExpressions.Regex.Match(repository, @"github\.com[:/]([^/]+)/") is { Success: true } m ? m.Groups[1].Value : null;
 
     /// <summary>Runs git in <paramref name="folder"/> and gives what it wrote; fails with git's own message.</summary>
     internal static string Git(string folder, params string[] args)
