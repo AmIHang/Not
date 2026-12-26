@@ -95,6 +95,7 @@ packages:
           ShortName: { edit: add, style: { title: { "": Short name, de: Kurzname } } }
           IsSystem: { edit: none, style: { title: { "": System, de: System } } }
           AllPermissions: { style: { title: { "": Every permission, de: Alle Rechte } } }
+          ProviderGroups: { gui: multiline, style: { title: { "": Groups of sign-in providers, de: Gruppen der Anmeldedienste } } }
           Permissions: { style: { title: { "": Permissions, de: Rechte }, list: ofRole, add-form: ofRole, delete-command: true } }
           Users: { style: { title: { "": Users, de: Benutzer }, list: ofRole, add-form: ofRole, edit-form: ofUser, delete-command: true } }
         lists:
@@ -106,6 +107,7 @@ packages:
               - feature: ShortName
               - feature: Description
               - feature: AllPermissions
+              - feature: ProviderGroups
               - tabs:
                   name: details
                   items:
@@ -122,11 +124,12 @@ packages:
       UserRole:
         style: { title: { "": Role of a user, de: Rolle eines Benutzers } }
         features:
+          FromProvider: { edit: none, style: { title: { "": From the sign-in provider, de: Vom Anmeldedienst } } }
           # Which tenants the assignment holds in; none: every tenant.
           Tenants: { style: { title: { "": "In tenants (none: all)", de: "In Mandanten (keine: alle)" }, list: ofUserRole, add-form: ofUserRole, delete-command: true } }
         lists:
-          ofUser: { columns: [Role] }
-          ofRole: { columns: [User] }
+          ofUser: { columns: [Role, FromProvider] }
+          ofRole: { columns: [User, FromProvider] }
         forms:
           ofUser: { items: [{ feature: Role }, { feature: Tenants }] }
           ofRole: { items: [{ feature: User }] }

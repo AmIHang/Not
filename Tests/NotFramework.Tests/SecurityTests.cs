@@ -1,10 +1,15 @@
 using System.Net;
+using System.Security.Claims;
+using System.Text.Encodings.Web;
 using System.Net.Http.Json;
 using System.Text.Json.Nodes;
+using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 using Not.Core.EF;
 using Not.Core.Persistence;
 using Not.Modules.Security;
@@ -32,8 +37,11 @@ public sealed class SecurityTests : IAsyncLifetime
             o.Users.Add(new NotSecurityUser("admin", "secret", SecurityKnown.SystemAdministrator));
             o.Users.Add(new NotSecurityUser("anna", "anna"));
             o.Users.Add(new NotSecurityUser("otto", "otto", SampleKnown.Dispatcher.ShortName!));   // a role registered later
+            o.Providers["test"] = new() { Type = "scheme", Title = "Test", CreateUsers = true };
+            o.Providers["closed"] = new() { Type = "scheme", Title = "Closed" };
         });
         builder.Services.AddKnownObjects(typeof(SampleKnown));
+        builder.Services.AddAuthentication().AddScheme<AuthenticationSchemeOptions, FakeProvider>("test", null).AddScheme<AuthenticationSchemeOptions, FakeProvider>("closed", null);
         builder.Services.AddNotUi(UiSource.FromJson(ProductUi.Json))
             .AddLookupFilter<Station>("WithRegion", stations => stations.Where(s => s.Region != null))
             .AddWorkflowStep("countContacts", c => c.Session.Query<Sample.Base.Contact>().Count());
@@ -210,6 +218,96 @@ public sealed class SecurityTests : IAsyncLifetime
         }
 
         Assert.Equal(HttpStatusCode.Unauthorized, (await Client().PostAsJsonAsync("/ui/auth/login", new { username = "anna", password = "anna" })).StatusCode);
+    }
+
+    /// <summary>Signs in with a provider (the test passes who signs in in the query) and follows to its callback.</summary>
+    private async Task<(HttpClient Client, Uri? Back)> SignInWith(string provider, string who, string returnUrl = "/#/form/x")
+    {
+        var client = Client();
+        var challenge = await client.GetAsync($"/ui/auth/external/{provider}?returnUrl={Uri.EscapeDataString(returnUrl)}&{who}");
+        Assert.Equal(HttpStatusCode.Redirect, challenge.StatusCode);
+        var done = await client.GetAsync(challenge.Headers.Location);
+        Assert.Equal(HttpStatusCode.Redirect, done.StatusCode);
+        return (client, done.Headers.Location);
+    }
+
+    [Fact]
+    public async Task Providers_SignInUsers_WithTheRolesOfTheirGroups()
+    {
+        using (var session = _app.Services.GetRequiredService<ISessionFactory>().Create())
+        {
+            SampleKnown.Dispatcher.Get(session).ProviderGroups = "dispatchers\nclosed:viewers";
+            session.Broker.Create<Role>().Set(r => (r.Name, r.ProviderGroups) = ("Closed viewer", "closed:viewers"));
+            session.Commit();
+        }
+        Assert.Equal(["Test", "Closed"], (await Get(Client(), "/ui/auth/me"))["providers"]!.AsArray().Select(p => (string?)p!["title"]));
+
+        var (eve, back) = await SignInWith("test", "sub=42&preferred_username=eve&name=Eve&groups=dispatchers&groups=viewers");
+
+        Assert.Equal("/#/form/x", back!.OriginalString);
+        var me = await Get(eve, "/ui/auth/me");
+        Assert.Equal("eve", (string?)me["user"]!["username"]);
+        Assert.Contains("stations", Commands(await Get(eve, "/ui/menu/main")));                 // the dispatchers group
+        using (var session = _app.Services.GetRequiredService<ISessionFactory>().Create())
+        {
+            var roles = session.Query<UserRole>().Where(ur => ur.User!.Username == "eve").Select(ur => new { ur.Role!.Name, ur.FromProvider }).ToList();
+            Assert.Equal([("Dispatcher", (bool?)true)], roles.Select(r => (r.Name, r.FromProvider)));   // not the closed provider's viewers
+            Assert.Single(session.Query<UserLogin>().Where(l => l.Provider == "test" && l.Subject == "42"));
+            // Given by hand: stays when the groups change.
+            var eveUser = session.Query<User>().Single(u => u.Username == "eve");
+            Assert.Equal(("Eve", true), (eveUser.Name, eveUser.IsActive));
+            session.Broker.Create<UserRole>().Set(ur => (ur.User, ur.Role) = (eveUser, session.Query<Role>().Single(r => r.Name == "Closed viewer")));
+            session.Commit();
+        }
+
+        (eve, _) = await SignInWith("test", "sub=42&preferred_username=renamed");
+
+        Assert.Equal("eve", (string?)(await Get(eve, "/ui/auth/me"))["user"]!["username"]);        // the same user
+        using (var session = _app.Services.GetRequiredService<ISessionFactory>().Create())
+            Assert.Equal(["Closed viewer"], session.Query<UserRole>().Where(ur => ur.User!.Username == "eve").Select(ur => ur.Role!.Name));
+    }
+
+    [Fact]
+    public async Task Providers_WithoutCreatingUsers_SignInOnlyTheirUsers_AndOnlyBackToThisSite()
+    {
+        var (client, back) = await SignInWith("closed", "sub=7&preferred_username=mallory");
+
+        Assert.Equal("/?signInFailed", back!.OriginalString);
+        Assert.Null((await Get(client, "/ui/auth/me"))["user"]);
+        using (var session = _app.Services.GetRequiredService<ISessionFactory>().Create())
+        {
+            Assert.Empty(session.Query<User>().Where(u => u.Username == "mallory"));
+            // Anna's sign-in with the closed provider, and an inactive user's with the test provider.
+            var anna = session.Query<User>().Single(u => u.Username == "anna");
+            session.Broker.Create<UserLogin>().Set(l => (l.User, l.Provider, l.Subject) = (anna, "closed", "8"));
+            var otto = session.Query<User>().Single(u => u.Username == "otto");
+            otto.IsActive = false;
+            session.Broker.Create<UserLogin>().Set(l => (l.User, l.Provider, l.Subject) = (otto, "test", "9"));
+            session.Commit();
+        }
+
+        (client, back) = await SignInWith("closed", "sub=8", "https://elsewhere.example/");
+        Assert.Equal("/", back!.OriginalString);
+        Assert.Equal("anna", (string?)(await Get(client, "/ui/auth/me"))["user"]!["username"]);
+        Assert.Equal("/", (await SignInWith("closed", "sub=8", "//elsewhere.example")).Back!.OriginalString);
+        Assert.Equal("/?signInFailed", (await SignInWith("test", "sub=9")).Back!.OriginalString);   // inactive
+        Assert.Equal(HttpStatusCode.NotFound, (await Client().GetAsync("/ui/auth/external/nobody")).StatusCode);
+    }
+
+    /// <summary>A sign-in provider for tests: signs in whom the query names (sub, preferred_username, name, groups).</summary>
+    private sealed class FakeProvider(IOptionsMonitor<AuthenticationSchemeOptions> options, ILoggerFactory logger, UrlEncoder encoder)
+        : AuthenticationHandler<AuthenticationSchemeOptions>(options, logger, encoder)
+    {
+        protected override Task<AuthenticateResult> HandleAuthenticateAsync() => Task.FromResult(AuthenticateResult.NoResult());
+
+        protected override async Task HandleChallengeAsync(AuthenticationProperties properties)
+        {
+            var claims = new[] { "sub", "preferred_username", "name", "groups" }
+                .SelectMany(type => Request.Query[type].Select(value => new Claim(type, value!))).ToList();
+            properties.Items[".AuthScheme"] = Scheme.Name;     // as remote providers record it
+            await Context.SignInAsync(NotSecurityExtensions.ExternalScheme, new ClaimsPrincipal(new ClaimsIdentity(claims, Scheme.Name)), properties);
+            Response.Redirect(properties.RedirectUri!);
+        }
     }
 
     /// <summary>Keeps cookies between requests, as a browser does.</summary>

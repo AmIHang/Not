@@ -26,8 +26,16 @@ builder.Services.AddNotUi(ui)
     .AddWorkflowStep("countContacts", c => c.Session.Query<Contact>().Count());
 
 // Signing in with a password, for development: admin may do everything, anna dispatches (SampleKnown).
+// Sign-in providers come from the configuration (secrets e.g. with dotnet user-secrets), each with the callback
+// /signin-<name> registered at the provider:
+//   "Not": { "Security": { "Providers": {
+//     "entra":    { "Title": "Microsoft", "Authority": "https://login.microsoftonline.com/<tenant>/v2.0", "ClientId": "...", "ClientSecret": "..." },
+//     "keycloak": { "Title": "Keycloak", "Authority": "https://<host>/realms/<realm>", "ClientId": "...", "ClientSecret": "...", "CreateUsers": true },
+//     "google":   { "Title": "Google", "Authority": "https://accounts.google.com", "ClientId": "...", "ClientSecret": "..." },
+//     "github":   { "Type": "github", "Title": "GitHub", "ClientId": "...", "ClientSecret": "...", "Scopes": [ "read:org" ] } } } }
 builder.Services.AddNotSecurity(o =>
 {
+    builder.Configuration.GetSection("Not:Security").Bind(o);
     o.PasswordLogin = true;
     o.Users.Add(new NotSecurityUser("admin", "admin", SecurityKnown.SystemAdministrator));
     o.Users.Add(new NotSecurityUser("anna", "anna", SampleKnown.Dispatcher.ShortName!));

@@ -14,7 +14,7 @@ using ISession = Not.Core.Persistence.ISession;
 namespace Not.Web;
 
 // Signing in: GET auth/me says who is signed in and how one signs in; POST auth/login (username and password),
-// POST auth/logout and POST auth/tenant (the tenant to work in). Without AddNotSecurity, me says so and nothing else exists.
+// POST auth/logout, POST auth/tenant (the tenant to work in) and GET auth/external/<provider> (sign in with a provider). Without AddNotSecurity, me says so and nothing else exists.
 public static partial class NotUi
 {
     private static void MapAuth(IEndpointRouteBuilder app, string prefix, NotSecurityOptions? security)
@@ -26,6 +26,8 @@ public static partial class NotUi
         auth.MapPost("/login", Login);
         auth.MapPost("/logout", Logout);
         auth.MapPost("/tenant", SwitchTenant);
+        auth.MapGet("/external/done", ExternalDone);
+        auth.MapGet("/external/{provider}", (string provider, string? returnUrl, NotSecurityOptions options) => External(provider, returnUrl, options, prefix));
     }
 
     /// <summary>With security, every other UI endpoint needs a signed-in user.</summary>
@@ -42,7 +44,7 @@ public static partial class NotUi
 
     private static async Task<JsonObject> MeOf(ClaimsPrincipal principal, ISession session, NotSecurityOptions options, UiRepository ui)
     {
-        var result = new JsonObject { ["security"] = true, ["passwordLogin"] = options.PasswordLogin, ["user"] = null, ["texts"] = AuthTexts(ui) };
+        var result = SignedOut(options, ui);
         if (NotSecurityExtensions.UserOidOf(principal) is not { } oid)
             return result;
         var model = new ModelAccess(session);
@@ -78,7 +80,48 @@ public static partial class NotUi
     private static async Task<IResult> Logout(HttpContext http, NotSecurityOptions options, UiRepository ui)
     {
         await http.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
-        return Results.Ok(new JsonObject { ["security"] = true, ["passwordLogin"] = options.PasswordLogin, ["user"] = null, ["texts"] = AuthTexts(ui) });
+        return Results.Ok(SignedOut(options, ui));
+    }
+
+    /// <summary>Starts signing in with a provider; it comes back to auth/external/done, which goes on to <paramref name="returnUrl"/>.</summary>
+    private static IResult External(string provider, string? returnUrl, NotSecurityOptions options, string prefix)
+    {
+        if (!options.Providers.ContainsKey(provider))
+            return Results.NotFound();
+        var done = $"{prefix}/auth/external/done?returnUrl={Uri.EscapeDataString(Local(returnUrl))}";
+        return Results.Challenge(new AuthenticationProperties { RedirectUri = done }, [options.Providers.Keys.First(k => string.Equals(k, provider, StringComparison.OrdinalIgnoreCase))]);
+    }
+
+    /// <summary>
+    /// The provider's sign-in is back (in the external cookie): signs in its user and goes on to <paramref name="returnUrl"/>,
+    /// with ?signInFailed when there is no active user for it.
+    /// </summary>
+    private static async Task<IResult> ExternalDone(string? returnUrl, HttpContext http, ISessionFactory sessions, NotSecurityOptions options)
+    {
+        if (options.Providers.Count == 0)
+            return Results.NotFound();
+        var back = Local(returnUrl);
+        var external = await http.AuthenticateAsync(NotSecurityExtensions.ExternalScheme);
+        await http.SignOutAsync(NotSecurityExtensions.ExternalScheme);
+        // The provider is the scheme that signed in, not something the request says.
+        var name = external.Properties?.Items.TryGetValue(".AuthScheme", out var scheme) == true ? scheme : null;
+        if (!external.Succeeded || name == null || !options.Providers.TryGetValue(name, out var provider))
+            return Results.Redirect(Failed(back));
+        using var session = sessions.Create();
+        if (ExternalUsers.SignIn(session, name, provider, external.Principal) is not { } user)
+            return Results.Redirect(Failed(back));
+        var principal = Principal(user.OID, Value<string>(user, "Username")!, Tenants(session, new ModelAccess(session), user.OID).FirstOrDefault()?.OID);
+        await http.SignInAsync(CookieAuthenticationDefaults.AuthenticationScheme, principal);
+        return Results.Redirect(back);
+    }
+
+    /// <summary>A path of this site, so a sign-in never sends the user elsewhere; otherwise the root.</summary>
+    private static string Local(string? url) => url is ['/', not '/' and not '\\', ..] or "/" ? url : "/";
+
+    private static string Failed(string back)
+    {
+        var path = back.Split('#')[0];
+        return path + (path.Contains('?') ? "&" : "?") + "signInFailed";
     }
 
     private sealed record TenantChoice(int Tenant);
@@ -95,7 +138,17 @@ public static partial class NotUi
         return Results.Ok(await MeOf(principal, session, options, ui));
     }
 
-    private static JsonObject AuthTexts(UiRepository ui) => new(new[] { UiMessages.Username, UiMessages.Password, UiMessages.SignIn, UiMessages.SignOut }
+    /// <summary>What me says with nobody signed in: how one signs in.</summary>
+    private static JsonObject SignedOut(NotSecurityOptions options, UiRepository ui) => new()
+    {
+        ["security"] = true,
+        ["passwordLogin"] = options.PasswordLogin,
+        ["providers"] = new JsonArray([.. options.Providers.Select(p => (JsonNode)new JsonObject { ["name"] = p.Key, ["title"] = p.Value.Title ?? p.Key })]),
+        ["user"] = null,
+        ["texts"] = AuthTexts(ui),
+    };
+
+    private static JsonObject AuthTexts(UiRepository ui) => new(new[] { UiMessages.Username, UiMessages.Password, UiMessages.SignIn, UiMessages.SignOut, UiMessages.SignInWith, UiMessages.ExternalLoginFailed }
         .Select(n => KeyValuePair.Create(char.ToLowerInvariant(n[0]) + n[1..], (JsonNode?)ui.GetMessage(n))));
 
     private static ClaimsPrincipal Principal(int user, string username, int? tenant)

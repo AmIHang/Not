@@ -26,6 +26,8 @@ packages:
           Password: { de: Passwort }
           SignIn: { de: Anmelden }
           SignOut: { de: Abmelden }
+          SignInWith: { de: "Anmelden mit {0}" }
+          ExternalLoginFailed: { de: "Die Anmeldung hat nicht geklappt: zu dieser Anmeldung gibt es keinen aktiven Benutzer." }
         menus:
           main:
             items:

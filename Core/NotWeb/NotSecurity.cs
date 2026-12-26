@@ -20,6 +20,9 @@ public sealed class NotSecurityOptions
 
     /// <summary>Users created when the server starts, if they are missing, with their password and roles (ShortNames of known roles).</summary>
     public List<NotSecurityUser> Users { get; } = [];
+
+    /// <summary>Sign-in providers by name (OpenID Connect, GitHub), e.g. bound from appsettings.</summary>
+    public Dictionary<string, NotSecurityProvider> Providers { get; } = new(StringComparer.OrdinalIgnoreCase);
 }
 
 public sealed record NotSecurityUser(string Username, string Password, params string[] Roles);
@@ -60,7 +63,7 @@ public static class SecurityKnown
     }
 }
 
-public static class NotSecurityExtensions
+public static partial class NotSecurityExtensions
 {
     internal const string TenantClaim = "not:tenant";
 
@@ -73,7 +76,7 @@ public static class NotSecurityExtensions
         var options = new NotSecurityOptions();
         configure?.Invoke(options);
         services.AddSingleton(options).AddHttpContextAccessor().AddSingleton<IAuthorizationSource, RequestAuthorization>();
-        services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme).AddCookie(cookie =>
+        var auth = services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme).AddCookie(cookie =>
         {
             cookie.Cookie.Name = "not.auth";
             cookie.Cookie.HttpOnly = true;
@@ -83,6 +86,7 @@ public static class NotSecurityExtensions
             cookie.Events.OnRedirectToLogin = c => { c.Response.StatusCode = 401; return Task.CompletedTask; };
             cookie.Events.OnRedirectToAccessDenied = c => { c.Response.StatusCode = 403; return Task.CompletedTask; };
         });
+        AddProviders(auth, options);
         services.AddKnownObjects(SecurityKnown.All);
         foreach (var user in options.Users)
             services.AddKnownObjects(UserKnowns(user));

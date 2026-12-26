@@ -36,6 +36,10 @@ public static class UiMessages
     public const string Password = "Password";
     public const string SignIn = "SignIn";
     public const string SignOut = "SignOut";
+    /// <summary>The button of a sign-in provider; {0} is its title.</summary>
+    public const string SignInWith = "SignInWith";
+    /// <summary>A sign-in with a provider gave no active user.</summary>
+    public const string ExternalLoginFailed = "ExternalLoginFailed";
 
     public static IReadOnlyDictionary<string, string> Defaults { get; } = new Dictionary<string, string>
     {
@@ -58,5 +62,7 @@ public static class UiMessages
         [Password] = "Password",
         [SignIn] = "Sign in",
         [SignOut] = "Sign out",
+        [SignInWith] = "Sign in with {0}",
+        [ExternalLoginFailed] = "Signing in did not work: there is no active user for this sign-in.",
     };
 }

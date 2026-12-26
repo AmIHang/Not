@@ -1,14 +1,25 @@
 import { useState } from 'react';
-import { Alert, Button, Center, Paper, PasswordInput, Stack, TextInput, Title } from '@mantine/core';
+import { Alert, Button, Center, Divider, Paper, PasswordInput, Stack, TextInput, Title } from '@mantine/core';
 import { api, type Me } from '../api';
 
-/** Signing in: with username and password where the server offers it (development). */
+/** A provider's sign-in came back without a user: the server says so with ?signInFailed (read once, then removed). */
+function takeSignInFailed() {
+  const url = new URL(window.location.href);
+  if (!url.searchParams.has('signInFailed'))
+    return false;
+  url.searchParams.delete('signInFailed');
+  window.history.replaceState(null, '', url);
+  return true;
+}
+
+/** Signing in: with the server's providers, and with username and password where it offers that (development). */
 export function LoginView({ me, title, onSignedIn }: { me: Me; title: string; onSignedIn: (me: Me) => void }) {
+  const texts = me.texts!;
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
-  const [problem, setProblem] = useState<string | null>(null);
+  const [problem, setProblem] = useState<string | null>(() => (takeSignInFailed() ? texts.externalLoginFailed : null));
   const [busy, setBusy] = useState(false);
-  const texts = me.texts!;
+  const providers = me.providers ?? [];
 
   const signIn = async () => {
     setBusy(true);
@@ -22,17 +33,25 @@ export function LoginView({ me, title, onSignedIn }: { me: Me; title: string; on
     }
   };
 
+  const here = window.location.pathname + window.location.search + window.location.hash;
+
   return (
     <Center h="100vh" className="not-login">
       <Paper withBorder shadow="sm" p="lg" w={340}>
         <form onSubmit={e => { e.preventDefault(); void signIn(); }}>
           <Stack>
             <Title order={3}>{title}</Title>
+            {problem && <Alert color="red">{problem}</Alert>}
+            {providers.map(p => (
+              <Button key={p.name} component="a" variant="default" href={api.externalLogin(p.name, here)}>
+                {texts.signInWith.replace('{0}', p.title)}
+              </Button>
+            ))}
+            {providers.length > 0 && me.passwordLogin && <Divider />}
             {me.passwordLogin && (
               <>
                 <TextInput label={texts.username} value={username} onChange={e => setUsername(e.currentTarget.value)} autoComplete="username" data-autofocus />
                 <PasswordInput label={texts.password} value={password} onChange={e => setPassword(e.currentTarget.value)} autoComplete="current-password" />
-                {problem && <Alert color="red">{problem}</Alert>}
                 <Button type="submit" loading={busy} disabled={!username}>{texts.signIn}</Button>
               </>
             )}

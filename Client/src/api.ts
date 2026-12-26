@@ -138,10 +138,12 @@ export type Ask =
 export interface Me {
   security: boolean;
   passwordLogin?: boolean;
+  /** Sign-in providers; signing in with one leaves the page (GET /ui/auth/external/<name>). */
+  providers?: { name: string; title: string }[];
   user?: { oid: number; username: string; name: string } | null;
   tenants?: { oid: number; name: string }[];
   tenant?: { oid: number; name: string } | null;
-  texts?: { username: string; password: string; signIn: string; signOut: string };
+  texts?: { username: string; password: string; signIn: string; signOut: string; signInWith: string; externalLoginFailed: string };
 }
 
 export type WorkflowStep =
@@ -229,6 +231,8 @@ export const api = {
   me: () => call<Me>('GET', '/auth/me'),
   login: (username: string, password: string) => call<Me>('POST', '/auth/login', { username, password }),
   logout: () => call<Me>('POST', '/auth/logout'),
+  /** Where signing in with a provider starts; it comes back to `returnUrl` (a path of this site). */
+  externalLogin: (provider: string, returnUrl: string) => `/ui/auth/external/${encodeURIComponent(provider)}?returnUrl=${encodeURIComponent(returnUrl)}`,
   /** The tenant to work in, one of me.tenants. */
   tenant: (oid: number) => call<Me>('POST', '/auth/tenant', { tenant: oid }),
 

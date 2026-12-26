@@ -53,12 +53,17 @@ classes:
       - { id: 4, name: IsSystem, type: bool }
       # Every permission, also ones added later (e.g. the system administrator).
       - { id: 5, name: AllPermissions, type: bool }
+      # Groups of sign-in providers that give users this role, one per line; "provider:group" for one provider only.
+      - { id: 6, name: ProviderGroups, type: string, maxLength: 4000 }
   - cid: 6
     name: RolePermission
     interfaces: [Not.Core.Model.IKnown]
   - cid: 7
     name: UserRole
     interfaces: [Not.Core.Model.IKnown]
+    properties:
+      # Given by a group of the sign-in provider: set again at each sign-in.
+      - { id: 1, name: FromProvider, type: bool }
   - cid: 8
     name: UserRoleTenant
 associations:
