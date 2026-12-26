@@ -25,12 +25,29 @@
       <Import Project="..\..\Core\NotGenerator\build\NotGenerator.targets" />
 
     The project also needs a reference to NotEFCore, which the generated code builds on.
+
+    With a project file, projects it takes from packages (references without a path) become package references in
+    <name>.packages.props next to it, which the generator keeps up to date and this file imports; the packages hand their
+    project files to the build (NotModule items), and the C# files of their layers are compiled with the project.
+    dotnet build -t:NotPack packs the project itself (bin\packages).
   -->
   <PropertyGroup>
     <NotGeneratorProject>$(MSBuildThisFileDirectory)..\NotGenerator.csproj</NotGeneratorProject>
     <NotGeneratedFile Condition="'$(NotProject)' != ''">$(BaseIntermediateOutputPath)Not.Model.g.cs</NotGeneratedFile>
     <NotGeneratedFile Condition="'$(NotProject)' == ''">$(BaseIntermediateOutputPath)$(NotTopLayer).Model.g.cs</NotGeneratedFile>
+    <NotProjectFile Condition="'$(NotProject)' != ''">$([System.IO.Path]::GetFullPath('$(MSBuildProjectDirectory)\$(NotProject)'))</NotProjectFile>
+    <!-- The projects the project file takes from packages, as package references; the generator keeps it up to date. -->
+    <NotPackagesProps Condition="'$(NotPackagesProps)' == '' and '$(NotProject)' != ''">$([System.IO.Path]::ChangeExtension('$(NotProjectFile)', '.packages.props'))</NotPackagesProps>
+    <!-- Where NotPack puts the project's package. -->
+    <NotPackageOutput Condition="'$(NotPackageOutput)' == ''">$(MSBuildProjectDirectory)\bin\packages\</NotPackageOutput>
+    <!--
+      packages.lock.json keeps the exact versions restored (with a hash of each package): a build with
+      -p:RestoreLockedMode=true (as in CI) fails instead of taking others; a restore without it updates the file.
+    -->
+    <RestorePackagesWithLockFile Condition="'$(RestorePackagesWithLockFile)' == '' and '$(NotProject)' != ''">true</RestorePackagesWithLockFile>
   </PropertyGroup>
+
+  <Import Project="$(NotPackagesProps)" Condition="'$(NotPackagesProps)' != '' and Exists('$(NotPackagesProps)')" />
 
   <ItemGroup>
     <!-- Builds the generator first without referencing its assembly. -->
@@ -50,10 +67,21 @@
   <!--
     With a project file the generator runs at every build: the files it reads (also those of referenced projects) are
     only known from the project file. It writes its output only when that changes, so compiling is still incremental.
+    The restored packages' projects (NotModule items, from their props) go to it in a file; the C# files of the layers
+    of other projects come back in one and are compiled with the project.
   -->
   <Target Name="NotGenerateProject" BeforeTargets="CoreCompile" DependsOnTargets="ResolveProjectReferences;NotResolveGenerator"
           Condition="'$(NotProject)' != ''">
-    <Exec Command="dotnet &quot;$(NotGeneratorPath)&quot; --project &quot;$([System.IO.Path]::GetFullPath('$(MSBuildProjectDirectory)\$(NotProject)'))&quot; &quot;$(NotGeneratedFile)&quot;" />
+    <WriteLinesToFile File="$(IntermediateOutputPath)not.modules.txt" Lines="@(NotModule->'%(FullPath)')" Overwrite="true" WriteOnlyWhenDifferent="true" />
+    <Exec Command="dotnet &quot;$(NotGeneratorPath)&quot; --project &quot;$(NotProjectFile)&quot; &quot;$(NotGeneratedFile)&quot; --modules &quot;$(IntermediateOutputPath)not.modules.txt&quot; --code &quot;$(IntermediateOutputPath)not.code.txt&quot; --packages &quot;$(NotPackagesProps)&quot;" />
+    <ReadLinesFromFile File="$(IntermediateOutputPath)not.code.txt">
+      <Output TaskParameter="Lines" ItemName="Compile" />
+    </ReadLinesFromFile>
+  </Target>
+
+  <!-- dotnet build -t:NotPack: the project as a NotModule package in $(NotPackageOutput), for other projects to build on. -->
+  <Target Name="NotPack" DependsOnTargets="Build" Condition="'$(NotProject)' != ''">
+    <Exec Command="dotnet &quot;$(NotGeneratorPath)&quot; --pack &quot;$(NotProjectFile)&quot; &quot;$(NotPackageOutput.TrimEnd('\'))&quot; --modules &quot;$(IntermediateOutputPath)not.modules.txt&quot;" />
   </Target>
 
   <Target Name="NotGenerateModel" BeforeTargets="CoreCompile" DependsOnTargets="ResolveProjectReferences;NotResolveGenerator"

@@ -13,7 +13,8 @@ export interface LayerSummary {
   /** Classes of lower layers this layer adds properties to. */
   extends: string[];
 }
-export interface ReferenceSummary { name: string; path: string; git: string | null; branch: string | null }
+/** path null: from its package. */
+export interface ReferenceSummary { name: string; version: string | null; path: string | null; git: string | null; branch: string | null }
 export interface ProjectSummary { name: string; kind: ProjectKind; version: string | null; path: string; top: string; references: ReferenceSummary[]; layers: LayerSummary[] }
 
 /** An application is hosted; a module only gives layers to other projects. */

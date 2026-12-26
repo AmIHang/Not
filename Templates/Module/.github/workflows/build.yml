@@ -15,4 +15,5 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 10.0.x
-      - run: dotnet build __Name__.slnx
+      # Exactly the package versions of the lock files (packages.lock.json); an update changes them on purpose.
+      - run: dotnet build __Name__.slnx -p:RestoreLockedMode=true

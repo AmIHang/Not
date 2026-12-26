@@ -1,3 +1,4 @@
+using Microsoft.Extensions.FileSystemGlobbing;
 using YamlDotNet.Serialization;
 using YamlDotNet.Serialization.NamingConventions;
 
@@ -35,13 +36,15 @@ public class NotProjectDefinition
 }
 
 /// <summary>
-/// Another project, in <see cref="Path"/>: its .notproject file, or a folder with only that one (a repository may hold several
-/// projects, e.g. modules, each referred to by its file). With <see cref="Git"/> the folder is (in) a git
-/// submodule of that repository on <see cref="Branch"/>, e.g. a release branch; without, a folder that is there.
+/// Another project. From a package (no <see cref="Path"/>): the restored package of id <see cref="Id"/> (see
+/// NotGenerator --pack). From a folder: <see cref="Path"/> is its .notproject file, or a folder with only that one (a
+/// repository may hold several projects, e.g. modules, each referred to by its file); with <see cref="Git"/> the folder
+/// is (in) a git submodule of that repository on <see cref="Branch"/>, e.g. a release branch. A project's .user file
+/// may put a folder in place of any of them while developing (see <see cref="NotProjectOverrides"/>).
 /// </summary>
 public class NotProjectReference
 {
-    /// <summary>The id of the project referred to; the project in <see cref="Path"/> must have it.</summary>
+    /// <summary>The id of the project referred to; the project found must have it. A package is found by it alone.</summary>
     public Guid? Id { get; set; }
     /// <summary>The project's name, for people reading the file; without an id, also what it is known by.</summary>
     public string Name { get; set; } = "";
@@ -51,7 +54,8 @@ public class NotProjectReference
     /// of them. Without, any version.
     /// </summary>
     public string? Version { get; set; }
-    public string Path { get; set; } = "";
+    /// <summary>Where the project is; none: from its package.</summary>
+    public string? Path { get; set; }
     public string? Git { get; set; }
     public string? Branch { get; set; }
 }
@@ -64,6 +68,27 @@ public class NotProjectLayer
     public List<string> Workflows { get; set; } = [];
     public List<string> Rules { get; set; } = [];
     public List<string> Events { get; set; } = [];
+    /// <summary>
+    /// C# files of the layer, e.g. Logic/**/*.cs with partial classes of its model classes: they are compiled into the
+    /// model assembly of every project that builds on the layer (wildcards * and ** allowed).
+    /// </summary>
+    public List<string> Code { get; set; } = [];
+}
+
+/// <summary>
+/// A project's .user file (shop.notproject.user, not checked in): projects to take from a folder instead of from where
+/// the project file says, e.g. a module one works on while an application uses it.
+/// </summary>
+public class NotProjectOverrides
+{
+    public List<NotProjectOverride> Overrides { get; set; } = [];
+}
+
+/// <summary>The project <see cref="Id"/> is in <see cref="Path"/> (relative to the .user file).</summary>
+public class NotProjectOverride
+{
+    public Guid Id { get; set; }
+    public string Path { get; set; } = "";
 }
 
 /// <summary>A layer of a project or of a project it refers to, with full paths and its model.</summary>
@@ -73,18 +98,23 @@ public sealed record ResolvedLayer(string Name, string Project, bool Own, IReadO
 /// A project with everything it builds on: its top layer and every layer the top layer depends on, in dependency order
 /// (the lowest first), so files of a later layer overlay those of an earlier one.
 /// </summary>
-public sealed class ResolvedProject(string path, NotProjectDefinition definition, string top, IReadOnlyList<ResolvedLayer> layers)
+public sealed class ResolvedProject(string path, NotProjectDefinition definition, string top, IReadOnlyList<ResolvedLayer> layers,
+    IReadOnlyDictionary<string, string> projects)
 {
     public string Path { get; } = path;
     public NotProjectDefinition Definition { get; } = definition;
     public string Top { get; } = top;
     public IReadOnlyList<ResolvedLayer> Layers { get; } = layers;
+    /// <summary>The project file of every project read, by identity (id, else name): this one and those it builds on.</summary>
+    public IReadOnlyDictionary<string, string> Projects { get; } = projects;
 
     public IEnumerable<string> ModelFiles => Layers.SelectMany(l => l.Files.Model);
     public IEnumerable<string> UiFiles => Layers.SelectMany(l => l.Files.Ui);
     public IEnumerable<string> WorkflowFiles => Layers.SelectMany(l => l.Files.Workflows);
     public IEnumerable<string> RuleFiles => Layers.SelectMany(l => l.Files.Rules);
     public IEnumerable<string> EventFiles => Layers.SelectMany(l => l.Files.Events);
+    /// <summary>The C# files of the layers of other projects; the project's own are compiled by its own model project.</summary>
+    public IEnumerable<string> ReferencedCodeFiles => Layers.Where(l => !l.Own).SelectMany(l => l.Files.Code);
 
     /// <summary>The merged model with its UI: every layer, then UI, workflow, rule and event files in layer order.</summary>
     public MergedModel Merge() => ModelMerger.Merge(Layers.SelectMany(l => l.Definitions), Top,
@@ -97,6 +127,12 @@ public static class NotProjectLoader
     public const string Extension = ".notproject";
 
     private static readonly IDeserializer Deserializer = new DeserializerBuilder().WithNamingConvention(CamelCaseNamingConvention.Instance).Build();
+
+    private static readonly ISerializer Serializer = new SerializerBuilder().WithNamingConvention(CamelCaseNamingConvention.Instance)
+        .ConfigureDefaultValuesHandling(DefaultValuesHandling.OmitNull | DefaultValuesHandling.OmitEmptyCollections).Build();
+
+    /// <summary>A project file's text for the project, e.g. the one a package holds (comments of the original are not kept).</summary>
+    public static string Write(NotProjectDefinition project) => Serializer.Serialize(project);
 
     public static NotProjectDefinition Parse(string yaml)
     {
@@ -121,14 +157,17 @@ public static class NotProjectLoader
                 : $"'{folder}' holds several projects ({string.Join(", ", files.Select(System.IO.Path.GetFileName))}); name the project file.");
     }
 
-    /// <summary>Reads the project and the projects it refers to, and orders the layers its top layer needs.</summary>
-    public static ResolvedProject Resolve(string path)
+    /// <summary>
+    /// Reads the project and the projects it refers to, and orders the layers its top layer needs. <paramref name="packages"/>:
+    /// the project files of the restored packages (NotModule items), where references without a path are found.
+    /// </summary>
+    public static ResolvedProject Resolve(string path, IEnumerable<string>? packages = null)
     {
         path = System.IO.Path.GetFullPath(path);
         var definition = Parse(File.ReadAllText(path));
         Require(definition.Layers.Count > 0, $"Project '{path}' has no layers.");
         var all = new Dictionary<string, ResolvedLayer>();
-        Collect(path, definition, own: true, all, []);
+        var projects = Collect(path, definition, all, Packages(packages ?? []), Overrides(path));
         var top = Layer(path, definition.Layers[^1], own: true).Name;
 
         var order = new List<ResolvedLayer>();
@@ -143,44 +182,92 @@ public static class NotProjectLoader
             order.Add(layer);
         }
         Add(top, []);
-        return new ResolvedProject(path, definition, top, order);
+        return new ResolvedProject(path, definition, top, order, projects);
+    }
+
+    /// <summary>The restored packages' projects by id; a package's project always has one.</summary>
+    private static Dictionary<Guid, string> Packages(IEnumerable<string> files)
+    {
+        var packages = new Dictionary<Guid, string>();
+        foreach (var file in files.Select(System.IO.Path.GetFullPath).Distinct(StringComparer.OrdinalIgnoreCase))
+        {
+            var project = Parse(File.ReadAllText(file));
+            Require(project.Id is { } id && packages.TryAdd(id, file),
+                project.Id == null ? $"The package project '{file}' has no id." : $"Two packages hold project '{project.Name}' ({project.Id}): '{packages.GetValueOrDefault(project.Id.Value)}' and '{file}'.");
+        }
+        return packages;
+    }
+
+    /// <summary>The folders the project's .user file puts in place of projects, by id (full paths).</summary>
+    private static Dictionary<Guid, string> Overrides(string project)
+    {
+        var file = project + ".user";
+        if (!File.Exists(file))
+            return [];
+        var overrides = Deserializer.Deserialize<NotProjectOverrides?>(File.ReadAllText(file)) ?? new NotProjectOverrides();
+        return overrides.Overrides.ToDictionary(o => o.Id,
+            o => System.IO.Path.GetFullPath(System.IO.Path.Combine(System.IO.Path.GetDirectoryName(file)!, o.Path)));
     }
 
     /// <summary>
     /// The layers of the project and of every project it refers to, also through others. A project is known by its id
     /// (else its name): one that several refer to (an application and its modules all refer to the framework) is read
-    /// once, from the nearest reference (the project's own references first, then theirs), so the project decides which copy.
+    /// once, from the nearest reference (the project's own references first, then theirs), so the project decides which
+    /// copy. A reference is found in the .user file's folder for its id, else in its path, else among the packages.
     /// </summary>
-    private static void Collect(string path, NotProjectDefinition definition, bool own, Dictionary<string, ResolvedLayer> all, HashSet<string> seen)
+    private static Dictionary<string, string> Collect(string path, NotProjectDefinition definition, Dictionary<string, ResolvedLayer> all,
+        Dictionary<Guid, string> packages, Dictionary<Guid, string> overrides)
     {
-        var queue = new Queue<(string Path, NotProjectDefinition Definition, bool Own)>([(path, definition, own)]);
+        var queue = new Queue<(string Path, NotProjectDefinition Definition, bool Own)>([(path, definition, true)]);
         var chosen = new Dictionary<string, (string Path, NotProjectDefinition Definition)> { [definition.Identity] = (path, definition) };
         var needed = new List<(string By, string Identity, string Name, NotVersion Version)>();
-        seen.Add(definition.Identity);
         while (queue.TryDequeue(out var project))
         {
             foreach (var layer in project.Definition.Layers.Select(l => Layer(project.Path, l, project.Own)))
                 Require(all.TryAdd(layer.Name, layer), $"Layer '{layer.Name}' is in project '{layer.Project}' and in '{all.GetValueOrDefault(layer.Name)?.Project}'.");
             foreach (var reference in project.Definition.References)
             {
-                var file = FileIn(System.IO.Path.GetFullPath(System.IO.Path.Combine(System.IO.Path.GetDirectoryName(project.Path)!, reference.Path)));
-                var referenced = Parse(File.ReadAllText(file));
-                if (reference.Id != null)
-                    Require(referenced.Id == reference.Id, $"Project '{project.Definition.Name}' refers to '{reference.Name}' ({reference.Id}) in '{reference.Path}', "
-                        + $"but the project there is '{referenced.Name}' ({referenced.Id?.ToString() ?? "no id"}).");
+                string file;
+                NotProjectDefinition referenced;
+                // A project read already (from a nearer reference) is the one; it need not be where this reference says.
+                if (reference.Id is { } known && chosen.TryGetValue(known.ToString(), out var read))
+                    (file, referenced) = read;
                 else
-                    Require(reference.Name == "" || reference.Name == referenced.Name,
-                        $"Project '{project.Definition.Name}' refers to '{reference.Name}' in '{reference.Path}', but the project there is '{referenced.Name}'.");
+                {
+                    (file, var where) = Locate(project.Path, project.Definition, reference, packages, overrides);
+                    referenced = Parse(File.ReadAllText(file));
+                    if (reference.Id != null)
+                        Require(referenced.Id == reference.Id, $"Project '{project.Definition.Name}' refers to '{reference.Name}' ({reference.Id}) in '{where}', "
+                            + $"but the project there is '{referenced.Name}' ({referenced.Id?.ToString() ?? "no id"}).");
+                    else
+                        Require(reference.Name == "" || reference.Name == referenced.Name,
+                            $"Project '{project.Definition.Name}' refers to '{reference.Name}' in '{where}', but the project there is '{referenced.Name}'.");
+                }
                 if (reference.Version != null)
                     needed.Add((project.Definition.Name, referenced.Identity, referenced.Name,
                         NotVersion.Parse(reference.Version, $"Project '{project.Definition.Name}', reference '{reference.Name}'")));
-                if (!seen.Add(referenced.Identity))
+                if (!chosen.TryAdd(referenced.Identity, (file, referenced)))
                     continue;
-                chosen[referenced.Identity] = (file, referenced);
                 queue.Enqueue((file, referenced, false));
             }
         }
         CheckVersions(chosen, needed);
+        return chosen.ToDictionary(c => c.Key, c => c.Value.Path);
+    }
+
+    /// <summary>The project file a reference means, and where it was found (for messages).</summary>
+    private static (string File, string Where) Locate(string from, NotProjectDefinition by, NotProjectReference reference,
+        Dictionary<Guid, string> packages, Dictionary<Guid, string> overrides)
+    {
+        if (reference.Id is { } id && overrides.TryGetValue(id, out var local))
+            return (FileIn(local), local);
+        if (reference.Path is { Length: > 0 } relative)
+            return (FileIn(System.IO.Path.GetFullPath(System.IO.Path.Combine(System.IO.Path.GetDirectoryName(from)!, relative))), relative);
+        Require(reference.Id != null, $"Project '{by.Name}' refers to '{reference.Name}' with neither a path nor an id (a package needs its id).");
+        Require(packages.TryGetValue(reference.Id!.Value, out var package),
+            $"Project '{by.Name}' needs '{reference.Name}' ({reference.Id}), which is no restored package: restore the packages (dotnet restore), "
+            + "or give a path to it.");
+        return (package!, $"package {reference.Id}");
     }
 
     /// <summary>
@@ -212,12 +299,23 @@ public static class NotProjectLoader
         var files = new NotProjectLayer
         {
             Model = Full(layer.Model), Ui = Full(layer.Ui), Workflows = Full(layer.Workflows), Rules = Full(layer.Rules), Events = Full(layer.Events),
+            Code = Code(folder, layer.Code),
         };
         Require(files.Model.Count > 0, $"Project '{project}': a layer has no model file.");
         var definitions = files.Model.Select(LayerLoader.Load).ToList();
         var names = definitions.Select(d => d.Name).Distinct().ToList();
         Require(names.Count == 1 && names[0] != "", $"Project '{project}': the model files of a layer must name the same layer ({string.Join(", ", names)}).");
         return new ResolvedLayer(names[0], project, own, definitions, files);
+    }
+
+    /// <summary>The C# files of a layer: its patterns (with * and **) relative to the project's folder, in a fixed order.</summary>
+    private static List<string> Code(string folder, List<string> patterns)
+    {
+        if (patterns.Count == 0)
+            return [];
+        var matcher = new Matcher(StringComparison.OrdinalIgnoreCase);
+        matcher.AddIncludePatterns(patterns);
+        return [.. matcher.GetResultsInFullPath(folder).Order(StringComparer.Ordinal)];
     }
 
     private static void Require(bool condition, string message)

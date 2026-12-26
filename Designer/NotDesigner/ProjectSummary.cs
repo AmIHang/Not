@@ -14,7 +14,7 @@ public sealed record ProjectSummary(string Name, string Kind, string? Version, s
         var folder = System.IO.Path.GetDirectoryName(project.Path)!;
         string Relative(string f) => System.IO.Path.GetRelativePath(folder, f).Replace('\\', '/');
         return new ProjectSummary(project.Definition.Name, project.Definition.Kind!, project.Definition.Version, project.Path, project.Top,
-            [.. project.Definition.References.Select(r => new ReferenceSummary(r.Name, r.Path, r.Git, r.Branch))],
+            [.. project.Definition.References.Select(r => new ReferenceSummary(r.Name, r.Version, r.Path, r.Git, r.Branch))],
             [.. project.Layers.Select(l => new LayerSummary(l.Name, l.Definitions.Select(d => d.Namespace).FirstOrDefault(n => n != "") ?? "", l.Own,
                 [.. l.Files.Model.Concat(l.Files.Ui).Concat(l.Files.Workflows).Concat(l.Files.Rules).Concat(l.Files.Events).Select(Relative)],
                 [.. l.Definitions.SelectMany(d => d.DependsOn).Distinct()],
@@ -23,7 +23,8 @@ public sealed record ProjectSummary(string Name, string Kind, string? Version, s
     }
 }
 
-public sealed record ReferenceSummary(string Name, string Path, string? Git, string? Branch);
+/// <summary>A project this one builds on; <see cref="Path"/> null: from its package, in <see cref="Version"/> or a later fix.</summary>
+public sealed record ReferenceSummary(string Name, string? Version, string? Path, string? Git, string? Branch);
 
 /// <summary>A layer; <see cref="Extends"/>: classes of lower layers it adds properties to.</summary>
 public sealed record LayerSummary(string Name, string Namespace, bool Own, IReadOnlyList<string> Files, IReadOnlyList<string> DependsOn,

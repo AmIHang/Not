@@ -10,6 +10,10 @@
 
   <ItemGroup>
     <ProjectReference Include="..\NotSchema\NotSchema.csproj" />
+    <!-- Writes the packages of Not projects (NotPackager). -->
+    <PackageReference Include="NuGet.Packaging" Version="8.0.1" />
+    <!-- NuGet.Packaging brings an older one with known vulnerabilities. -->
+    <PackageReference Include="System.Security.Cryptography.Pkcs" Version="10.0.16" />
   </ItemGroup>
 
 </Project>

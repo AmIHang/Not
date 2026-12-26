@@ -1,12 +1,14 @@
 # Releases __Name__ from a release branch (release/1.2): checks that its version in __name__.notproject belongs to the
-# branch (1.2.x), builds it and tags the commit v<version>; a version tagged already is built again, not tagged again.
-# Publishing it as a package follows once the framework packs projects.
+# branch (1.2.x), builds it, publishes its package (a NotModule, for projects that build on it) to GitHub Packages of
+# the repository's owner and tags the commit v<version>. A version released already is built again, not published
+# or tagged again.
 name: release
 on:
   push:
     branches: ['release/**']
 permissions:
   contents: write
+  packages: write
 jobs:
   release:
     runs-on: ubuntu-latest
@@ -28,7 +30,12 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 10.0.x
-      - run: dotnet build __Name__.slnx -c Release
+      - run: dotnet build __Name__.slnx -c Release -p:RestoreLockedMode=true
+      - run: dotnet build __Name__.Model -c Release -t:NotPack
+      - name: Publish
+        run: >-
+          dotnet nuget push "__Name__.Model/bin/packages/*.nupkg" --skip-duplicate
+          --source "https://nuget.pkg.github.com/${{ github.repository_owner }}/index.json" --api-key "${{ secrets.GITHUB_TOKEN }}"
       - name: Tag
         run: |
           tag=v${{ steps.version.outputs.version }}

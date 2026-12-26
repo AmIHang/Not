@@ -1,3 +1,5 @@
 bin/
 obj/
 .vs/
+# A developer's own folders for projects this one builds on (see NotProjectOverrides).
+*.notproject.user

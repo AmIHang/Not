@@ -424,3 +424,6 @@ Samples/NotFramework.Sample.Web/wwwroot/
 
 # The designer's client build
 Designer/NotDesigner/wwwroot/
+
+# A developer's own folders for projects one builds on (see NotProjectOverrides)
+*.notproject.user

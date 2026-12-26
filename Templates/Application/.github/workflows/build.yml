@@ -18,7 +18,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: dotnet build __Name__.slnx
+      # Exactly the package versions of the lock files (packages.lock.json); an update changes them on purpose.
+      - run: dotnet build __Name__.slnx -p:RestoreLockedMode=true
       - name: Client
         working-directory: __Name__.Web/ClientApp
         run: |

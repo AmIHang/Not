@@ -255,9 +255,13 @@ function ProjectView({ project, log }: { project: ProjectSummary; log: string[] 
             <Table.Tbody>
               {project.references.map(r => (
                 <Table.Tr key={r.name}>
-                  <Table.Td>{r.name}</Table.Td>
-                  <Table.Td className="designer-files">{r.path}</Table.Td>
-                  <Table.Td>{r.git ? <Text size="sm">{r.git}{r.branch && <Badge ml="xs" variant="light">{r.branch}</Badge>}</Text> : <Text size="sm" c="dimmed">folder</Text>}</Table.Td>
+                  <Table.Td>{r.name}{r.version && <Badge ml="xs" variant="light" tt="none">{r.version}</Badge>}</Table.Td>
+                  <Table.Td className="designer-files">{r.path ?? ''}</Table.Td>
+                  <Table.Td>
+                    {!r.path ? <Text size="sm" c="dimmed">package</Text>
+                      : r.git ? <Text size="sm">{r.git}{r.branch && <Badge ml="xs" variant="light">{r.branch}</Badge>}</Text>
+                      : <Text size="sm" c="dimmed">folder</Text>}
+                  </Table.Td>
                 </Table.Tr>
               ))}
             </Table.Tbody>
