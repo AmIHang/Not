@@ -1,8 +1,9 @@
 # Releases the framework from a release branch (release/1.2): checks that the version in not.notproject belongs to the
 # branch (1.2.x), builds and tests it, publishes its packages to GitHub Packages of the repository's owner and tags the
 # commit v<version>. The packages: the libraries NotFramework.<name>, the build package NotFramework.Build (the
-# generator and its targets) and the framework's layers as a NotModule package (id: the id of not.notproject). A version
-# released already is built and tested again, not published or tagged again.
+# generator and its targets), the framework's layers as a NotModule package (id: the id of not.notproject) and the
+# client as the npm package @<owner>/not-ui. A version released already is built and tested again, not published or
+# tagged again.
 name: release
 on:
   push:
@@ -44,6 +45,27 @@ jobs:
         run: >-
           dotnet nuget push "packages/*.nupkg" --skip-duplicate
           --source "https://nuget.pkg.github.com/${{ github.repository_owner }}/index.json" --api-key "${{ secrets.GITHUB_TOKEN }}"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      # The client @not/ui as the npm package @<owner>/not-ui (the host takes npm packages only under the owner's name);
+      # projects use it as @not/ui, an alias, so their imports stay the same.
+      - name: Publish the client
+        working-directory: Client
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          owner=$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
+          version=${{ steps.version.outputs.version }}
+          echo "@$owner:registry=https://npm.pkg.github.com" > .npmrc
+          echo '//npm.pkg.github.com/:_authToken=${NODE_AUTH_TOKEN}' >> .npmrc
+          npm pkg set name="@$owner/not-ui" version="$version" repository.url="https://github.com/${{ github.repository }}"
+          npm pkg delete private
+          if npm view "@$owner/not-ui@$version" version >/dev/null 2>&1; then
+            echo "@$owner/not-ui $version exists already"
+          else
+            npm publish
+          fi
       - name: Tag
         run: |
           tag=v${{ steps.version.outputs.version }}

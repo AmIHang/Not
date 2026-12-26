@@ -36,6 +36,23 @@ jobs:
           dotnet nuget add source "__FrameworkFeed__" --name not
           --username "${{ github.actor }}" --password "${{ secrets.GITHUB_TOKEN }}" --store-password-in-clear-text
       - run: dotnet build __Name__.slnx -c Release -p:NotFromPackages=true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      # The client of the framework's release: @not/ui from the npm package __NpmScope__/not-ui (an alias, so the
+      # imports stay the same), in the framework version of Directory.Build.props or a later fix of it.
+      - name: Client
+        working-directory: __Name__.Web/ClientApp
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          version=$(dotnet msbuild ../__Name__.Web.csproj -getProperty:NotFrameworkVersion | sed 's/^\[\([^,]*\),.*/\1/')
+          registry="__NpmRegistry__"
+          echo "__NpmScope__:registry=$registry" > .npmrc
+          echo "//${registry#https://}/:_authToken=\${NODE_AUTH_TOKEN}" >> .npmrc
+          npm pkg set "dependencies.@not/ui=npm:__NpmScope__/not-ui@~$version"
+          npm install
+          npm run build
       - run: dotnet build __Name__.Model -c Release -p:NotFromPackages=true -t:NotPack
       - name: Publish
         run: >-

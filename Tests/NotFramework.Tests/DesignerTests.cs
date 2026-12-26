@@ -42,6 +42,7 @@ public sealed class DesignerTests : IDisposable
         Assert.Contains("AddNotSQLite<Acme.Shop.ShopModel>", texts["Shop.Web/Program.cs"]);
         Assert.Contains("dotnet build Shop.slnx", texts[".github/workflows/build.yml"]);
         Assert.Contains("-p:NotFromPackages=true", texts[".github/workflows/release.yml"]);
+        Assert.Contains("/not-ui@~$version", texts[".github/workflows/release.yml"]);   // the client from its npm package
         Assert.Contains("<PackageReference Include=\"NotFramework.Sqlite\"", texts["Shop.Web/Shop.Web.csproj"]);
         Assert.Contains("<NotPackagesImported>true</NotPackagesImported>", texts["shop.packages.props"]);   // written already, no second build
         Assert.Contains("shop.notproject does not belong to", texts[".github/workflows/release.yml"]);
@@ -153,6 +154,21 @@ public sealed class DesignerTests : IDisposable
         Assert.Equal("module", summary.Kind);
         Assert.Equal(["System", "Contacts"], summary.Layers.Select(l => l.Name));   // a module builds on System only
     }
+
+    [Theory]
+    [InlineData("https://github.com/AmIHang/Not.git", "AmIHang")]
+    [InlineData("git@github.com:Acme/modules.git", "Acme")]
+    public void PackageHost_OfAGitHubRepository_IsItsOwnersPackages(string repository, string owner)
+    {
+        var host = PackageHost.Of(repository)!;
+
+        Assert.Equal((owner, $"https://nuget.pkg.github.com/{owner}/index.json", "https://npm.pkg.github.com", "@" + owner.ToLowerInvariant()),
+            (host.Owner, host.NuGetFeed, host.NpmRegistry, host.NpmScope));
+    }
+
+    [Fact]
+    public void PackageHost_OfAnotherHost_IsNotKnownYet()
+        => Assert.Null(PackageHost.Of("https://gitea.example.com/acme/not.git"));
 
     [Theory]
     [InlineData("shop", null, "starts with a capital letter")]
