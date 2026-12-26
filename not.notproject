@@ -1,0 +1,12 @@
+# The framework as a Not project: the layers every application builds on. Projects refer to this folder (a git
+# submodule on a release branch, or a folder next to them) and name these layers in dependsOn.
+id: 9f5b1f3d-4da9-4861-a6e8-c9c9e23e85b2
+name: Not
+kind: module
+version: 0.1.0
+layers:
+  - model: [Core/Modules/System/system.yaml]
+    ui: [Core/Modules/System/system.ui.yaml]
+  - model: [Core/Modules/Security/security.yaml]
+    ui: [Core/Modules/Security/security.ui.yaml]
+    rules: [Core/Modules/Security/security.rules.yaml]

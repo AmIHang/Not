@@ -1,0 +1,54 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <!--
+    The designer: a web app to create and open Not projects; for now it runs on this machine (it writes project files
+    and runs git). Its client (ClientApp, React and Mantine like @not/ui) builds into wwwroot: npm install, then
+    npm run build. New projects come from the templates of the framework version they are made for (Templates/Project).
+  -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>Not.Designer</RootNamespace>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\Core\NotSchema\NotSchema.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Remove="ClientApp\**" />
+    <Content Remove="ClientApp\**" />
+    <None Remove="ClientApp\**" />
+  </ItemGroup>
+
+  <!--
+    The framework version the designer belongs to (it goes with the framework): from the branch it is built from,
+    release/1.2 is 1.2, any other branch its name and commit, e.g. main (a0bc4cd). A build may give it: -p:NotVersion=1.2.
+  -->
+  <Target Name="NotVersion" BeforeTargets="GetAssemblyAttributes" Condition="'$(NotVersion)' == ''">
+    <Exec Command="git rev-parse --abbrev-ref HEAD" ConsoleToMSBuild="true" StandardOutputImportance="low" IgnoreExitCode="true" ContinueOnError="true">
+      <Output TaskParameter="ConsoleOutput" PropertyName="NotBranch" />
+    </Exec>
+    <Exec Command="git rev-parse --short HEAD" ConsoleToMSBuild="true" StandardOutputImportance="low" IgnoreExitCode="true" ContinueOnError="true">
+      <Output TaskParameter="ConsoleOutput" PropertyName="NotCommit" />
+    </Exec>
+    <PropertyGroup>
+      <NotVersion Condition="$(NotBranch.StartsWith('release/'))">$(NotBranch.Substring(8))</NotVersion>
+      <NotVersion Condition="'$(NotVersion)' == '' and '$(NotBranch)' != '' and '$(NotBranch)' != 'HEAD'">$(NotBranch) ($(NotCommit))</NotVersion>
+      <NotVersion Condition="'$(NotVersion)' == '' and '$(NotCommit)' != ''">$(NotCommit)</NotVersion>
+      <NotVersion Condition="'$(NotVersion)' == ''">unknown</NotVersion>
+    </PropertyGroup>
+  </Target>
+
+  <Target Name="NotVersionAttribute" AfterTargets="NotVersion" BeforeTargets="GetAssemblyAttributes">
+    <ItemGroup>
+      <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute">
+        <_Parameter1>NotVersion</_Parameter1>
+        <_Parameter2>$(NotVersion)</_Parameter2>
+      </AssemblyAttribute>
+    </ItemGroup>
+  </Target>
+
+</Project>

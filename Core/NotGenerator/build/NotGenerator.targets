@@ -1,6 +1,13 @@
 <Project>
   <!--
-    Generates a layer's model source from YAML before compiling. In the layer's model project:
+    Generates a project's model source from YAML before compiling. In the model project, either the project file
+    (which names the layers and the projects they build on, see NotProjectDefinition):
+
+      <PropertyGroup>
+        <NotProject>shop.notproject</NotProject>
+      </PropertyGroup>
+
+    or the files themselves:
 
       <PropertyGroup>
         <NotTopLayer>Product</NotTopLayer>
@@ -12,29 +19,45 @@
         <NotRules Include="product.rules.yaml" />                  rule files in load order, after the workflow files
         <NotEvents Include="product.events.yaml" />                event files in load order, after the rule files
       </ItemGroup>
+
+    and then:
+
       <Import Project="..\..\Core\NotGenerator\build\NotGenerator.targets" />
 
     The project also needs a reference to NotEFCore, which the generated code builds on.
   -->
   <PropertyGroup>
     <NotGeneratorProject>$(MSBuildThisFileDirectory)..\NotGenerator.csproj</NotGeneratorProject>
-    <NotGeneratedFile>$(BaseIntermediateOutputPath)$(NotTopLayer).Model.g.cs</NotGeneratedFile>
+    <NotGeneratedFile Condition="'$(NotProject)' != ''">$(BaseIntermediateOutputPath)Not.Model.g.cs</NotGeneratedFile>
+    <NotGeneratedFile Condition="'$(NotProject)' == ''">$(BaseIntermediateOutputPath)$(NotTopLayer).Model.g.cs</NotGeneratedFile>
   </PropertyGroup>
 
   <ItemGroup>
     <!-- Builds the generator first without referencing its assembly. -->
     <ProjectReference Include="$(NotGeneratorProject)" ReferenceOutputAssembly="false" />
     <Compile Include="$(NotGeneratedFile)" />
+    <!-- Shown in the IDE; the generator finds the files through the project file. -->
+    <None Include="$(NotProject)" Condition="'$(NotProject)' != ''" />
   </ItemGroup>
 
   <Target Name="NotResolveGenerator">
-    <Error Condition="'$(NotTopLayer)' == ''" Text="Set NotTopLayer to the name of this project's layer." />
+    <Error Condition="'$(NotProject)' == '' and '$(NotTopLayer)' == ''" Text="Set NotProject to the .notproject file, or NotTopLayer to the name of this project's layer." />
     <MSBuild Projects="$(NotGeneratorProject)" Targets="GetTargetPath">
       <Output TaskParameter="TargetOutputs" PropertyName="NotGeneratorPath" />
     </MSBuild>
   </Target>
 
+  <!--
+    With a project file the generator runs at every build: the files it reads (also those of referenced projects) are
+    only known from the project file. It writes its output only when that changes, so compiling is still incremental.
+  -->
+  <Target Name="NotGenerateProject" BeforeTargets="CoreCompile" DependsOnTargets="ResolveProjectReferences;NotResolveGenerator"
+          Condition="'$(NotProject)' != ''">
+    <Exec Command="dotnet &quot;$(NotGeneratorPath)&quot; --project &quot;$([System.IO.Path]::GetFullPath('$(MSBuildProjectDirectory)\$(NotProject)'))&quot; &quot;$(NotGeneratedFile)&quot;" />
+  </Target>
+
   <Target Name="NotGenerateModel" BeforeTargets="CoreCompile" DependsOnTargets="ResolveProjectReferences;NotResolveGenerator"
+          Condition="'$(NotProject)' == ''"
           Inputs="@(NotLayer);@(NotUi);@(NotWorkflow);@(NotRules);@(NotEvents);$(NotGeneratorPath)" Outputs="$(NotGeneratedFile)">
     <Exec Command="dotnet &quot;$(NotGeneratorPath)&quot; $(NotTopLayer) &quot;$(NotGeneratedFile)&quot; @(NotLayer->'&quot;%(FullPath)&quot;', ' ') --ui @(NotUi->'&quot;%(FullPath)&quot;', ' ') --workflows @(NotWorkflow->'&quot;%(FullPath)&quot;', ' ') --rules @(NotRules->'&quot;%(FullPath)&quot;', ' ') --events @(NotEvents->'&quot;%(FullPath)&quot;', ' ')" />
   </Target>

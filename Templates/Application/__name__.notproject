@@ -1,0 +1,11 @@
+# The __Name__ project: its layers and the projects it builds on. The designer creates and edits this file; the build
+# reads it (NotProject in __Name__.Model.csproj).
+id: __Id__
+name: __Name__
+kind: application
+version: 0.1.0
+references:
+  - __Reference__
+layers:
+  - model: [__Name__.Model/__name__.yaml]
+    ui: [__Name__.Model/__name__.ui.yaml]

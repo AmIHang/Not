@@ -920,7 +920,7 @@ public sealed class UiTests : IAsyncLifetime
             File.Copy(file, Path.Combine(_files.FullName, Path.GetFileName(file)), overwrite: true);
         string In(string file) => Path.Combine(_files.FullName, file);
         return UiSource.FromFiles("Product", [In("product.yaml"), In("base.yaml"), In("security.yaml"), In("system.yaml")],
-            [In("security.ui.yaml"), In("base.ui.yaml"), In("product.ui.yaml")],
+            [In("system.ui.yaml"), In("security.ui.yaml"), In("base.ui.yaml"), In("product.ui.yaml")],
             [In("product.workflows.yaml")], [In("security.rules.yaml"), In("product.rules.yaml")], [In("product.events.yaml")]);
     }
 

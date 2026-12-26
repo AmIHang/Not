@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\__Name__.Model\__Name__.Model.csproj" />
+    <ProjectReference Include="__NotFromSub__\Core\NotWeb\NotWeb.csproj" />
+    <ProjectReference Include="__NotFromSub__\Core\__DbProject__\__DbProject__.csproj" />
+  </ItemGroup>
+
+</Project>

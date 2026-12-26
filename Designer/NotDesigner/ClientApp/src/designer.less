@@ -1,0 +1,11 @@
+// The designer's own styles; Mantine brings the rest.
+.designer-files {
+  font-family: ui-monospace, monospace;
+  font-size: 0.85em;
+}
+
+// A project of the start page's list: one row each, highlighted under the mouse.
+.designer-recent {
+  & + & { border-top: 1px solid var(--mantine-color-default-border); }
+  &:hover { background: var(--mantine-color-default-hover); }
+}

@@ -29,6 +29,7 @@
     <ProjectReference Include="..\..\Core\NotPgSql\NotPgSql.csproj" />
     <ProjectReference Include="..\NotFramework.Sample.Model\NotFramework.Sample.Model.csproj" />
     <ProjectReference Include="..\..\Core\NotWeb\NotWeb.csproj" />
+    <ProjectReference Include="..\..\Designer\NotDesigner\NotDesigner.csproj" />
   </ItemGroup>
 
 </Project>

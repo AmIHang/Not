@@ -1,0 +1,92 @@
+using System.Text.Json.Serialization;
+using Not.Designer;
+using Not.Schema;
+
+// The designer runs on this machine only: it writes project files and runs git, so it listens on localhost.
+var builder = WebApplication.CreateBuilder(args);
+if (builder.Configuration["urls"] == null && builder.Configuration["ASPNETCORE_URLS"] == null)
+    builder.WebHost.UseUrls("http://localhost:5190");
+builder.Services.ConfigureHttpJsonOptions(o => o.SerializerOptions.Converters.Add(new JsonStringEnumConverter()));
+
+var app = builder.Build();
+app.UseDefaultFiles();
+app.UseStaticFiles();
+
+var api = app.MapGroup("/api");
+
+// What a new project starts with: the framework this designer belongs to, as a folder and as its git repository.
+api.MapGet("/defaults", () =>
+{
+    var framework = Framework.Root();
+    return Results.Ok(new
+    {
+        folder = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+        frameworkPath = framework,
+        // The framework version this designer belongs to (NotDesigner.csproj stamps it).
+        version = typeof(Framework).Assembly.GetCustomAttributes(typeof(System.Reflection.AssemblyMetadataAttribute), false)
+            .OfType<System.Reflection.AssemblyMetadataAttribute>().FirstOrDefault(a => a.Key == "NotVersion")?.Value,
+        git = framework == null ? null : Framework.Origin(framework),
+    });
+});
+
+// The oldest framework release new projects may be made for (Designer:OldestFrameworkVersion); none: every release.
+var oldest = Version.TryParse(builder.Configuration["Designer:OldestFrameworkVersion"], out var configured) ? configured : null;
+
+// The framework's versions in a repository: release branches, with experimental ones also main and the others.
+api.MapGet("/versions", (string git, bool? experimental) => Answer(() => FrameworkVersions.Of(git, experimental == true, oldest)));
+
+api.MapGet("/project", (string path) => Answer(() => ProjectSummary.Open(path)));
+
+api.MapPost("/project", (NewProject project) => Answer(() =>
+{
+    if (project.Framework.Git != null && project.Framework.Branch is { } branch && !FrameworkVersions.IsSupported(branch, oldest))
+        throw new ArgumentException($"Version {branch[FrameworkVersions.ReleasePrefix.Length..]} is older than the oldest this designer supports ({oldest}).");
+    var log = new List<string>();
+    var file = ProjectScaffolder.Create(project, log.Add);
+    return new { project = ProjectSummary.Open(file), log };
+}));
+
+app.MapFallbackToFile("index.html");
+app.Run();
+
+// What the user can fix (a name, a path, a file) comes back as a problem with its message.
+static IResult Answer<T>(Func<T> work)
+{
+    try
+    {
+        return Results.Ok(work());
+    }
+    catch (Exception e) when (e is ModelDefinitionException or ArgumentException or IOException or InvalidOperationException or UnauthorizedAccessException
+                                  or YamlDotNet.Core.YamlException)
+    {
+        return Results.Problem(e.Message, statusCode: 400);
+    }
+}
+
+/// <summary>The framework the designer is part of: the folder with not.notproject above it, and that repository's origin.</summary>
+internal static class Framework
+{
+    public static string? Root()
+    {
+        for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir != null; dir = dir.Parent)
+            if (File.Exists(Path.Combine(dir.FullName, "not" + NotProjectLoader.Extension)))
+                return dir.FullName;
+        return null;
+    }
+
+    public static string? Origin(string folder)
+    {
+        try
+        {
+            var start = new System.Diagnostics.ProcessStartInfo("git", ["remote", "get-url", "origin"]) { WorkingDirectory = folder, RedirectStandardOutput = true, RedirectStandardError = true };
+            using var git = System.Diagnostics.Process.Start(start)!;
+            var url = git.StandardOutput.ReadToEnd().Trim();
+            git.WaitForExit();
+            return git.ExitCode == 0 && url != "" ? url : null;
+        }
+        catch (System.ComponentModel.Win32Exception)
+        {
+            return null;   // no git on this machine
+        }
+    }
+}

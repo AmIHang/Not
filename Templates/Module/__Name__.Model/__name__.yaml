@@ -1,0 +1,7 @@
+# The __Name__ layer: its classes, their properties and the references between them. Projects that use the module may
+# extend its classes in their own layers.
+name: __Name__
+namespace: __Namespace__
+cidPrefix: __CidPrefix__
+dependsOn: [System]
+classes: []

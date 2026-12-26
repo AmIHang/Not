@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <!-- The project's layers and the framework's ones they build on. -->
+    <NotProject>..\__name__.notproject</NotProject>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="__NotFromSub__\Core\NotEFCore\NotEFCore.csproj" />
+  </ItemGroup>
+
+  <Import Project="__NotFromSub__\Core\NotGenerator\build\NotGenerator.targets" />
+
+</Project>

@@ -421,3 +421,6 @@ FodyWeavers.xsd
 Samples/NotFramework.Sample.Web/sample.db*
 Samples/NotFramework.Sample.Web/wwwroot/
 *.tsbuildinfo
+
+# The designer's client build
+Designer/NotDesigner/wwwroot/

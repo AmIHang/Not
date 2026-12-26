@@ -1,0 +1,18 @@
+# Builds __Name__ at every push and pull request: its model project checks every layer, also those of the modules
+# it builds on. The framework and modules from git come as submodules; for private repositories the checkout needs a
+# token that may read them.
+name: build
+on:
+  push:
+  pull_request:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - run: dotnet build __Name__.slnx

@@ -9,6 +9,9 @@
     <Project Path="Core/NotSqlite/NotSqlite.csproj" />
     <Project Path="Core/NotWeb/NotWeb.csproj" />
   </Folder>
+  <Folder Name="/Designer/">
+    <Project Path="Designer/NotDesigner/NotDesigner.csproj" />
+  </Folder>
   <Folder Name="/Samples/">
     <Project Path="Samples/NotFramework.Sample.Web/NotFramework.Sample.Web.csproj" />
   </Folder>

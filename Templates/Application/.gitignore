@@ -1,0 +1,8 @@
+bin/
+obj/
+.vs/
+node_modules/
+*.tsbuildinfo
+# The client build the host serves, and the development database.
+__Name__.Web/wwwroot/
+__Name__.Web/*.db*

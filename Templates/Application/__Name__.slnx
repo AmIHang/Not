@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="__Name__.Model/__Name__.Model.csproj" />
+  <Project Path="__Name__.Web/__Name__.Web.csproj" />
+</Solution>

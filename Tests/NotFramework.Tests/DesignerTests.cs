@@ -1,0 +1,171 @@
+using Not.Designer;
+using Not.Schema;
+using Xunit;
+
+namespace Not.Core.Tests;
+
+/// <summary>The designer creates projects that refer to the framework, as a folder or as a git submodule, and opens them.</summary>
+public sealed class DesignerTests : IDisposable
+{
+    private readonly DirectoryInfo _dir = Directory.CreateTempSubdirectory("not-designer-");
+
+    public void Dispose()
+    {
+        // git makes its object files read-only.
+        foreach (var file in _dir.EnumerateFiles("*", SearchOption.AllDirectories))
+            file.Attributes = FileAttributes.Normal;
+        _dir.Delete(recursive: true);
+    }
+
+    private static string Repository()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (!File.Exists(Path.Combine(dir.FullName, "NotFramework.slnx")))
+            dir = dir.Parent!;
+        return dir.FullName;
+    }
+
+    [Fact]
+    public void NewProject_OnAFrameworkFolder_RefersToItEverywhere()
+    {
+        var file = ProjectScaffolder.Create(new NewProject(_dir.FullName, "Shop", "Acme.Shop", ProjectDatabase.Sqlite, new FrameworkSource(Path: Repository())));
+
+        var root = Path.GetDirectoryName(file)!;
+        Assert.Equal(Path.Combine(_dir.FullName, "Shop", "shop.notproject"), file);
+        var texts = Directory.GetFiles(root, "*", SearchOption.AllDirectories).ToDictionary(f => Path.GetRelativePath(root, f).Replace('\\', '/'), File.ReadAllText);
+        Assert.Contains("Shop.Model/Shop.Model.csproj", texts.Keys);
+        Assert.Contains("Shop.Web/ClientApp/src/main.tsx", texts.Keys);
+        Assert.DoesNotContain(texts, t => t.Key.Contains("__") || t.Value.Contains("__Name") || t.Value.Contains("__Not"));   // every placeholder filled
+        var framework = Path.GetRelativePath(root, Repository()).Replace('\\', '/');
+        Assert.Contains($@"../{framework}\Core\NotEFCore\NotEFCore.csproj", texts["Shop.Model/Shop.Model.csproj"]);
+        Assert.Contains($"file:../../{framework}/Client", texts["Shop.Web/ClientApp/package.json"]);
+        Assert.Contains("AddNotSQLite<Acme.Shop.ShopModel>", texts["Shop.Web/Program.cs"]);
+        Assert.Contains("dotnet build Shop.slnx", texts[".github/workflows/build.yml"]);
+        Assert.Contains("shop.notproject does not belong to", texts[".github/workflows/release.yml"]);
+        var definition = NotProjectLoader.Parse(texts["shop.notproject"]);
+        var not = NotProjectLoader.Parse(File.ReadAllText(Path.Combine(Repository(), "not.notproject")));
+        Assert.NotNull(definition.Id);
+        Assert.Equal((not.Id, "Not", not.Version), (definition.References[0].Id, definition.References[0].Name, definition.References[0].Version));
+
+        var summary = ProjectSummary.Open(root);
+        Assert.Equal(("Shop", "Shop"), (summary.Name, summary.Top));
+        Assert.Equal([("System", false), ("Security", false), ("Shop", true)], summary.Layers.Select(l => (l.Name, l.Own)));
+        Assert.Equal("Acme.Shop", summary.Layers[2].Namespace);
+        Assert.Equal(["Shop.Model/shop.yaml", "Shop.Model/shop.ui.yaml"], summary.Layers[2].Files);
+        Assert.Contains(summary.Layers[1].Classes, c => c.FullName == "Not.Modules.Security.User");
+    }
+
+    /// <summary>A git repository with the framework's layers on branch main and on <paramref name="branches"/>.</summary>
+    private string FrameworkRepository(params string[] branches)
+    {
+        var repo = Path.Combine(_dir.FullName, "framework");
+        foreach (var file in new[] { "not.notproject" }
+                     .Concat(Directory.GetFiles(Path.Combine(Repository(), "Core", "Modules"), "*.yaml", SearchOption.AllDirectories)
+                         .Concat(Directory.GetFiles(Path.Combine(Repository(), "Templates"), "*", SearchOption.AllDirectories))
+                         .Select(f => Path.GetRelativePath(Repository(), f))))
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(Path.Combine(repo, file))!);
+            File.Copy(Path.Combine(Repository(), file), Path.Combine(repo, file));
+        }
+        void Git(params string[] args)
+        {
+            var start = new System.Diagnostics.ProcessStartInfo("git") { WorkingDirectory = repo, RedirectStandardOutput = true, RedirectStandardError = true };
+            foreach (var arg in new[] { "-c", "user.name=test", "-c", "user.email=test@localhost" }.Concat(args))
+                start.ArgumentList.Add(arg);
+            using var git = System.Diagnostics.Process.Start(start)!;
+            var error = git.StandardError.ReadToEndAsync();   // both at once: a full pipe would block git
+            git.StandardOutput.ReadToEnd();
+            git.WaitForExit();
+            Assert.True(git.ExitCode == 0, $"git {string.Join(' ', args)}: {error.Result}");
+        }
+        Git("init", "-b", "main");
+        Git("add", ".");
+        Git("commit", "-m", "framework");
+        foreach (var branch in branches)
+            Git("branch", branch);
+        return repo;
+    }
+
+    [Fact]
+    public void NewProject_OnAGitRepository_AddsItAsASubmodule()
+    {
+        var file = ProjectScaffolder.Create(new NewProject(_dir.FullName, "Fleet", null, ProjectDatabase.PostgreSql,
+            new FrameworkSource(Git: FrameworkRepository(), Branch: "main")));
+
+        var root = Path.GetDirectoryName(file)!;
+        Assert.True(File.Exists(Path.Combine(root, "lib", "not", "not.notproject")));
+        Assert.Contains("[submodule \"lib/not\"]", File.ReadAllText(Path.Combine(root, ".gitmodules")));
+        var reference = Assert.Single(NotProjectLoader.Parse(File.ReadAllText(file)).References);
+        Assert.Equal(("lib/not", "main"), (reference.Path, reference.Branch));
+        Assert.Contains("AddNotPgSql<Fleet.FleetModel>", File.ReadAllText(Path.Combine(root, "Fleet.Web", "Program.cs")));
+        Assert.Equal(["System", "Security", "Fleet"], ProjectSummary.Open(file).Layers.Select(l => l.Name));
+    }
+
+    [Fact]
+    public void Versions_AreTheReleaseBranches_NewestFirst_AndWithExperimentalOnesMainAndTheOthers()
+    {
+        var repo = FrameworkRepository("release/1.2", "release/1.10", "release/1.0", "feature/x");
+
+        Assert.Equal([("1.10", "release/1.10"), ("1.2", "release/1.2"), ("1.0", "release/1.0")],
+            FrameworkVersions.Of(repo, experimental: false).Select(v => (v.Name, v.Branch)));
+        Assert.Equal(["1.10", "1.2", "1.0", "main", "feature/x"], FrameworkVersions.Of(repo, experimental: true).Select(v => v.Name));
+        Assert.Contains("failed", Assert.Throws<InvalidOperationException>(() => FrameworkVersions.Of(Path.Combine(_dir.FullName, "nope"), true)).Message);
+    }
+
+    [Fact]
+    public void Versions_OlderThanTheOldestSupported_AreNotOffered()
+    {
+        var repo = FrameworkRepository("release/1.1", "release/1.2", "release/2.0");
+
+        Assert.Equal(["2.0", "1.2", "main"], FrameworkVersions.Of(repo, experimental: true, oldest: new Version(1, 2)).Select(v => v.Name));
+        Assert.Equal((false, true, true), (FrameworkVersions.IsSupported("release/1.1", new Version(1, 2)),
+            FrameworkVersions.IsSupported("release/1.2", new Version(1, 2)), FrameworkVersions.IsSupported("main", new Version(9, 0))));
+    }
+
+    [Fact]
+    public void NewProject_ComesFromTheTemplatesOfItsFrameworkVersion()
+    {
+        var framework = FrameworkRepository();
+        File.AppendAllText(Path.Combine(framework, "Templates", "Application", "__Name__.Web", "Program.cs"), "// made from this version\n");
+
+        var file = ProjectScaffolder.Create(new NewProject(_dir.FullName, "Shop", null, ProjectDatabase.Sqlite, new FrameworkSource(Path: framework)));
+
+        Assert.EndsWith("// made from this version\n", File.ReadAllText(Path.Combine(Path.GetDirectoryName(file)!, "Shop.Web", "Program.cs")));
+        Directory.Delete(Path.Combine(framework, "Templates"), recursive: true);
+        Assert.Contains("has no templates for a new application", Assert.Throws<ArgumentException>(() =>
+            ProjectScaffolder.Create(new NewProject(_dir.FullName, "Old", null, ProjectDatabase.Sqlite, new FrameworkSource(Path: framework)))).Message);
+    }
+
+    [Fact]
+    public void NewModule_HasItsLayersAndAModelProjectToCheckThem_ButNoHost()
+    {
+        var file = ProjectScaffolder.Create(new NewProject(_dir.FullName, "Contacts", "Acme.Contacts", ProjectDatabase.Sqlite,
+            new FrameworkSource(Path: Repository()), ProjectKind.Module));
+
+        var root = Path.GetDirectoryName(file)!;
+        Assert.Equal(["Contacts.Model/Contacts.Model.csproj", "Contacts.Model/contacts.ui.yaml", "Contacts.Model/contacts.yaml"],
+            Directory.GetFiles(Path.Combine(root, "Contacts.Model")).Select(f => Path.GetRelativePath(root, f).Replace('\\', '/')).Order());
+        Assert.False(Directory.Exists(Path.Combine(root, "Contacts.Web")));
+        var summary = ProjectSummary.Open(file);
+        Assert.Equal("module", summary.Kind);
+        Assert.Equal(["System", "Contacts"], summary.Layers.Select(l => l.Name));   // a module builds on System only
+    }
+
+    [Theory]
+    [InlineData("shop", null, "starts with a capital letter")]
+    [InlineData("Shop", "Acme..Shop", "'Acme..Shop' is no namespace")]
+    public void NewProject_NeedsAValidName(string name, string? ns, string error)
+        => Assert.Contains(error, Assert.Throws<ArgumentException>(() =>
+            ProjectScaffolder.Create(new NewProject(_dir.FullName, name, ns, ProjectDatabase.Sqlite, new FrameworkSource(Path: Repository())))).Message);
+
+    [Fact]
+    public void NewProject_NeverWritesIntoAFolderThatIsNotEmpty()
+    {
+        Directory.CreateDirectory(Path.Combine(_dir.FullName, "Shop"));
+        File.WriteAllText(Path.Combine(_dir.FullName, "Shop", "mine.txt"), "keep me");
+
+        Assert.Contains("exists and is not empty", Assert.Throws<ArgumentException>(() =>
+            ProjectScaffolder.Create(new NewProject(_dir.FullName, "Shop", null, ProjectDatabase.Sqlite, new FrameworkSource(Path: Repository())))).Message);
+        Assert.Equal(["mine.txt"], Directory.GetFiles(Path.Combine(_dir.FullName, "Shop")).Select(Path.GetFileName));
+    }
+}

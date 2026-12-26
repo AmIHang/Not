@@ -13,15 +13,8 @@ var database = Path.Combine(builder.Environment.ContentRootPath, "sample.db");
 builder.Services.AddNotSQLite<ProductModel>($"Data Source={database}");
 
 // --ui-files: serve the UI from the YAML files, so POST /ui/reload shows changes without a restart.
-var sample = Path.GetFullPath(Path.Combine(builder.Environment.ContentRootPath, "..", "..", "Tests", "NotFramework.Sample.Model"));
-var modules = Path.GetFullPath(Path.Combine(builder.Environment.ContentRootPath, "..", "..", "Core", "Modules"));
 var ui = args.Contains("--ui-files")
-    ? UiSource.FromFiles("Product",
-        [Path.Combine(sample, "product.yaml"), Path.Combine(sample, "base.yaml"), Path.Combine(modules, "Security", "security.yaml"), Path.Combine(modules, "System", "system.yaml")],
-        [Path.Combine(modules, "Security", "security.ui.yaml"), Path.Combine(sample, "base.ui.yaml"), Path.Combine(sample, "product.ui.yaml")],
-        [Path.Combine(sample, "product.workflows.yaml")],
-        [Path.Combine(modules, "Security", "security.rules.yaml"), Path.Combine(sample, "product.rules.yaml")],
-        [Path.Combine(sample, "product.events.yaml")])
+    ? UiSource.FromProject(Path.Combine(builder.Environment.ContentRootPath, "..", "..", "Tests", "NotFramework.Sample.Model", "sample.notproject"))
     : UiSource.FromJson(ProductUi.Json);
 builder.Services.AddNotUi(ui)
     .AddLookupFilter<Station>("WithRegion", stations => stations.Where(s => s.Region != null))

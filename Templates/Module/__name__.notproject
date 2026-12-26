@@ -1,0 +1,12 @@
+# The __Name__ module: layers that other projects build on (they name it in their references and its layers in
+# dependsOn); it is never hosted on its own. The designer creates and edits this file; __Name__.Model builds it to
+# check it.
+id: __Id__
+name: __Name__
+kind: module
+version: 0.1.0
+references:
+  - __Reference__
+layers:
+  - model: [__Name__.Model/__name__.yaml]
+    ui: [__Name__.Model/__name__.ui.yaml]

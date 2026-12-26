@@ -1,0 +1,46 @@
+# UI of the System layer: what every application shows, here the messages of the UI endpoints in other languages
+# (English comes with the framework, see UiMessages). A later UI file changes or adds to them.
+packages:
+  System:
+    entities:
+      Object:
+        # Messages of the UI endpoints in German.
+        texts:
+          Required: { de: Pflichtfeld. }
+          MaxLength: { de: "Höchstens {0} Zeichen." }
+          NotAFeature: { de: Kein Feld dieses Formulars. }
+          ReadOnly: { de: Dieses Feld ist schreibgeschützt. }
+          NotAChoice: { de: "{0} steht nicht zur Auswahl." }
+          NotFound: { de: "{0} {1} existiert nicht." }
+          NotAvailable: { de: Das ist gerade nicht möglich. }
+          Ok: { de: OK }
+          Yes: { de: Ja }
+          No: { de: Nein }
+          Cancel: { de: Abbrechen }
+          New: { de: Neu }
+          DeleteQuestion: { de: "{0} löschen?" }
+          LoginFailed: { de: Benutzername oder Passwort falsch. }
+          NotPermitted: { de: Das dürfen Sie nicht. }
+          Username: { de: Benutzername }
+          Password: { de: Passwort }
+          SignIn: { de: Anmelden }
+          SignOut: { de: Abmelden }
+          SignInWith: { de: "Anmelden mit {0}" }
+          ExternalLoginFailed: { de: "Die Anmeldung hat nicht geklappt: zu dieser Anmeldung gibt es keinen aktiven Benutzer." }
+          ChangePassword: { de: Passwort ändern }
+          CurrentPassword: { de: Aktuelles Passwort }
+          NewPassword: { de: Neues Passwort }
+          WrongPassword: { de: Das aktuelle Passwort stimmt nicht. }
+          PasswordTooShort: { de: "Mindestens {0} Zeichen." }
+          PasswordChanged: { de: Das Passwort ist geändert. }
+          Save: { de: Speichern }
+          NotUnique: { de: Das ist schon vergeben. }
+          Between: { de: "Zwischen {0} und {1}." }
+          AtLeast: { de: "Mindestens {0}." }
+          AtMost: { de: "Höchstens {0}." }
+          MinLength: { de: "Mindestens {0} Zeichen." }
+          InvalidFormat: { de: Das hat nicht das erwartete Format. }
+          Cycle: { de: Das ergäbe einen Kreis. }
+          NotEmpty: { de: "{0} hat noch {1}." }
+          RuleBroken: { de: "{0} verletzt die Regel {1}." }
+          GoOnAnyway: { de: Trotzdem fortfahren? }

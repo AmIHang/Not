@@ -1,0 +1,40 @@
+# Releases __Name__ from a release branch (release/1.2): checks that its version in __name__.notproject belongs to the
+# branch (1.2.x), builds it and tags the commit v<version>; a version tagged already is built again, not tagged again.
+# Publishing it as a package follows once the framework packs projects.
+name: release
+on:
+  push:
+    branches: ['release/**']
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          fetch-depth: 0
+      - name: Version
+        id: version
+        run: |
+          # The version, without quotes or a carriage return.
+          version=$(sed -n 's/^version: *//p' __name__.notproject | tr -d "\"'\r")
+          line=${GITHUB_REF_NAME#release/}
+          case "$version" in
+            "$line".*) echo "version=$version" >> "$GITHUB_OUTPUT" ;;
+            *) echo "::error::version $version in __name__.notproject does not belong to $GITHUB_REF_NAME"; exit 1 ;;
+          esac
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - run: dotnet build __Name__.slnx -c Release
+      - name: Tag
+        run: |
+          tag=v${{ steps.version.outputs.version }}
+          if git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
+            echo "$tag exists already"
+          else
+            git tag "$tag"
+            git push origin "$tag"
+          fi

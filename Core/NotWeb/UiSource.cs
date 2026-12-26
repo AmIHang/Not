@@ -36,6 +36,9 @@ public sealed class UiSource
                 .Concat(events.Select(LayerLoader.LoadEvents))).Ui, canReload: true);
     }
 
+    /// <summary>The UI of a project file (.notproject) and the projects it refers to; reloading reads the project again.</summary>
+    public static UiSource FromProject(string projectFile) => new(() => NotProjectLoader.Resolve(projectFile).Merge().Ui, canReload: true);
+
     public bool CanReload { get; }
 
     public UiDefinition Definition => _current.Definition;

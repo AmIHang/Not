@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Builds the module's layers with those it builds on, to check them; the projects that use the module build it in. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+    <NotProject>..\__name__.notproject</NotProject>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="__NotFromSub__\Core\NotEFCore\NotEFCore.csproj" />
+  </ItemGroup>
+
+  <Import Project="__NotFromSub__\Core\NotGenerator\build\NotGenerator.targets" />
+
+</Project>
