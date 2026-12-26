@@ -9,3 +9,85 @@
   & + & { border-top: 1px solid var(--mantine-color-default-border); }
   &:hover { background: var(--mantine-color-default-hover); }
 }
+
+// ── The model: tools on the left, the sheet, the tree on the right ─────────────
+.er-designer {
+  display: grid;
+  grid-template-columns: 48px minmax(0, 1fr) clamp(200px, 20%, 300px);
+  height: calc(100dvh - 190px);
+  min-height: 420px;
+  border: 1px solid var(--mantine-color-default-border);
+  border-radius: var(--mantine-radius-sm);
+  overflow: hidden;
+  > * { min-width: 0; min-height: 0; }
+  @media (max-width: 760px) {
+    grid-template-columns: 48px minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) 240px;
+    .er-tree { grid-column: 1 / -1; border-left: 0; border-top: 1px solid var(--mantine-color-default-border); }
+    .react-flow__minimap { display: none; }
+  }
+}
+.er-toolbox {
+  display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 8px 0;
+  border-right: 1px solid var(--mantine-color-default-border);
+}
+.er-tree { display: flex; flex-direction: column; border-left: 1px solid var(--mantine-color-default-border); }
+.er-tree-items { flex: 1; }
+.er-tree-icon { font-size: 12px; color: var(--mantine-color-dimmed); }
+.er-tree-type { cursor: grab; }
+.er-tree-interface .er-tree-icon { color: var(--mantine-color-green-7); }
+.er-tree-entity .er-tree-icon { color: var(--mantine-color-blue-7); }
+.er-main { display: flex; flex-direction: column; min-width: 0; overflow: hidden; }
+.er-toolbar { border-bottom: 1px solid var(--mantine-color-default-border); overflow-x: auto; }
+.er-canvas { flex: 1; position: relative; }
+
+// Drawing a new entity or interface: a frame where it goes.
+.er-draw { position: absolute; inset: 0; z-index: 5; cursor: crosshair; }
+.er-drawn {
+  position: absolute; border: 1.5px dashed var(--mantine-color-blue-5); background: rgba(34, 139, 230, 0.06); border-radius: 4px;
+  &.er-drawn-interface { border-color: var(--mantine-color-green-6); background: rgba(64, 192, 87, 0.06); }
+}
+
+// A box: what it implements and its name on top, then a row per property (required ●, name, type).
+.er-box {
+  --er-accent: var(--mantine-color-blue-5);
+  --er-head: var(--mantine-color-blue-0);
+  width: 240px;
+  background: var(--mantine-color-body);
+  border: 1px solid var(--er-accent);
+  border-radius: 4px;
+  font-size: 12px;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+  &.er-interface { --er-accent: var(--mantine-color-green-6); --er-head: var(--mantine-color-green-0); border-style: dashed; }
+  &.er-foreign { opacity: 0.8; --er-head: var(--mantine-color-gray-1); }
+  &.er-selected { outline: 2px solid var(--er-accent); }
+  .react-flow__handle { opacity: 0; }
+  .er-handle-all { inset: 0; width: auto; height: auto; transform: none; border-radius: 4px; background: transparent; border: 0; opacity: 1; cursor: crosshair; }
+}
+.er-connecting .er-box:hover { outline: 2px dashed var(--er-accent); }
+.er-head {
+  padding: 4px 8px;
+  background: var(--er-head);
+  border-bottom: 1px solid var(--mantine-color-default-border);
+  border-radius: 4px 4px 0 0;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  .er-name { font-weight: 600; }
+  .er-base { color: var(--mantine-color-dimmed); }
+}
+.er-stereotype { font-size: 10px; color: var(--mantine-color-dimmed); overflow: hidden; text-overflow: ellipsis; }
+.er-interface .er-stereotype:first-child { color: var(--mantine-color-green-8); }
+.er-properties {
+  width: 100%; border-collapse: collapse;
+  td { padding: 1px 6px; white-space: nowrap; }
+  .er-required { width: 12px; color: var(--er-accent); font-size: 9px; }
+  .er-type { color: var(--mantine-color-dimmed); text-align: right; font-family: ui-monospace, monospace; font-size: 11px; }
+  .er-inherited td { color: var(--mantine-color-dimmed); font-style: italic; }
+  .er-reference-row td { color: var(--mantine-color-green-9); }
+}
+.er-association, .er-inheritance, .er-implements, .er-reference {
+  .react-flow__edge-path { stroke: var(--mantine-color-gray-6); stroke-width: 1.5; }
+}
+.er-implements .react-flow__edge-path, .er-reference .react-flow__edge-path { stroke-dasharray: 5 4; }
+.er-reference .react-flow__edge-path { stroke: var(--mantine-color-green-7); }
+.er-property-row { padding: 4px 0; & + & { border-top: 1px solid var(--mantine-color-default-border); } }
+.er-related { padding: 1px 0; & + & { border-top: 1px solid var(--mantine-color-default-border); } }

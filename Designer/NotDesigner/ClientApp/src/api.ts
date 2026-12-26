@@ -62,3 +62,61 @@ export const modules = {
   /** Lets the project build on the module: reference, dependsOn of its top layer, package references, restore. */
   add: (path: string, id: string, version: string) => call<{ project: ProjectSummary; log: string[] }>('POST', '/modules', { path, id, version }),
 };
+
+// ── The model (classes, properties and the sheets they are drawn on) ─────────
+
+export interface PropertyDefinition {
+  id: number; name: string; type: string; required: boolean;
+  maxLength: number | null; precision: number | null; scale: number | null;
+}
+/** A class as its model file has it: what the designer edits. */
+export interface ClassDefinition {
+  cid: number; name: string; namespace: string | null; base: string | null; mapping: string | null; table: string | null;
+  interfaces: string[]; properties: PropertyDefinition[];
+}
+/** A property of the merged model; interface: the interface it comes from, else null. */
+export interface ModelProperty { layer: string; interface: string | null; definition: PropertyDefinition }
+export interface ModelClass {
+  layer: string; name: string; namespace: string; fullName: string; base: string | null; interfaces: string[]; properties: ModelProperty[];
+}
+/** A reference every implementing class gets, e.g. Tenant of ITenantObject; class: as the interface's layer names it. */
+export interface InterfaceReference { id: number; name: string; class: string; required: boolean }
+export interface InterfaceDefinition {
+  cid: number; name: string; namespace: string | null; external: boolean; properties: PropertyDefinition[]; references: InterfaceReference[];
+}
+/** referenceTargets: the full name of the class each reference points to. */
+export interface ModelInterface {
+  layer: string; name: string; namespace: string; fullName: string; definition: InterfaceDefinition; referenceTargets: Record<string, string>;
+}
+export type Multiplicity = 'ZeroOrOne' | 'One' | 'Many';
+/** multiplicity: how many of the other side the property holds; property "" on the target of an interface's reference. */
+export interface AssociationEnd { class: string; property: string; multiplicity: Multiplicity }
+export interface ModelAssociation { layer: string; id: number; source: AssociationEnd; target: AssociationEnd }
+/** As the model file has it: multiplicity "0..1", "1" or "*". */
+export interface AssociationEndDefinition { class: string; property: string; multiplicity: string }
+export interface AssociationDefinition { id: number; source: AssociationEndDefinition; target: AssociationEndDefinition }
+
+export interface SheetPlace { x: number; y: number }
+/** classes: by name, plain for those of the package, else full. */
+export interface Sheet { name: string; classes: Record<string, SheetPlace> }
+export interface Sheets { packages: Record<string, { sheets: Sheet[] }> }
+
+/** version: of the files a save changes; sheets: by layer. */
+export interface ModelView {
+  version: string; types: string[];
+  layers: { name: string; namespace: string; own: boolean }[];
+  classes: ModelClass[];
+  interfaces: ModelInterface[];
+  associations: ModelAssociation[];
+  /** What the project's own layers declare, as their files have it: what the designer edits. */
+  own: Record<string, OwnLayer>;
+  sheets: Record<string, Sheets>;
+}
+export interface OwnLayer { classes: ClassDefinition[]; interfaces: InterfaceDefinition[]; associations: AssociationDefinition[] }
+
+export const model = {
+  load: (path: string) => call<ModelView>('GET', `/model?path=${encodeURIComponent(path)}`),
+  /** Saves what a layer declares (as it shall be) and its sheets; the server checks the model first. */
+  save: (path: string, version: string, layer: string, own: OwnLayer, sheets: Sheets) =>
+    call<{ model: ModelView; written: string[] }>('POST', '/model', { path, version, layer, ...own, sheets }),
+};

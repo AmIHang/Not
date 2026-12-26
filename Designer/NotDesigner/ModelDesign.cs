@@ -1,0 +1,356 @@
+using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using Not.Schema;
+using YamlDotNet.RepresentationModel;
+
+namespace Not.Designer;
+
+/// <summary>What the designer draws of a project: every layer's classes and interfaces, their references, and the sheets they are drawn on.</summary>
+/// <param name="Version">Of the files the designer changes; a save names it, so changes made meanwhile elsewhere are not overwritten.</param>
+/// <param name="Associations">Of the merged model, those of interfaces' references included.</param>
+/// <param name="Own">What the project's own layers declare, as their files have it: what the designer edits.</param>
+public sealed record ModelView(string Version, IReadOnlyList<string> Types, IReadOnlyList<ModelLayerView> Layers, IReadOnlyList<ModelClassView> Classes,
+    IReadOnlyList<ModelInterfaceView> Interfaces, IReadOnlyList<ModelAssociation> Associations, IReadOnlyDictionary<string, OwnLayerView> Own,
+    IReadOnlyDictionary<string, SheetsDefinition> Sheets);
+
+public sealed record ModelLayerView(string Name, string Namespace, bool Own);
+
+public sealed record ModelClassView(string Layer, string Name, string Namespace, string FullName, string? Base, IReadOnlyList<string> Interfaces,
+    IReadOnlyList<ModelProperty> Properties);
+
+/// <summary>An interface; <see cref="ReferenceTargets"/>: the full name of the class each reference points to.</summary>
+public sealed record ModelInterfaceView(string Layer, string Name, string Namespace, string FullName, InterfaceDefinition Definition,
+    IReadOnlyDictionary<string, string> ReferenceTargets);
+
+public sealed record OwnLayerView(IReadOnlyList<ClassDefinition> Classes, IReadOnlyList<InterfaceDefinition> Interfaces, IReadOnlyList<AssociationDefinition> Associations);
+
+/// <summary>A save: what the layer declares as it shall be (ids decide what stays the same) and its sheets.</summary>
+public sealed record ModelChange(string Path, string Version, string Layer, IReadOnlyList<ClassDefinition> Classes,
+    IReadOnlyList<InterfaceDefinition> Interfaces, IReadOnlyList<AssociationDefinition> Associations, SheetsDefinition Sheets);
+
+/// <summary>Where the designer writes a project's files: the local disk; a hosted designer would commit them to git instead.</summary>
+public interface IProjectStore
+{
+    void Write(IReadOnlyDictionary<string, string> files);
+}
+
+public sealed class DiskStore : IProjectStore
+{
+    public void Write(IReadOnlyDictionary<string, string> files)
+    {
+        // Each file whole or not at all: written next to it, then moved over it.
+        foreach (var (path, text) in files)
+        {
+            var temp = path + ".saving";
+            File.WriteAllText(temp, text);
+            File.Move(temp, path, overwrite: true);
+        }
+    }
+}
+
+/// <summary>
+/// The model of a project for the designer, and saving changes to it: the own layer's files are changed in place
+/// (<see cref="YamlText"/>), so their comments and layout stay; nothing is written unless the merged model checks.
+/// </summary>
+public static class ModelDesign
+{
+    private static ResolvedProject Resolve(string path)
+    {
+        var file = NotProjectLoader.FileIn(path);
+        return NotProjectLoader.Resolve(file, ModuleCatalog.Restored(file));
+    }
+
+    public static ModelView Load(string path) => View(Resolve(path));
+
+    private static ModelView View(ResolvedProject project)
+    {
+        var model = project.Merge();
+        return new ModelView(Version(project), Enum.GetNames<PropertyType>(),
+            [.. project.Layers.Select(l => new ModelLayerView(l.Name, l.Definitions.Select(d => d.Namespace).FirstOrDefault(n => n != "") ?? "", l.Own))],
+            [.. model.Classes.Select(c => new ModelClassView(c.Layer, c.Name, c.Namespace, c.FullName, c.Base, c.Interfaces, c.Properties))],
+            [.. model.Interfaces.Select(i => new ModelInterfaceView(i.Layer, i.Definition.Name, i.Namespace, i.FullName, i.Definition, i.ReferenceTargets))],
+            model.Associations,
+            project.Layers.Where(l => l.Own).ToDictionary(l => l.Name, l => new OwnLayerView(
+                [.. l.Definitions.SelectMany(d => d.Classes)], [.. l.Definitions.SelectMany(d => d.Interfaces)], [.. l.Definitions.SelectMany(d => d.Associations)])),
+            project.Layers.Where(l => l.Files.Sheets.Count > 0 && File.Exists(l.Files.Sheets[0]))
+                .ToDictionary(l => l.Name, l => SheetsDefinition.Parse(File.ReadAllText(l.Files.Sheets[0]))));
+    }
+
+    private static string FullName(string ns, string name) => ns == "" ? name : $"{ns}.{name}";
+
+    /// <summary>Of the project file and the own layers' model and sheets files.</summary>
+    private static string Version(ResolvedProject project)
+    {
+        var files = project.Layers.Where(l => l.Own).SelectMany(l => l.Files.Model.Concat(l.Files.Sheets)).Prepend(project.Path);
+        var text = string.Join("\0", files.Select(f => f + "\0" + (File.Exists(f) ? File.ReadAllText(f) : "")));
+        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)))[..16];
+    }
+
+    /// <summary>Saves a layer's declarations and sheets: gives the model as it is then and the files written.</summary>
+    public static (ModelView Model, IReadOnlyList<string> Written) Save(ModelChange change, IProjectStore store)
+    {
+        var project = Resolve(change.Path);
+        if (Version(project) != change.Version)
+            throw new InvalidOperationException("The project's files have changed since they were opened: open them again (the unsaved changes are lost).");
+        var layer = project.Layers.FirstOrDefault(l => l.Own && l.Name == change.Layer)
+            ?? throw new ArgumentException($"The project has no own layer '{change.Layer}'.");
+        var files = Changed(layer, change);
+
+        // The check: the merged model of every layer, the changed ones as they would be written.
+        var definitions = project.Layers.SelectMany(l => l == layer
+            ? l.Files.Model.Select(f => LayerLoader.Parse(files.GetValueOrDefault(f) ?? File.ReadAllText(f)))
+            : l.Definitions).ToList();
+        var model = ModelMerger.Merge(definitions, project.Top,
+            project.UiFiles.Select(LayerLoader.LoadUi).Concat(project.WorkflowFiles.Select(LayerLoader.LoadWorkflows))
+                .Concat(project.RuleFiles.Select(LayerLoader.LoadRules)).Concat(project.EventFiles.Select(LayerLoader.LoadEvents)));
+        var types = model.Classes.Select(c => c.FullName).Concat(model.Interfaces.Select(i => i.FullName)).ToHashSet();
+        foreach (var (package, sheets) in change.Sheets.Packages)
+            foreach (var sheet in sheets.Sheets)
+            {
+                if (sheet.Name.Trim() == "" || sheets.Sheets.Count(s => s.Name == sheet.Name) > 1)
+                    throw new ArgumentException($"Package {package}: every sheet needs a name of its own.");
+                if (sheet.Classes.Keys.FirstOrDefault(k => !types.Contains(k.Contains('.') ? k : FullName(package, k))) is { } missing)
+                    throw new ArgumentException($"Sheet {sheet.Name} of {package}: the model has no class or interface {missing}.");
+            }
+
+        Sheets(project, layer, change.Sheets, files);
+        store.Write(files);
+        var folder = System.IO.Path.GetDirectoryName(project.Path)!;
+        return (View(Resolve(project.Path)), [.. files.Keys.Select(f => System.IO.Path.GetRelativePath(folder, f).Replace('\\', '/'))]);
+    }
+
+    // ── Model files ───────────────────────────────────────────────────────────
+
+    private static string Type(PropertyType type) => JsonNamingPolicy.CamelCase.ConvertName(type.ToString());
+
+    private static string Id(int id) => id.ToString(CultureInfo.InvariantCulture);
+
+    private static void Unique<T>(IEnumerable<T> items, Func<T, int> id, string what)
+    {
+        if (items.GroupBy(id).FirstOrDefault(g => g.Count() > 1) is { } dupe)
+            throw new ArgumentException($"Two {what} have the id {dupe.Key}.");
+    }
+
+    // The order the keys are written in: a new one goes before those after it.
+    private static readonly string[] LayerKeys = ["name", "namespace", "cidPrefix", "dependsOn", "interfaces", "classes", "extensions", "associations"];
+    private static readonly string[] ClassKeys = ["cid", "name", "namespace", "base", "mapping", "table", "interfaces", "properties"];
+    private static readonly string[] InterfaceKeys = ["cid", "name", "namespace", "external", "properties", "references"];
+    private static readonly string[] PropertyKeys = ["id", "name", "type", "required", "maxLength", "precision", "scale"];
+    private static readonly string[] ReferenceKeys = ["id", "name", "class", "required"];
+    private static readonly string[] EndKeys = ["class", "property", "multiplicity"];
+
+    private static string[] After(string[] keys, string key) => keys[(Array.IndexOf(keys, key) + 1)..];
+
+    /// <summary>The texts of the layer's model files that change, by path.</summary>
+    private static Dictionary<string, string> Changed(ResolvedLayer layer, ModelChange change)
+    {
+        Unique(change.Classes.Select(c => c.Cid).Concat(change.Interfaces.Select(i => i.Cid)), c => c, "classes or interfaces");
+        Unique(change.Associations, a => a.Id, "associations");
+        var classes = change.Classes.ToDictionary(c => c.Cid);
+        var interfaces = change.Interfaces.ToDictionary(i => i.Cid);
+        var associations = change.Associations.ToDictionary(a => a.Id);
+        var renames = new List<(string OldName, string OldFull, string Name, string Full)>();
+        var texts = new Dictionary<string, string>();
+        for (var f = 0; f < layer.Files.Model.Count; f++)
+        {
+            var file = layer.Files.Model[f];
+            var definition = layer.Definitions[f];
+            var yaml = new YamlText(File.ReadAllText(file));
+            Items(yaml, r => r, "classes", definition.Classes, f == 0 ? change.Classes.Where(c => !layer.Definitions.Any(d => d.Classes.Any(o => o.Cid == c.Cid))).ToList() : [],
+                c => c.Cid, "cid", classes.GetValueOrDefault, (at, old, want) =>
+                {
+                    Class(yaml, at, old, want);
+                    string Full(ClassDefinition c) => FullName(c.Namespace ?? definition.Namespace, c.Name);
+                    if (Full(old) != Full(want))
+                        renames.Add((old.Name, Full(old), want.Name, Full(want)));
+                }, NewClass, After(LayerKeys, "classes"), reorder: false);
+            Items(yaml, r => r, "interfaces", definition.Interfaces, f == 0 ? change.Interfaces.Where(i => !layer.Definitions.Any(d => d.Interfaces.Any(o => o.Cid == i.Cid))).ToList() : [],
+                i => i.Cid, "cid", interfaces.GetValueOrDefault, (at, old, want) => Interface(yaml, at, old, want), NewInterface, After(LayerKeys, "interfaces"), reorder: false);
+            Items(yaml, r => r, "associations", definition.Associations, f == 0 ? change.Associations.Where(a => !layer.Definitions.Any(d => d.Associations.Any(o => o.Id == a.Id))).ToList() : [],
+                a => a.Id, "id", associations.GetValueOrDefault, (at, old, want) =>
+                {
+                    End(yaml, r => (YamlMappingNode)YamlText.Get(at(r), "source")!, old.Source, want.Source);
+                    End(yaml, r => (YamlMappingNode)YamlText.Get(at(r), "target")!, old.Target, want.Target);
+                }, NewAssociation, [], reorder: false);
+            texts[file] = yaml.Result;
+        }
+        // Extensions name the classes they extend: a renamed one by its new name.
+        foreach (var file in layer.Files.Model)
+        {
+            var yaml = new YamlText(texts[file]);
+            foreach (var (oldName, oldFull, name, full) in renames)
+            {
+                // A plain name stays plain while the class keeps its namespace.
+                var sameNamespace = oldFull[..^oldName.Length] == full[..^name.Length];
+                for (var i = 0; i < YamlText.Items(yaml.Root, "extensions").Count; i++)
+                {
+                    var index = i;
+                    YamlMappingNode At(YamlMappingNode r) => (YamlMappingNode)YamlText.Items(r, "extensions")[index];
+                    var value = YamlText.Value(At(yaml.Root), "class");
+                    if (value == oldFull || value == oldName)
+                        yaml.Set(At, "class", YamlText.Scalar(value == oldName && sameNamespace ? name : full));
+                }
+            }
+            texts[file] = yaml.Result;
+        }
+        foreach (var (file, text) in texts.ToList())
+            if (text == File.ReadAllText(file))
+                texts.Remove(file);
+        return texts;
+    }
+
+    /// <summary>
+    /// A list of items with ids (classes, properties, associations, ...): those no longer wanted are removed, the others
+    /// changed, new ones added at the end; with <paramref name="reorder"/> then put in the wanted order.
+    /// </summary>
+    private static void Items<T>(YamlText yaml, YamlText.At parent, string key, IReadOnlyList<T> olds, IReadOnlyList<T> added, Func<T, int> id, string idKey,
+        Func<int, T?> wanted, Action<YamlText.At, T, T> edit, Func<T, string> text, string[] before, bool reorder, IReadOnlyList<T>? order = null)
+        where T : class
+    {
+        YamlText.At At(int itemId) => r => YamlText.Items(parent(r), key).OfType<YamlMappingNode>().First(i => YamlText.Value(i, idKey) == Id(itemId));
+        foreach (var old in olds.Reverse())
+            if (wanted(id(old)) is not { } want)
+                yaml.RemoveAt(parent, key, YamlText.Items(parent(yaml.Root), key).ToList().IndexOf(At(id(old))(yaml.Root)));
+            else
+                edit(At(id(old)), old, want);
+        foreach (var add in added)
+            yaml.Insert(parent, key, YamlText.Items(parent(yaml.Root), key).Count, text(add), block: true, before);
+        if (!reorder || order == null)
+            return;
+        for (var i = 0; i < order.Count; i++)
+        {
+            var ids = YamlText.Items(parent(yaml.Root), key).OfType<YamlMappingNode>().Select(p => YamlText.Value(p, idKey)).ToList();
+            var from = ids.IndexOf(Id(id(order[i])));
+            if (from != i)
+                yaml.Move(parent, key, from, i);
+        }
+    }
+
+    private static void Set(YamlText yaml, YamlText.At at, string[] keys, string key, object? from, object? to)
+    {
+        if (!Equals(from, to))
+            yaml.Set(at, key, to == null ? null : YamlText.Scalar(to), After(keys, key));
+    }
+
+    private static string? Blank(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+
+    private static void Class(YamlText yaml, YamlText.At at, ClassDefinition old, ClassDefinition want)
+    {
+        Set(yaml, at, ClassKeys, "name", old.Name, want.Name);
+        Set(yaml, at, ClassKeys, "namespace", old.Namespace, Blank(want.Namespace));
+        Set(yaml, at, ClassKeys, "base", old.Base, Blank(want.Base));
+        Set(yaml, at, ClassKeys, "mapping", old.Mapping, Blank(want.Mapping));
+        Set(yaml, at, ClassKeys, "table", old.Table, Blank(want.Table));
+        if (!old.Interfaces.SequenceEqual(want.Interfaces))
+            yaml.Set(at, "interfaces", want.Interfaces.Count == 0 ? null : YamlText.Flow(want.Interfaces), After(ClassKeys, "interfaces"));
+        Properties(yaml, at, old.Properties, want.Properties, want.Name);
+    }
+
+    private static void Interface(YamlText yaml, YamlText.At at, InterfaceDefinition old, InterfaceDefinition want)
+    {
+        Set(yaml, at, InterfaceKeys, "name", old.Name, want.Name);
+        Set(yaml, at, InterfaceKeys, "namespace", old.Namespace, Blank(want.Namespace));
+        Set(yaml, at, InterfaceKeys, "external", old.External ? true : null, want.External ? true : null);
+        Properties(yaml, at, old.Properties, want.Properties, want.Name);
+        Unique(want.References, r => r.Id, $"references of {want.Name}");
+        var references = want.References.ToDictionary(r => r.Id);
+        Items(yaml, at, "references", old.References, [.. want.References.Where(r => old.References.All(o => o.Id != r.Id))], r => r.Id, "id",
+            references.GetValueOrDefault, (item, before, after) =>
+            {
+                Set(yaml, item, ReferenceKeys, "name", before.Name, after.Name);
+                Set(yaml, item, ReferenceKeys, "class", before.Class, after.Class);
+                Set(yaml, item, ReferenceKeys, "required", before.Required ? true : null, after.Required ? true : null);
+            }, Reference, [], reorder: true, want.References);
+    }
+
+    private static void Properties(YamlText yaml, YamlText.At at, IReadOnlyList<PropertyDefinition> olds, IReadOnlyList<PropertyDefinition> wants, string owner)
+    {
+        Unique(wants, p => p.Id, $"properties of {owner}");
+        var wanted = wants.ToDictionary(p => p.Id);
+        Items(yaml, at, "properties", olds, [.. wants.Where(p => olds.All(o => o.Id != p.Id))], p => p.Id, "id", wanted.GetValueOrDefault, (item, before, after) =>
+        {
+            Set(yaml, item, PropertyKeys, "name", before.Name, after.Name);
+            Set(yaml, item, PropertyKeys, "type", Type(before.Type), Type(after.Type));
+            Set(yaml, item, PropertyKeys, "required", before.Required ? true : null, after.Required ? true : null);
+            Set(yaml, item, PropertyKeys, "maxLength", before.MaxLength, after.MaxLength);
+            Set(yaml, item, PropertyKeys, "precision", before.Precision, after.Precision);
+            Set(yaml, item, PropertyKeys, "scale", before.Scale, after.Scale);
+        }, Property, ["references"], reorder: true, wants);
+    }
+
+    private static void End(YamlText yaml, YamlText.At at, AssociationEndDefinition old, AssociationEndDefinition want)
+    {
+        Set(yaml, at, EndKeys, "class", old.Class, want.Class);
+        Set(yaml, at, EndKeys, "property", old.Property, want.Property);
+        Set(yaml, at, EndKeys, "multiplicity", old.Multiplicity, want.Multiplicity);
+    }
+
+    private static string Property(PropertyDefinition p) => YamlText.Flow(("id", p.Id), ("name", p.Name), ("type", Type(p.Type)),
+        ("required", p.Required ? true : null), ("maxLength", p.MaxLength), ("precision", p.Precision), ("scale", p.Scale));
+
+    private static string Reference(InterfaceReferenceDefinition r) => YamlText.Flow(("id", r.Id), ("name", r.Name), ("class", r.Class), ("required", r.Required ? true : null));
+
+    private static string EndText(AssociationEndDefinition e) => YamlText.Flow(("class", e.Class), ("property", e.Property), ("multiplicity", e.Multiplicity));
+
+    private static IEnumerable<string> Lines<T>(string key, IReadOnlyList<T> items, Func<T, string> text)
+        => items.Count == 0 ? [$"{key}: []"] : [$"{key}:", .. items.Select(i => "  - " + text(i))];
+
+    /// <summary>A new class as block lines.</summary>
+    private static string NewClass(ClassDefinition c)
+    {
+        var lines = new List<string> { $"cid: {c.Cid}", $"name: {YamlText.Scalar(c.Name)}" };
+        foreach (var (key, value) in new[] { ("namespace", c.Namespace), ("base", c.Base), ("mapping", c.Mapping), ("table", c.Table) })
+            if (Blank(value) is { } v)
+                lines.Add($"{key}: {YamlText.Scalar(v)}");
+        if (c.Interfaces.Count > 0)
+            lines.Add($"interfaces: {YamlText.Flow(c.Interfaces)}");
+        lines.AddRange(Lines("properties", c.Properties, Property));
+        return string.Join('\n', lines);
+    }
+
+    private static string NewInterface(InterfaceDefinition i)
+    {
+        var lines = new List<string> { $"cid: {i.Cid}", $"name: {YamlText.Scalar(i.Name)}" };
+        if (Blank(i.Namespace) is { } ns)
+            lines.Add($"namespace: {YamlText.Scalar(ns)}");
+        if (i.External)
+            lines.Add("external: true");
+        lines.AddRange(Lines("properties", i.Properties, Property));
+        if (i.References.Count > 0)
+            lines.AddRange(Lines("references", i.References, Reference));
+        return string.Join('\n', lines);
+    }
+
+    private static string NewAssociation(AssociationDefinition a)
+        => string.Join('\n', $"id: {a.Id}", $"source: {EndText(a.Source)}", $"target: {EndText(a.Target)}");
+
+    // ── Sheets ────────────────────────────────────────────────────────────────
+
+    /// <summary>The layer's sheets file, and its entry in the project file if it has none yet.</summary>
+    private static void Sheets(ResolvedProject project, ResolvedLayer layer, SheetsDefinition sheets, Dictionary<string, string> files)
+    {
+        var folder = System.IO.Path.GetDirectoryName(project.Path)!;
+        var file = layer.Files.Sheets.FirstOrDefault();
+        if (file == null)
+        {
+            var model = layer.Files.Model[0];
+            file = System.IO.Path.Combine(System.IO.Path.GetDirectoryName(model)!, System.IO.Path.GetFileNameWithoutExtension(model) + ".sheets.yaml");
+            var yaml = new YamlText(File.ReadAllText(project.Path));
+            YamlMappingNode At(YamlMappingNode root) => YamlText.Items(root, "layers").OfType<YamlMappingNode>()
+                .First(l => YamlText.Items(l, "model").OfType<YamlScalarNode>().Any(m => System.IO.Path.GetFullPath(System.IO.Path.Combine(folder, m.Value!)) == model));
+            yaml.Set(At, "sheets", YamlText.Flow([System.IO.Path.GetRelativePath(folder, file).Replace('\\', '/')]), "code");
+            files[project.Path] = yaml.Result;
+        }
+        var old = File.Exists(file) ? File.ReadAllText(file) : null;
+        var header = old == null
+            ? $"# Where the designer draws the classes of the {layer.Name} layer: the sheets of each package, the classes on them and their places.\n"
+            : string.Concat(old.ReplaceLineEndings("\n").Split('\n').TakeWhile(l => l.StartsWith('#')).Select(l => l + "\n"));
+        var text = SheetsDefinition.Write(sheets, header);
+        if (old?.Contains("\r\n") == true)
+            text = text.ReplaceLineEndings("\r\n");
+        if (text != old)
+            files[file] = text;
+    }
+}

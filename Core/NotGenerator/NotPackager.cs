@@ -55,7 +55,7 @@ public static class NotPackager
             packaged.Layers.Add(new NotProjectLayer
             {
                 Model = [.. layer.Files.Model.Select(Add)], Ui = [.. layer.Files.Ui.Select(Add)], Workflows = [.. layer.Files.Workflows.Select(Add)],
-                Rules = [.. layer.Files.Rules.Select(Add)], Events = [.. layer.Files.Events.Select(Add)], Code = [.. layer.Files.Code.Select(Add)],
+                Rules = [.. layer.Files.Rules.Select(Add)], Events = [.. layer.Files.Events.Select(Add)], Sheets = [.. layer.Files.Sheets.Select(Add)], Code = [.. layer.Files.Code.Select(Add)],
             });
 
         var dependencies = new List<PackageDependency>();

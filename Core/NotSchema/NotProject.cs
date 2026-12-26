@@ -68,6 +68,8 @@ public class NotProjectLayer
     public List<string> Workflows { get; set; } = [];
     public List<string> Rules { get; set; } = [];
     public List<string> Events { get; set; } = [];
+    /// <summary>Where the designer draws the layer's classes (sheets of its packages); the build does not read them.</summary>
+    public List<string> Sheets { get; set; } = [];
     /// <summary>
     /// C# files of the layer, e.g. Logic/**/*.cs with partial classes of its model classes: they are compiled into the
     /// model assembly of every project that builds on the layer (wildcards * and ** allowed).
@@ -301,7 +303,7 @@ public static class NotProjectLoader
         List<string> Full(List<string> files) => [.. files.Select(f => System.IO.Path.GetFullPath(System.IO.Path.Combine(folder, f)))];
         var files = new NotProjectLayer
         {
-            Model = Full(layer.Model), Ui = Full(layer.Ui), Workflows = Full(layer.Workflows), Rules = Full(layer.Rules), Events = Full(layer.Events),
+            Model = Full(layer.Model), Ui = Full(layer.Ui), Workflows = Full(layer.Workflows), Rules = Full(layer.Rules), Events = Full(layer.Events), Sheets = Full(layer.Sheets),
             Code = Code(folder, layer.Code),
         };
         Require(files.Model.Count > 0, $"Project '{project}': a layer has no model file.");

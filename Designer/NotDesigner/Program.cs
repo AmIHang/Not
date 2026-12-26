@@ -74,6 +74,15 @@ api.MapPost("/modules", (ModuleChange change, CancellationToken cancel) => Answe
     return new { project = ProjectSummary.Open(file), log };
 }));
 
+// The model as the designer draws it, and saving a layer's classes and sheets.
+var store = new DiskStore();
+api.MapGet("/model", (string path) => Answer(() => ModelDesign.Load(path)));
+api.MapPost("/model", (ModelChange change) => Answer(() =>
+{
+    var (model, written) = ModelDesign.Save(change, store);
+    return new { model, written };
+}));
+
 app.MapFallbackToFile("index.html");
 app.Run();
 

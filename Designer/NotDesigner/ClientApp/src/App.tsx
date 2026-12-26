@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react';
 import {
-  Accordion, ActionIcon, Alert, AppShell, Badge, Button, Card, Checkbox, Code, Group, Modal, SegmentedControl, Select, Stack, Table, Text,
+  Accordion, ActionIcon, Alert, AppShell, Badge, Button, Card, Checkbox, Code, Group, Modal, SegmentedControl, Select, Stack, Table, Tabs, Text,
   TextInput, Title, Tooltip, UnstyledButton,
 } from '@mantine/core';
 import { useDebouncedValue } from '@mantine/hooks';
+import { ModelDesigner } from './Model';
 import { api, modules, type Defaults, type FrameworkVersion, type ModuleFound, type ModuleSource, type ProjectKind, type ProjectSummary } from './api';
 
 // ── Recent projects ───────────────────────────────────────────────────────────
@@ -237,8 +238,9 @@ function ProjectView({ project, log, created, onChanged }: {
   project: ProjectSummary; log: string[]; created: boolean; onChanged: (p: ProjectSummary, log: string[]) => void;
 }) {
   const [adding, setAdding] = useState(false);
+  const [tab, setTab] = useState<string | null>('overview');
   return (
-    <Stack>
+    <Stack gap="sm">
       <div>
         <Group gap="sm">
           <Title order={3}>{project.name}</Title>
@@ -247,55 +249,66 @@ function ProjectView({ project, log, created, onChanged }: {
         </Group>
         <Text c="dimmed" size="sm">{project.path}</Text>
       </div>
-      {log.length > 0 && (
-        <Alert color="green" title={created ? 'Created' : 'Done'} withCloseButton onClose={() => onChanged(project, [])}>
-          {created && project.kind === 'application' && (
-            <Text size="sm">Next: build the client (in {project.name}.Web/ClientApp: <Code>npm install</Code>, <Code>npm run build</Code>), then run the host (<Code>dotnet run --project {project.name}.Web</Code>) and sign in as admin/admin.</Text>
-          )}
-          <Text className="designer-files" mt="xs">{log.map(l => <div key={l}>{l}</div>)}</Text>
-        </Alert>
-      )}
-      <Card withBorder>
-          <Group justify="space-between" mb="xs">
-            <Title order={5}>Builds on</Title>
-            <Button size="xs" variant="light" onClick={() => setAdding(true)}>Add module</Button>
-          </Group>
-          {project.references.length === 0 ? <Text size="sm" c="dimmed">No modules yet.</Text> : (
-          <Table>
-            <Table.Tbody>
-              {project.references.map(r => (
-                <Table.Tr key={r.name}>
-                  <Table.Td>{r.name}{r.version && <Badge ml="xs" variant="light" tt="none">{r.version}</Badge>}</Table.Td>
-                  <Table.Td className="designer-files">{r.path ?? ''}</Table.Td>
-                  <Table.Td>
-                    {!r.path ? <Text size="sm" c="dimmed">package</Text>
-                      : r.git ? <Text size="sm">{r.git}{r.branch && <Badge ml="xs" variant="light">{r.branch}</Badge>}</Text>
-                      : <Text size="sm" c="dimmed">folder</Text>}
-                  </Table.Td>
-                </Table.Tr>
+      <Tabs value={tab} onChange={setTab} keepMounted={false}>
+        <Tabs.List>
+          <Tabs.Tab value="overview">Overview</Tabs.Tab>
+          <Tabs.Tab value="model">Model</Tabs.Tab>
+        </Tabs.List>
+        <Tabs.Panel value="overview" pt="sm">
+          <Stack>
+            {log.length > 0 && (
+              <Alert color="green" title={created ? 'Created' : 'Done'} withCloseButton onClose={() => onChanged(project, [])}>
+                {created && project.kind === 'application' && (
+                  <Text size="sm">Next: build the client (in {project.name}.Web/ClientApp: <Code>npm install</Code>, <Code>npm run build</Code>), then run the host (<Code>dotnet run --project {project.name}.Web</Code>) and sign in as admin/admin.</Text>
+                )}
+                <Text className="designer-files" mt="xs">{log.map(l => <div key={l}>{l}</div>)}</Text>
+              </Alert>
+            )}
+            <Card withBorder>
+                <Group justify="space-between" mb="xs">
+                  <Title order={5}>Builds on</Title>
+                  <Button size="xs" variant="light" onClick={() => setAdding(true)}>Add module</Button>
+                </Group>
+                {project.references.length === 0 ? <Text size="sm" c="dimmed">No modules yet.</Text> : (
+                <Table>
+                  <Table.Tbody>
+                    {project.references.map(r => (
+                      <Table.Tr key={r.name}>
+                        <Table.Td>{r.name}{r.version && <Badge ml="xs" variant="light" tt="none">{r.version}</Badge>}</Table.Td>
+                        <Table.Td className="designer-files">{r.path ?? ''}</Table.Td>
+                        <Table.Td>
+                          {!r.path ? <Text size="sm" c="dimmed">package</Text>
+                            : r.git ? <Text size="sm">{r.git}{r.branch && <Badge ml="xs" variant="light">{r.branch}</Badge>}</Text>
+                            : <Text size="sm" c="dimmed">folder</Text>}
+                        </Table.Td>
+                      </Table.Tr>
+                    ))}
+                  </Table.Tbody>
+                </Table>
+                )}
+              </Card>
+            <Modal opened={adding} onClose={() => setAdding(false)} title="Add module" size="xl">
+              <AddModule project={project} onAdded={(p, done) => { setAdding(false); onChanged(p, done); }} />
+            </Modal>
+            <Accordion multiple variant="separated" defaultValue={project.layers.filter(l => l.own).map(l => l.name)}>
+              {[...project.layers].reverse().map(layer => (
+                <Accordion.Item key={layer.name} value={layer.name}>
+                  <Accordion.Control>
+                    <Group>
+                      <Text fw={500}>{layer.name}</Text>
+                      <Badge variant="light" color={layer.own ? 'blue' : 'gray'}>{layer.own ? 'this project' : 'referenced'}</Badge>
+                      {layer.name === project.top && <Badge variant="outline">top layer</Badge>}
+                      <Text size="sm" c="dimmed">{layer.namespace}</Text>
+                    </Group>
+                  </Accordion.Control>
+                  <Accordion.Panel><LayerView layer={layer} /></Accordion.Panel>
+                </Accordion.Item>
               ))}
-            </Table.Tbody>
-          </Table>
-          )}
-        </Card>
-      <Modal opened={adding} onClose={() => setAdding(false)} title="Add module" size="xl">
-        <AddModule project={project} onAdded={(p, done) => { setAdding(false); onChanged(p, done); }} />
-      </Modal>
-      <Accordion multiple variant="separated" defaultValue={project.layers.filter(l => l.own).map(l => l.name)}>
-        {[...project.layers].reverse().map(layer => (
-          <Accordion.Item key={layer.name} value={layer.name}>
-            <Accordion.Control>
-              <Group>
-                <Text fw={500}>{layer.name}</Text>
-                <Badge variant="light" color={layer.own ? 'blue' : 'gray'}>{layer.own ? 'this project' : 'referenced'}</Badge>
-                {layer.name === project.top && <Badge variant="outline">top layer</Badge>}
-                <Text size="sm" c="dimmed">{layer.namespace}</Text>
-              </Group>
-            </Accordion.Control>
-            <Accordion.Panel><LayerView layer={layer} /></Accordion.Panel>
-          </Accordion.Item>
-        ))}
-      </Accordion>
+            </Accordion>
+          </Stack>
+        </Tabs.Panel>
+        <Tabs.Panel value="model" pt="sm"><ModelDesigner path={project.path} /></Tabs.Panel>
+      </Tabs>
     </Stack>
   );
 }
