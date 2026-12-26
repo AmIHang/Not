@@ -45,7 +45,7 @@ public static class YamlTree
     /// <summary>A value on one line: { a: 1, b: [x, y] }.</summary>
     public static string Flow(JsonNode? value) => value switch
     {
-        JsonObject o => o.Count == 0 ? "{}" : $"{{ {string.Join(", ", o.Select(p => $"{YamlText.Scalar(p.Key)}: {Flow(p.Value)}"))} }}",
+        JsonObject o => o.Count == 0 ? "{}" : $"{{ {string.Join(", ", o.Select(p => $"{YamlText.Key(p.Key)}: {Flow(p.Value)}"))} }}",
         JsonArray a => $"[{string.Join(", ", a.Select(Flow))}]",
         _ => Scalar(value),
     };
@@ -54,7 +54,7 @@ public static class YamlTree
     /// A value as block lines, indented from 0 (a mapping's keys, a sequence's dashes); short parts stay on one line.
     /// Ends with a line break, so it goes below its key even when it is a single line (lookups:\n  default: { ... }).
     /// </summary>
-    public static string Block(JsonNode value)
+    public static string Block(JsonNode value, Identity? identity = null)
     {
         var lines = new List<string>();
         void Add(JsonNode? node, int indent)
@@ -64,8 +64,8 @@ public static class YamlTree
             {
                 case JsonObject o:
                     foreach (var (key, v) in o)
-                        if (Short(v)) lines.Add($"{pad}{YamlText.Scalar(key)}: {Flow(v)}");
-                        else { lines.Add($"{pad}{YamlText.Scalar(key)}:"); Add(v, indent + 2); }
+                        if (Short(v) && !Listed(key, v, identity)) lines.Add($"{pad}{YamlText.Key(key)}: {Flow(v)}");
+                        else { lines.Add($"{pad}{YamlText.Key(key)}:"); Add(v, indent + 2); }
                     break;
                 case JsonArray a:
                     foreach (var item in a)
@@ -97,7 +97,15 @@ public static class YamlTree
     };
 
     /// <summary>A value as it is written after its key: one line if short, else block lines.</summary>
-    public static string Render(JsonNode? value) => Short(value) ? Flow(value) : Block(value!);
+    public static string Render(JsonNode? value, string? key = null, Identity? identity = null)
+        => Short(value) && !(key != null && Listed(key, value, identity)) ? Flow(value) : Block(value!, identity);
+
+    /// <summary>
+    /// A list whose entries have identities (workflows, rules, events): written in block style however short, so each
+    /// entry has lines of its own (its comments, its override markers) and changes entry by entry.
+    /// </summary>
+    private static bool Listed(string key, JsonNode? value, Identity? identity)
+        => identity != null && value is JsonArray { Count: > 0 } list && list.All(i => i is JsonObject o && identity(key, o) != null);
 
     /// <summary>Whether a node holds the given value (scalars by their text as read; mappings without regard to key order).</summary>
     public static bool Same(YamlNode node, JsonNode? value) => (node, value) switch
@@ -114,6 +122,15 @@ public static class YamlTree
     /// block style, anything else replaced only if it differs. A new key goes before the first of <paramref name="before"/>.
     /// </summary>
     public static void Apply(YamlText yaml, YamlText.At at, string key, JsonNode? value, params string[] before)
+        => Apply(yaml, at, key, value, null, before);
+
+    /// <summary>
+    /// What makes an entry of a list the same one: given the list's key and the entry, its identity (null: none). A list
+    /// whose entries all have one is changed entry by entry: the others keep their text and comments.
+    /// </summary>
+    public delegate string? Identity(string list, JsonObject item);
+
+    public static void Apply(YamlText yaml, YamlText.At at, string key, JsonNode? value, Identity? identity, params string[] before)
     {
         var map = at(yaml.Root);
         var existing = YamlText.Get(map, key);
@@ -128,7 +145,7 @@ public static class YamlTree
         var flowParent = YamlText.IsFlow(map);
         if (existing == null)
         {
-            yaml.Set(at, key, flowParent ? Flow(value) : Render(value), before);
+            yaml.Set(at, key, flowParent ? Flow(value) : Render(value, key, identity), before);
             return;
         }
         if (Same(existing, value))
@@ -139,12 +156,72 @@ public static class YamlTree
             var keys = wanted.Select(p => p.Key).ToList();
             // New and changed keys first, then the ones to go: the mapping never becomes empty on the way.
             for (var i = 0; i < keys.Count; i++)
-                Apply(yaml, Child, keys[i], wanted[keys[i]], [.. keys.Skip(i + 1)]);
+                Apply(yaml, Child, keys[i], wanted[keys[i]], identity, [.. keys.Skip(i + 1)]);
             foreach (var gone in current.Children.Keys.OfType<YamlScalarNode>().Select(k => k.Value ?? "").Where(k => !wanted.ContainsKey(k)).ToList())
                 yaml.Set(Child, gone, null);
             return;
         }
+        if (identity != null && value is JsonArray list && existing is YamlSequenceNode sequence && Entries(yaml, at, key, list, sequence, identity))
+            return;
         // A flow value stays on one line while it fits; a block one stays in block style.
-        yaml.Set(at, key, flowParent || YamlText.IsFlow(existing) && Short(value) ? Flow(value) : Render(value));
+        yaml.Set(at, key, flowParent || YamlText.IsFlow(existing) && Short(value) && !Listed(key, value, identity) ? Flow(value) : Render(value, key, identity));
+    }
+
+    /// <summary>An entry as a list item: one line if short, else block lines.</summary>
+    private static string Item(JsonObject entry) => Short(entry) ? Flow(entry) : Block(entry).TrimEnd('\n');
+
+    /// <summary>
+    /// A block list changed entry by entry, matched by their identities: entries no longer there go (with their
+    /// comments), changed ones change in place, new ones come where they are wanted, then the order is made. False if
+    /// not every entry has an identity of its own (the list is then replaced as a whole).
+    /// </summary>
+    private static bool Entries(YamlText yaml, YamlText.At at, string key, JsonArray wanted, YamlSequenceNode existing, Identity identity)
+    {
+        string? IdOf(JsonNode? node) => node is JsonObject o ? identity(key, o) : null;
+        var ids = wanted.Select(IdOf).ToList();
+        var had = existing.Children.Select(c => IdOf(ToJson(c))).ToList();
+        if (YamlText.IsFlow(existing) || ids.Concat(had).Any(id => id == null) || ids.Distinct().Count() != ids.Count || had.Distinct().Count() != had.Count)
+            return false;
+        List<string?> Now() => [.. YamlText.Items(at(yaml.Root), key).Select(c => IdOf(ToJson(c)))];
+
+        foreach (var gone in had.Where(id => !ids.Contains(id)))
+            yaml.RemoveAt(at, key, Now().IndexOf(gone));
+        for (var i = 0; i < wanted.Count; i++)
+        {
+            var id = ids[i];
+            var entry = (JsonObject)wanted[i]!;
+            var index = Now().IndexOf(id);
+            if (index < 0)
+            {
+                yaml.Insert(at, key, Math.Min(i, Now().Count), Item(entry), block: true);
+                continue;
+            }
+            var node = YamlText.Items(at(yaml.Root), key)[index];
+            if (Same(node, entry))
+                continue;
+            if (node is YamlMappingNode { Children.Count: > 0 } mapping && !YamlText.IsFlow(mapping)
+                && mapping.Children.Keys.First() is YamlScalarNode { Value: { } first } && entry.ContainsKey(first))
+            {
+                // A block entry key by key (its first key stays: the item's line starts with it).
+                YamlMappingNode Entry(YamlMappingNode root) => (YamlMappingNode)YamlText.Items(at(root), key).First(c => IdOf(ToJson(c)) == id);
+                var keys = entry.Select(p => p.Key).ToList();
+                for (var k = 0; k < keys.Count; k++)
+                    Apply(yaml, Entry, keys[k], entry[keys[k]], identity, [.. keys.Skip(k + 1)]);
+                foreach (var gone in mapping.Children.Keys.OfType<YamlScalarNode>().Select(k => k.Value ?? "").Where(k => !entry.ContainsKey(k)).ToList())
+                    yaml.Set(Entry, gone, null);
+            }
+            else
+            {
+                yaml.RemoveAt(at, key, index);
+                yaml.Insert(at, key, Math.Min(index, Now().Count), Item(entry), block: true);
+            }
+        }
+        for (var i = 0; i < ids.Count; i++)
+        {
+            var from = Now().IndexOf(ids[i]);
+            if (from != i)
+                yaml.Move(at, key, from, i);
+        }
+        return true;
     }
 }

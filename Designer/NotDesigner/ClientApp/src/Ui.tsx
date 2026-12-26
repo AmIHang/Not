@@ -6,9 +6,10 @@ import {
 import { MenuEditor } from './MenuEditor';
 import { Origin, OtherStyles, TextsField, ValueField, type FieldProps } from './uiFields';
 import { FormBuilder } from './FormBuilder';
-import { ui as uiApi, type UiEntity, type UiMember, type UiView, type Yaml, type YamlObject } from './api';
+import { ui as uiApi, type UiEntity, type UiKind, type UiMember, type UiView, type Yaml, type YamlObject } from './api';
+import { RulesEditor } from './RulesEditor';
 import {
-  ACCENTS, column, columnOf, CONTROLS, diffLines, effective, get, isObject, overridesOf, resultOf, set, textOf, toYaml, unitsOf, withText,
+  ACCENTS, column, columnOf, CONTROLS, diffLines, unitValue, effective, get, isObject, overridesOf, resultOf, set, textOf, toYaml, unitsOf, withText,
 } from './uiState';
 
 /** What the layer's UI file sets, by entity (null: nothing). */
@@ -17,14 +18,22 @@ type Drafts = Record<string, YamlObject | null>;
 const ownOf = (view: UiView): Drafts => Object.fromEntries(view.entities.map(e => [e.fullName, e.own ? structuredClone(e.own) : null]));
 
 /** The UI of the project's top layer: the entities in a tree on the right, the chosen one's UI in the middle. */
-export function UiDesigner({ path }: { path: string }) {
+/**
+ * The entities of one of the top layer's files (the UI, or its workflows, rules or events): a tree on the right, the
+ * chosen entity in the middle. chosen and setChosen from outside keep one entity chosen across several of them.
+ */
+export function UiDesigner({ path, kind = 'ui', chosen: outerChosen, setChosen: outerSetChosen }: {
+  path: string; kind?: UiKind; chosen?: string | null; setChosen?: (fullName: string) => void;
+}) {
   const [view, setView] = useState<UiView | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   // The chosen entity stays chosen when a save loads the UI again.
-  const [chosen, setChosen] = useState<string | null>(null);
-  useEffect(() => { uiApi.load(path).then(setView).catch(e => setProblem((e as Error).message)); }, [path]);
+  const [ownChosen, setOwnChosen] = useState<string | null>(null);
+  const chosen = outerSetChosen ? outerChosen ?? null : ownChosen;
+  const setChosen = outerSetChosen ?? setOwnChosen;
+  useEffect(() => { uiApi.load(path, kind).then(setView).catch(e => setProblem((e as Error).message)); }, [path, kind]);
   if (problem && !view) return <Alert color="red">{problem}</Alert>;
-  if (!view) return <Text c="dimmed">Loading the UI…</Text>;
+  if (!view) return <Text c="dimmed">Loading…</Text>;
   return <Editor key={view.version} path={path} view={view} onSaved={setView}
     chosen={chosen ?? view.entities.find(e => e.layer === view.layer)?.fullName ?? null} setChosen={setChosen} />;
 }
@@ -59,7 +68,7 @@ function Editor({ path, view, onSaved, chosen, setChosen }: {
   const save = async () => {
     setSaving(true); setProblem(null);
     try {
-      const result = await uiApi.save(path, view.version, view.layer, Object.fromEntries(changed.map(k => [k, current[k]])));
+      const result = await uiApi.save(path, view.version, view.layer, Object.fromEntries(changed.map(k => [k, current[k]])), view.kind);
       onSaved(result.ui);
     } catch (e) {
       setProblem((e as Error).message);
@@ -87,8 +96,11 @@ function Editor({ path, view, onSaved, chosen, setChosen }: {
         {problem && <Alert color="red" withCloseButton onClose={() => setProblem(null)} m="xs">{problem}</Alert>}
         <ScrollArea className="ui-content">
           {entity
-            ? <EntityEditor key={entity.fullName} entity={entity} own={current[entity.fullName]} languages={view.languages}
-                entities={view.entities} layer={view.layer} onChange={step => change(entity.fullName, step)} onDiff={setDiff} />
+            ? view.kind === 'ui'
+              ? <EntityEditor key={entity.fullName} entity={entity} own={current[entity.fullName]} languages={view.languages}
+                  entities={view.entities} layer={view.layer} onChange={step => change(entity.fullName, step)} onDiff={setDiff} />
+              : <LogicEntity key={entity.fullName} kind={view.kind} entity={entity} own={current[entity.fullName]} languages={view.languages}
+                  layer={view.layer} onChange={step => change(entity.fullName, step)} onDiff={setDiff} />
             : <Text c="dimmed" size="sm" p="md">Choose an entity on the right.</Text>}
         </ScrollArea>
       </div>
@@ -547,6 +559,27 @@ function Lookups({ entity, ...props }: Omit<FieldProps, 'path'> & { entity: UiEn
   );
 }
 
+// ── Workflows, rules and events ───────────────────────────────────────────────
+
+function LogicEntity({ kind, entity, own, languages, layer, onChange, onDiff }: {
+  kind: UiKind; entity: UiEntity; own: YamlObject | null; languages: string[]; layer: string;
+  onChange: (step: (own: YamlObject) => void) => void; onDiff: (unit: string) => void;
+}) {
+  const origin = (unit: string) => <UnitOrigin unit={unit} entity={entity} own={own} onDiff={onDiff} />;
+  const overridden = overridesOf(entity, own);
+  return (
+    <Stack p="md" gap="sm">
+      <div>
+        <Title order={4}>{entity.fullName.split('.').pop()}</Title>
+        <Text size="xs" c="dimmed">{entity.fullName}{entity.layer ? `, declared in ${entity.layer}` : ', a platform type'}
+          {entity.layer && entity.layer !== layer ? `: what is set here overlays it in ${layer}` : ''}</Text>
+        {overridden.length > 0 && <Text size="xs" c="orange.8">Overrides {[...new Set(overridden.map(u => entity.origins[u]))].join(', ')}: {overridden.map(u => u.split('/').slice(1).join('/')).join(', ')}</Text>}
+      </div>
+      {kind === 'rules' && <RulesEditor entity={entity} own={own} languages={languages} origin={origin} onChange={onChange} />}
+    </Stack>
+  );
+}
+
 // ── Overrides ─────────────────────────────────────────────────────────────────
 
 /** Which lower layer sets a unit (the highest), and whether this layer's file overrides it, with its diff. */
@@ -564,9 +597,8 @@ function UnitOrigin({ unit, entity, own, onDiff }: { unit: string; entity: UiEnt
 
 /** What a unit is below (the highest lower layer named) and what it becomes with this layer's file, line by line. */
 function DiffView({ entity, unit, own, layer }: { entity: UiEntity; unit: string; own: YamlObject | null; layer: string }) {
-  const path = unit.split('/');
-  const below = get(entity.below, path);
-  const mine = get(own ?? undefined, path);
+  const below = unitValue(entity.below, unit);
+  const mine = unitValue(own ?? undefined, unit);
   const lines = diffLines(toYaml(below, true), toYaml(resultOf(unit, below, mine), true));
   return (
     <Stack gap="xs">

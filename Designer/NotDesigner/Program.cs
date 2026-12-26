@@ -84,7 +84,7 @@ api.MapPost("/model", (ModelChange change) => Answer(() =>
 }));
 
 // The UI of a layer as the designer edits it, and saving it.
-api.MapGet("/ui", (string path, string? layer) => Answer(() => UiDesign.Load(path, layer)));
+api.MapGet("/ui", (string path, string? layer, string? kind) => Answer(() => UiDesign.Load(path, layer, kind)));
 api.MapPost("/ui", (UiChange change) => Answer(() =>
 {
     var (ui, written) = UiDesign.Save(change, store);

@@ -209,6 +209,81 @@ public sealed class UiDesignTests : IDisposable
         Assert.Contains("    lists:\n          mine: { columns: [Number] }", text.Replace("          lists:", "    lists:"));
     }
 
+    [Fact]
+    public void Rules_OfALowerLayer_AreSwitchedOffInTheLayersOwnRuleFile()
+    {
+        CreateOnBase();
+        File.WriteAllText(Path.Combine(_dir.FullName, "base", "base.notproject"),
+            "name: Base\nlayers:\n  - model: [base.yaml]\n    ui: [base.ui.yaml]\n    rules: [base.rules.yaml]\n");
+        File.WriteAllText(Path.Combine(_dir.FullName, "base", "base.rules.yaml"),
+            "packages:\n  Acme.Base:\n    entities:\n      Order:\n        rules:\n          - unique: [Number]\n");
+        var view = UiDesign.Load(Project, kindKey: "rules");
+        var order = Entity(view, "Acme.Base.Order");
+        Assert.Equal("rules", view.Kind);
+        Assert.Equal("Base", order.Origins["rules/unique:Number"]);
+        Assert.Contains("unique:Number", order.Below["rules"]!.ToJsonString());
+
+        UiDesign.Save(new UiChange(Project, view.Version, "Shop", new()
+        {
+            ["Acme.Base.Order"] = JsonNode.Parse("""{ "rules": [{ "name": "unique:Number", "enabled": false }, { "name": "HasNumber", "required": "Number" }] }""")!.AsObject(),
+        }, "rules"), new Store());
+
+        Assert.Contains("    rules: [shop.rules.yaml]", File.ReadAllText(Project));
+        Assert.Equal("""
+            # The rules of the Shop layer: what objects of its entities must keep.
+            packages:
+              Acme.Base:
+                entities:
+                  Order:
+                    rules:
+                      # BEGIN Override of Base
+                      - { name: "unique:Number", enabled: false }
+                      # END Override of Base
+                      - { name: HasNumber, required: Number }
+
+            """, File.ReadAllText(Path.Combine(_dir.FullName, "shop.rules.yaml")).ReplaceLineEndings("\n"));
+    }
+
+    [Fact]
+    public void AShortListOfEntries_IsWrittenInBlockStyle_SoItsEntriesHaveLinesOfTheirOwn()
+    {
+        var text = new YamlText("a: 1\nrules: [{ name: X, required: A }]\n");
+
+        YamlTree.Apply(text, r => r, "rules", JsonNode.Parse("""[{ "name": "X", "required": "B" }]"""), UiIdentity.Of);
+        YamlTree.Apply(text, r => r, "events", JsonNode.Parse("""[{ "name": "E", "on": "saving" }]"""), UiIdentity.Of);
+
+        Assert.Equal("a: 1\nrules:\n  - { name: X, required: B }\nevents:\n  - { name: E, on: saving }\n", text.Result);
+    }
+
+    [Fact]
+    public void AList_ChangesEntryByEntry_AndTheOthersKeepTheirComments()
+    {
+        var text = new YamlText("""
+            rules:
+              # Each number once.
+              - unique: [Number]
+              - name: Long
+                # At least three.
+                length: { feature: Number, min: 3 }
+              - { name: Gone, required: Number }
+            """);
+
+        YamlTree.Apply(text, r => r, "rules", JsonNode.Parse("""
+            [{ "name": "Long", "length": { "feature": "Number", "min": 4 } }, { "unique": ["Number"] }, { "name": "New", "required": "Number" }]
+            """), UiIdentity.Of);
+
+        Assert.Equal("""
+            rules:
+              - name: Long
+                # At least three.
+                length: { feature: Number, min: 4 }
+              # Each number once.
+              - unique: [Number]
+              - { name: New, required: Number }
+
+            """, text.Result.ReplaceLineEndings("\n"));
+    }
+
     [Theory]
     [InlineData("a: 1\n", """{ "a": 2 }""", "a: 2\n")]
     [InlineData("a:\n  b: 1   # keep\n  c: 2\n", """{ "a": { "b": 1, "d": [1, 2] } }""", "a:\n  b: 1   # keep\n  d: [1, 2]\n")]

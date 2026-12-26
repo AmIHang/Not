@@ -68,6 +68,50 @@ export const CONTROLS = ['text', 'multiline', 'number', 'checkbox', 'date', 'sel
 
 /** The sections whose items are each a unit of an override; an entity's style and texts are units of their own. */
 const NAMED = ['features', 'lists', 'forms', 'lookups', 'menus', 'customFeatures'];
+/** The sections that are lists of entries (in files of their own): an entry is a unit, found by its identity. */
+export const LISTS = ['workflows', 'rules', 'events'];
+
+const text = (v: Yaml | undefined) => (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean' ? String(v) : undefined);
+
+/** A rule's name from its kind and features, as the merger gives it; undefined for an expression rule or a group. */
+function ruleName(r: YamlObject): string | undefined {
+  if (Array.isArray(r.unique)) return `unique:${r.unique.map(x => String(x)).join(',')}`;
+  if (text(r.required)) return `required:${text(r.required)}`;
+  for (const kind of ['range', 'length', 'regex']) if (isObject(r[kind])) return `${kind}:${text(get(r[kind], ['feature'])) ?? ''}`;
+  if (text(r.noCycle)) return `noCycle:${text(r.noCycle)}`;
+  if (text(r.emptyOnDelete)) return `emptyOnDelete:${text(r.emptyOnDelete)}`;
+  return undefined;
+}
+
+/** What makes an entry of a list the same one, as the merger matches them: a workflow by type and name, a rule or event by name. */
+export function identityOf(section: string, entry: YamlObject): string | undefined {
+  if (section === 'workflows') return text(entry.name) ? `${text(entry.type) ?? 'Custom'}:${text(entry.name)}` : undefined;
+  if (section === 'rules') return text(entry.name) ?? ruleName(entry);
+  if (section === 'events') return text(entry.name) ?? (text(entry.cascadeDelete) ? `cascadeDelete:${text(entry.cascadeDelete)}` : undefined);
+  return undefined;
+}
+
+/** The entries of a list section, each with its identity. */
+export function entriesOf(value: Yaml | undefined, section: string): { id: string; entry: YamlObject }[] {
+  const list = get(value, [section]);
+  return (Array.isArray(list) ? list.filter(isObject) : []).flatMap(entry => { const id = identityOf(section, entry); return id ? [{ id, entry }] : []; });
+}
+
+/** A unit's value: a named item of a section, or an entry of a list section by its identity. */
+export function unitValue(value: Yaml | undefined, unit: string): Yaml | undefined {
+  const [section, ...rest] = unit.split('/');
+  if (LISTS.includes(section)) return entriesOf(value, section).find(e => e.id === rest.join('/'))?.entry;
+  return get(value, unit.split('/'));
+}
+
+/** Whether a rule or event entry says what to do (else it only switches the one of its name on or off). */
+export function acts(section: string, entry: YamlObject) {
+  if (section === 'events') return Array.isArray(entry.steps) && entry.steps.length > 0 || entry.cascadeDelete !== undefined;
+  if (section === 'rules') return RULE_KINDS.some(k => entry[k] !== undefined) || entry.group !== undefined;
+  return true;
+}
+
+export const RULE_KINDS = ['unique', 'required', 'range', 'length', 'regex', 'noCycle', 'emptyOnDelete', 'expression', 'fail'];
 /** Units that replace what is below as a whole; the others overlay it key by key. */
 const WHOLE = ['lists', 'forms'];
 
@@ -77,6 +121,7 @@ export function unitsOf(own: YamlObject | null): string[] {
   const units = ['style', 'texts'].filter(k => isObject(own[k]) && Object.keys(own[k] as YamlObject).length > 0);
   for (const section of NAMED)
     if (isObject(own[section])) units.push(...Object.keys(own[section] as YamlObject).map(name => `${section}/${name}`));
+  for (const section of LISTS) units.push(...entriesOf(own, section).map(e => `${section}/${e.id}`));
   return units;
 }
 
@@ -87,6 +132,12 @@ export function overridesOf(entity: { origins: Record<string, string> }, own: Ya
 
 /** What a unit becomes: what the file sets over what is below (lists and forms replace it whole; lookups unless they say overlay). */
 export function resultOf(unit: string, below: Yaml | undefined, own: Yaml | undefined): Yaml | undefined {
+  // An entry of a list: replaced by one that says what to do, else only switched on or off.
+  const section = unit.split('/')[0];
+  if (LISTS.includes(section)) {
+    if (!isObject(own)) return below;
+    return acts(section, own) || !isObject(below) ? own : { ...below, ...(own.enabled === undefined ? {} : { enabled: own.enabled }) };
+  }
   const whole = WHOLE.includes(unit.split('/')[0]) || (unit.startsWith('lookups/') && !(isObject(own) && own.overlay === true));
   return whole || own === undefined ? own ?? below : merge(below, own);
 }

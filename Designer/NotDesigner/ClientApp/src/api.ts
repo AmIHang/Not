@@ -136,11 +136,13 @@ export interface UiEntity { fullName: string; layer: string | null; members: UiM
 
 /** file: the edited UI file (null until there is one); languages: "" is the fallback. */
 /** app: where the project's app runs while developing (it reads its UI again when the files change). */
-export interface UiView { version: string; layer: string; file: string | null; languages: string[]; entities: UiEntity[]; app: string | null }
+/** kind: which of the layer's files: ui, workflows, rules or events. */
+export type UiKind = 'ui' | 'workflows' | 'rules' | 'events';
+export interface UiView { version: string; layer: string; file: string | null; languages: string[]; entities: UiEntity[]; app: string | null; kind: UiKind }
 
 export const ui = {
-  load: (path: string, layer?: string) => call<UiView>('GET', `/ui?path=${encodeURIComponent(path)}${layer ? `&layer=${encodeURIComponent(layer)}` : ''}`),
+  load: (path: string, kind: UiKind = 'ui') => call<UiView>('GET', `/ui?path=${encodeURIComponent(path)}&kind=${kind}`),
   /** Saves the entities whose part of the file changes, as it shall be (null: the file sets nothing for it). */
-  save: (path: string, version: string, layer: string, entities: Record<string, YamlObject | null>) =>
-    call<{ ui: UiView; written: string[] }>('POST', '/ui', { path, version, layer, entities }),
+  save: (path: string, version: string, layer: string, entities: Record<string, YamlObject | null>, kind: UiKind = 'ui') =>
+    call<{ ui: UiView; written: string[] }>('POST', '/ui', { path, version, layer, entities, kind }),
 };

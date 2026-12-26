@@ -78,6 +78,12 @@ public sealed partial class YamlText
 
     private static readonly System.Text.Json.JsonSerializerOptions Quoted = new() { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
+    /// <summary>
+    /// A key as YAML: plain where it is a name (on, yes, no stay plain: a key is read as text); else quoted, e.g. "" for
+    /// the fallback of a text.
+    /// </summary>
+    public static string Key(string key) => Plain().IsMatch(key) ? key : System.Text.Json.JsonSerializer.Serialize(key, Quoted);
+
     /// <summary>A flow sequence of values, e.g. [Security, Contacts].</summary>
     public static string Flow(IEnumerable<string> items) => $"[{string.Join(", ", items.Select(Scalar))}]";
 
@@ -179,7 +185,7 @@ public sealed partial class YamlText
                 pairs.Insert(before.Select(b => pairs.FindIndex(p => p.Key == b)).FirstOrDefault(i => i >= 0, pairs.Count), (key, value));
             if (value?.Contains('\n') == true)
                 throw new InvalidOperationException($"'{key}' is in a mapping written as {{ }}: its value must be one line.");
-            Splice((int)map.Start.Index, EndOf(map), pairs.Count == 0 ? "{}" : $"{{ {string.Join(", ", pairs.Select(p => $"{Scalar(p.Key)}: {p.Value}"))} }}");
+            Splice((int)map.Start.Index, EndOf(map), pairs.Count == 0 ? "{}" : $"{{ {string.Join(", ", pairs.Select(p => $"{Key(p.Key)}: {p.Value}"))} }}");
             return;
         }
         var keyNode = KeyOf(map, key);
@@ -204,7 +210,7 @@ public sealed partial class YamlText
         if (value == null)
             return;
         var column = Column((int)map.Children[0].Key.Start.Index);
-        var line = $"{Spaces(column)}{Scalar(key)}:{After(value, column)}";
+        var line = $"{Spaces(column)}{Key(key)}:{After(value, column)}";
         var next = before.Select(b => KeyOf(map, b)).FirstOrDefault(k => k != null);
         if (next != null && next != map.Children[0].Key)
             InsertLines(LineStart((int)next.Start.Index), line);
@@ -245,6 +251,23 @@ public sealed partial class YamlText
         InsertLines(NextLine(ContentEnd(Get(map, key)!)), $"{indent}# {below}{_newLine}");
         keyNode = KeyOf(at(Root), key)!;
         InsertLines(LineStart((int)keyNode.Start.Index), $"{indent}# {above}{_newLine}");
+    }
+
+    /// <summary>
+    /// Puts a comment line above an item of a block sequence (above its own comments) and one below it, in the item's
+    /// indentation. Wrapping several items of one list goes from the last to the first: else an item's comment above
+    /// would take the one below the item before it for its own.
+    /// </summary>
+    public void WrapItem(At at, string key, int index, string above, string below)
+    {
+        if (Get(at(Root), key) is not YamlSequenceNode seq || IsFlow(seq))
+            throw new InvalidOperationException($"'{key}' is no list in block style: comments cannot go around its items.");
+        var item = seq.Children[index];
+        var dash = Text.LastIndexOf('-', (int)item.Start.Index);
+        var indent = Spaces(dash - LineStart(dash));
+        InsertLines(NextLine(ContentEnd(item)), $"{indent}# {below}{_newLine}");
+        item = ((YamlSequenceNode)Get(at(Root), key)!).Children[index];
+        InsertLines(ItemStart(item), $"{indent}# {above}{_newLine}");
     }
 
     // ── Sequences ─────────────────────────────────────────────────────────────

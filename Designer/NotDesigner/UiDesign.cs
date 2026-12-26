@@ -15,7 +15,9 @@ namespace Not.Designer;
 /// <param name="Version">Of the files a save changes.</param>
 /// <param name="File">The layer's UI file the designer edits (relative to the project), null until there is one.</param>
 /// <param name="App">Where the project's app runs while developing (its launch settings), if it has one.</param>
-public sealed record UiView(string Version, string Layer, string? File, IReadOnlyList<string> Languages, IReadOnlyList<UiEntityView> Entities, string? App);
+/// <param name="Kind">Which of the layer's files: ui, workflows, rules or events.</param>
+public sealed record UiView(string Version, string Layer, string? File, IReadOnlyList<string> Languages, IReadOnlyList<UiEntityView> Entities, string? App,
+    string Kind = "ui");
 
 /// <summary>
 /// An entity: <see cref="Below"/> the UI without the edited file, <see cref="Own"/> what the file sets for it (null: nothing),
@@ -28,10 +30,30 @@ public sealed record UiEntityView(string FullName, string? Layer, IReadOnlyList<
 public sealed record UiMember(string Name, string Kind, string? Type);
 
 /// <summary>A save: the entities whose part of the UI file changes, as it shall be (null: the file sets nothing for it).</summary>
-public sealed record UiChange(string Path, string Version, string Layer, Dictionary<string, JsonObject?> Entities);
+public sealed record UiChange(string Path, string Version, string Layer, Dictionary<string, JsonObject?> Entities, string? Kind = null);
+
+/// <summary>
+/// A kind of a layer's files the designer edits per entity: the UI, or its workflows, rules or events (each in files
+/// of their own, laid out like UI files). <see cref="Section"/>: the one section of an entity such files hold (null: the UI's).
+/// </summary>
+internal sealed record FileKind(string Key, string Extension, Func<NotProjectLayer, List<string>> Files, Func<string, UiDefinition> Parse,
+    string? Section, string[] Before);
 
 public static partial class UiDesign
 {
+    private static readonly FileKind[] Kinds =
+    [
+        new("ui", ".ui.yaml", f => f.Ui, LayerLoader.ParseUi, null, ["workflows", "rules", "events", "sheets", "code"]),
+        new("workflows", ".workflows.yaml", f => f.Workflows, LayerLoader.ParseWorkflows, "workflows", ["rules", "events", "sheets", "code"]),
+        new("rules", ".rules.yaml", f => f.Rules, LayerLoader.ParseRules, "rules", ["events", "sheets", "code"]),
+        new("events", ".events.yaml", f => f.Events, LayerLoader.ParseEvents, "events", ["sheets", "code"]),
+    ];
+
+    private static FileKind KindOf(string? key) => Kinds.FirstOrDefault(k => k.Key == (key ?? "ui")) ?? throw new ArgumentException($"There are no '{key}' files.");
+
+    /// <summary>The identity of a list's entries: workflows, rules and events by name, as the merger matches them.</summary>
+    private static string? Identity(string list, JsonObject item) => UiIdentity.Of(list, item);
+
     private static readonly ISerializer Serializer = new SerializerBuilder().WithNamingConvention(CamelCaseNamingConvention.Instance)
         .ConfigureDefaultValuesHandling(DefaultValuesHandling.OmitNull | DefaultValuesHandling.OmitEmptyCollections | DefaultValuesHandling.OmitDefaults).Build();
 
@@ -45,33 +67,36 @@ public static partial class UiDesign
     private static ResolvedLayer LayerOf(ResolvedProject project, string? name)
         => project.Layers.LastOrDefault(l => l.Own && (name == null || l.Name == name)) ?? throw new ArgumentException($"The project has no own layer '{name}'.");
 
-    private static string Version(ResolvedProject project, ResolvedLayer layer)
+    private static string Version(ResolvedProject project, ResolvedLayer layer, FileKind kind)
     {
-        var files = layer.Files.Ui.Prepend(project.Path);
+        var files = kind.Files(layer.Files).Prepend(project.Path);
         var text = string.Join("\0", files.Select(f => f + "\0" + (File.Exists(f) ? File.ReadAllText(f) : "")));
         return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)))[..16];
     }
 
-    /// <summary>The merged UI with the edited file as given (null: without it).</summary>
+    /// <summary>The files of a kind of every layer, in their order.</summary>
+    private static IEnumerable<string> FilesOf(ResolvedProject project, FileKind kind) => project.Layers.SelectMany(l => kind.Files(l.Files));
+
+    /// <summary>The merged UI with the edited file as given (null: without it): the UI files, then the workflow, rule and event files.</summary>
     private static UiDefinition Merge(ResolvedProject project, string? edited, string? text)
         => ModelMerger.Merge(project.Layers.SelectMany(l => l.Definitions), project.Top,
-            project.UiFiles.Where(f => f != edited || text != null).Select(f => f == edited ? LayerLoader.ParseUi(text!) : LayerLoader.LoadUi(f))
-                .Concat(project.WorkflowFiles.Select(LayerLoader.LoadWorkflows)).Concat(project.RuleFiles.Select(LayerLoader.LoadRules))
-                .Concat(project.EventFiles.Select(LayerLoader.LoadEvents))).Ui;
+            Kinds.SelectMany(k => FilesOf(project, k).Where(f => f != edited || text != null)
+                .Select(f => k.Parse(f == edited ? text! : File.ReadAllText(f))))).Ui;
 
-    public static UiView Load(string path, string? layerName = null)
+    public static UiView Load(string path, string? layerName = null, string? kindKey = null)
     {
         var project = Resolve(path);
         var layer = LayerOf(project, layerName);
-        var edited = layer.Files.Ui.FirstOrDefault();
+        var kind = KindOf(kindKey);
+        var edited = kind.Files(layer.Files).FirstOrDefault();
         var below = Merge(project, edited, null);
         var own = edited != null && File.Exists(edited) ? EntitiesIn(YamlTree.Parse(File.ReadAllText(edited))) : [];
         var model = project.Merge();
         var classes = model.Classes.ToDictionary(c => c.FullName);
-        var origins = Origins(project, layer, edited);
+        var origins = Origins(project, layer, kind, edited);
         var entities = below.AllEntities().OrderBy(e => e.FullName, StringComparer.Ordinal).Select(e =>
         {
-            var json = Json(e);
+            var json = Json(e, kind);
             return new UiEntityView(e.FullName, classes.GetValueOrDefault(e.FullName)?.Layer, Members(model, e, classes), json, own.GetValueOrDefault(e.FullName),
                 origins.GetValueOrDefault(e.FullName) ?? []);
         }).ToList();
@@ -81,8 +106,8 @@ public static partial class UiDesign
         foreach (var o in own.Values)
             Cultures(o, languages);
         var folder = System.IO.Path.GetDirectoryName(project.Path)!;
-        return new UiView(Version(project, layer), layer.Name, edited == null ? null : System.IO.Path.GetRelativePath(folder, edited).Replace('\\', '/'),
-            [.. languages], entities, AppUrl(folder));
+        return new UiView(Version(project, layer, kind), layer.Name, edited == null ? null : System.IO.Path.GetRelativePath(folder, edited).Replace('\\', '/'),
+            [.. languages], entities, AppUrl(folder), kind.Key);
     }
 
     /// <summary>The address of the project's web app: the first applicationUrl of a launch settings file next to the project file.</summary>
@@ -99,9 +124,20 @@ public static partial class UiDesign
     /// <summary>The sections whose items are each a unit of an override; an entity's style and texts are units of their own.</summary>
     private static readonly string[] Named = ["features", "lists", "forms", "lookups", "menus", "customFeatures"];
 
-    /// <summary>The units an entity's part of a UI file sets: style, texts, features/Name, lists/complete, ...</summary>
-    private static IEnumerable<string> Units(JsonObject entity)
+    /// <summary>
+    /// The units an entity's part of a file sets: style, texts, features/Name, lists/complete, ...; in a workflow, rule
+    /// or event file its entries (rules/unique:Code, workflows/Custom:approve).
+    /// </summary>
+    private static IEnumerable<string> Units(JsonObject entity, FileKind kind)
     {
+        if (kind.Section is { } list)
+        {
+            if (entity[list] is JsonArray entries)
+                foreach (var entry in entries.OfType<JsonObject>())
+                    if (Identity(list, entry) is { } id)
+                        yield return $"{list}/{id}";
+            yield break;
+        }
         foreach (var whole in new[] { "style", "texts" })
             if (entity[whole] is JsonObject { Count: > 0 })
                 yield return whole;
@@ -111,16 +147,16 @@ public static partial class UiDesign
                     yield return $"{section}/{name}";
     }
 
-    /// <summary>Per entity and unit, the highest layer whose UI file sets it, of the files below the edited one.</summary>
-    private static Dictionary<string, Dictionary<string, string>> Origins(ResolvedProject project, ResolvedLayer layer, string? edited)
+    /// <summary>Per entity and unit, the highest layer whose file of the kind sets it, of the files below the edited one.</summary>
+    private static Dictionary<string, Dictionary<string, string>> Origins(ResolvedProject project, ResolvedLayer layer, FileKind kind, string? edited)
     {
-        var layerOf = project.Layers.SelectMany(l => l.Files.Ui.Select(f => (File: f, l.Name))).GroupBy(x => x.File).ToDictionary(g => g.Key, g => g.First().Name);
-        var files = project.UiFiles.ToList();
+        var layerOf = project.Layers.SelectMany(l => kind.Files(l.Files).Select(f => (File: f, l.Name))).GroupBy(x => x.File).ToDictionary(g => g.Key, g => g.First().Name);
+        var files = FilesOf(project, kind).ToList();
         var below = edited == null ? files.Where(f => layerOf[f] != layer.Name) : files.TakeWhile(f => f != edited);
         var result = new Dictionary<string, Dictionary<string, string>>();
         foreach (var file in below)
             foreach (var (full, entity) in EntitiesIn(YamlTree.Parse(File.ReadAllText(file))))
-                foreach (var unit in Units(entity))
+                foreach (var unit in Units(entity, kind))
                     (result.TryGetValue(full, out var units) ? units : result[full] = [])[unit] = layerOf[file];
         return result;
     }
@@ -142,11 +178,20 @@ public static partial class UiDesign
         return result;
     }
 
-    /// <summary>An entity's merged UI as a file would write it: columns carry their styles; workflows, rules and events left out.</summary>
-    private static JsonObject Json(UiEntityDefinition entity)
+    /// <summary>
+    /// An entity's merged UI as a file of the kind would write it: for the UI without its workflows, rules and events,
+    /// columns with their styles; for a workflow, rule or event file only that section, the texts too (rules name them).
+    /// </summary>
+    private static JsonObject Json(UiEntityDefinition entity, FileKind kind)
     {
         var json = YamlTree.Parse(Serializer.Serialize(entity));
-        foreach (var gone in new[] { "workflows", "rules", "events" })
+        if (kind.Section is { } section)
+        {
+            foreach (var key in json.Select(p => p.Key).Where(k => k != section && k != "texts").ToList())
+                json.Remove(key);
+            return json;
+        }
+        foreach (var gone in UiIdentity.Lists)
             json.Remove(gone);
         if (json["lists"] is JsonObject lists)
             foreach (var (_, list) in lists)
@@ -206,28 +251,40 @@ public static partial class UiDesign
     {
         var project = Resolve(change.Path);
         var layer = LayerOf(project, change.Layer);
-        if (Version(project, layer) != change.Version)
-            throw new InvalidOperationException("The project's UI files have changed since they were opened: open them again (the unsaved changes are lost).");
+        var kind = KindOf(change.Kind);
+        if (Version(project, layer, kind) != change.Version)
+            throw new InvalidOperationException("The project's files have changed since they were opened: open them again (the unsaved changes are lost).");
         var files = new Dictionary<string, string>();
-        var file = layer.Files.Ui.FirstOrDefault() ?? ModelDesign.NewLayerFile(project, layer, "ui", ".ui.yaml", ["workflows", "rules", "events", "sheets", "code"], files);
+        var file = kind.Files(layer.Files).FirstOrDefault() ?? ModelDesign.NewLayerFile(project, layer, kind.Key, kind.Extension, kind.Before, files);
         var old = File.Exists(file) ? File.ReadAllText(file) : null;
-        var origins = Origins(project, layer, file);
-        var text = Write(old, layer.Name, change.Entities, full => origins.GetValueOrDefault(full));
+        var origins = Origins(project, layer, kind, file);
+        var text = Write(old, layer.Name, change.Entities, full => origins.GetValueOrDefault(full), kind);
 
-        // The check: the whole model with the file as it would be.
-        Merge(project, file, text);
+        // The check: the whole model with the file as it would be (a new file too: before, a new UI file was not checked at all).
+        MergeWith(project, kind, layer, file, text);
 
         if (text != old)
             files[file] = text;
         store.Write(files);
         var folder = System.IO.Path.GetDirectoryName(project.Path)!;
-        return (Load(project.Path, layer.Name), [.. files.Keys.Select(f => System.IO.Path.GetRelativePath(folder, f).Replace('\\', '/'))]);
+        return (Load(project.Path, layer.Name, kind.Key), [.. files.Keys.Select(f => System.IO.Path.GetRelativePath(folder, f).Replace('\\', '/'))]);
     }
 
-    /// <summary>The UI file's text with the entities as given: each where the file has it (in its package, or named in full), new ones in their package.</summary>
-    internal static string Write(string? old, string layer, IReadOnlyDictionary<string, JsonObject?> entities,
-        Func<string, IReadOnlyDictionary<string, string>?>? origins = null)
+    /// <summary>The check of a save: the merged model with the file as it would be, also a new one the project lists only after the save.</summary>
+    private static void MergeWith(ResolvedProject project, FileKind kind, ResolvedLayer layer, string file, string text)
     {
+        if (kind.Files(layer.Files).Contains(file))
+            Merge(project, file, text);
+        else
+            ModelMerger.Merge(project.Layers.SelectMany(l => l.Definitions), project.Top,
+                Kinds.SelectMany(k => FilesOf(project, k).Select(f => k.Parse(File.ReadAllText(f)))).Append(kind.Parse(text)));
+    }
+
+    /// <summary>The file's text with the entities as given: each where the file has it (in its package, or named in full), new ones in their package.</summary>
+    internal static string Write(string? old, string layer, IReadOnlyDictionary<string, JsonObject?> entities,
+        Func<string, IReadOnlyDictionary<string, string>?>? origins = null, FileKind? kind = null)
+    {
+        kind ??= Kinds[0];
         YamlText? yaml = null;
         if (old != null)
             try { yaml = new YamlText(old); }
@@ -243,16 +300,25 @@ public static partial class UiDesign
             }
             if (packages.Count == 0)
                 return old ?? "";
-            var head = old?.TrimEnd() is { Length: > 0 } comments ? comments + "\n" : $"# The UI of the {layer} layer: how its entities are shown.\n";
-            yaml = new YamlText(head + YamlTree.Block(new JsonObject { ["packages"] = packages }));
+            var head = old?.TrimEnd() is { Length: > 0 } comments ? comments + "\n" : Header(kind, layer);
+            yaml = new YamlText(head + YamlTree.Block(new JsonObject { ["packages"] = packages }, Identity));
         }
         else
             foreach (var (full, entity) in entities)
                 Put(yaml, full, entity is { Count: > 0 } ? (JsonObject)entity.DeepClone() : null);
         if (origins != null)
-            Markers(yaml, origins);
+            Markers(yaml, origins, kind);
         return yaml.Result;
     }
+
+    /// <summary>The first comment of a new file.</summary>
+    private static string Header(FileKind kind, string layer) => kind.Key switch
+    {
+        "workflows" => $"# The workflows of the {layer} layer: steps the server runs when a command starts them.\n",
+        "rules" => $"# The rules of the {layer} layer: what objects of its entities must keep.\n",
+        "events" => $"# The events of the {layer} layer: steps the server runs when objects are created, saved or deleted.\n",
+        _ => $"# The UI of the {layer} layer: how its entities are shown.\n",
+    };
 
     [System.Text.RegularExpressions.GeneratedRegex(@"^#\s*(BEGIN|END) Override\b")]
     private static partial System.Text.RegularExpressions.Regex Marker();
@@ -261,11 +327,12 @@ public static partial class UiDesign
     /// "# BEGIN Override of Security" and "# END Override of Security" around each unit the file sets that a layer below
     /// sets too (the highest one named), anew on every save: markers of what no longer overrides go.
     /// </summary>
-    private static void Markers(YamlText yaml, Func<string, IReadOnlyDictionary<string, string>?> origins)
+    private static void Markers(YamlText yaml, Func<string, IReadOnlyDictionary<string, string>?> origins, FileKind kind)
     {
         yaml.RemoveComments(Marker());
         static YamlText.At At(IReadOnlyList<string> path) => root => path.Aggregate(root, (map, key) => (YamlMappingNode)YamlText.Get(map, key)!);
         var wrapped = new Dictionary<string, (List<string> Path, SortedSet<string> Layers)>();
+        var entries = new List<(List<string> Entity, string Section, string Id, string Layer)>();
         foreach (var (full, entity) in EntitiesIn(YamlTree.Parse(yaml.Result)))
         {
             if (origins(full) is not { Count: > 0 } units)
@@ -273,10 +340,17 @@ public static partial class UiDesign
             var (ns, name) = Split(full);
             List<string> where = YamlText.Get(yaml.Root, "entities") is YamlMappingNode named && YamlText.Get(named, full) != null
                 ? ["entities", full] : ["packages", ns, "entities", name];
-            foreach (var unit in Units(entity))
+            foreach (var unit in Units(entity, kind))
             {
                 if (!units.TryGetValue(unit, out var layer))
                     continue;
+                // An entry of a workflow, rule or event list: the comments go around the entry, if the list is in block style.
+                if (kind.Section is { } section && At(where)(yaml.Root) is var entityMap
+                    && YamlText.Get(entityMap, section) is YamlSequenceNode list && !YamlText.IsFlow(list))
+                {
+                    entries.Add((where, section, unit[(section.Length + 1)..], layer));
+                    continue;
+                }
                 // The comments go around the unit's key, or around the nearest key above it that is not inside a { } mapping.
                 var path = where.Concat(unit.Split('/')).ToList();
                 var keep = 1;
@@ -301,6 +375,11 @@ public static partial class UiDesign
             var of = string.Join(", ", layers);
             yaml.Wrap(At(path[..^1]), path[^1], $"BEGIN Override of {of}", $"END Override of {of}");
         }
+        // Entries of a list from the last to the first (see WrapItem).
+        int IndexOf((List<string> Entity, string Section, string Id, string Layer) e)
+            => YamlText.Items(At(e.Entity)(yaml.Root), e.Section).Select(i => Identity(e.Section, (JsonObject)YamlTree.ToJson(i)!)).ToList().IndexOf(e.Id);
+        foreach (var e in entries.OrderByDescending(IndexOf).ToList())
+            yaml.WrapItem(At(e.Entity), e.Section, IndexOf(e), $"BEGIN Override of {e.Layer}", $"END Override of {e.Layer}");
     }
 
     private static (string Ns, string Name) Split(string full)
@@ -328,7 +407,7 @@ public static partial class UiDesign
             if (entity == null && named.Children.Count == 1)
                 yaml.Set(Root, "entities", null);
             else
-                YamlTree.Apply(yaml, Named, full, entity);
+                YamlTree.Apply(yaml, Named, full, entity, Identity);
             return;
         }
         var packages = Map(YamlText.Get(yaml.Root, "packages"));
@@ -337,7 +416,7 @@ public static partial class UiDesign
         if (entities != null && YamlText.Get(entities, name) != null)
         {
             if (entity != null || entities.Children.Count > 1)
-                YamlTree.Apply(yaml, Entities, name, entity);
+                YamlTree.Apply(yaml, Entities, name, entity, Identity);
             else if (package!.Children.Count > 1)
                 yaml.Set(Package, "entities", null);
             else if (packages!.Children.Count > 1)
@@ -355,6 +434,6 @@ public static partial class UiDesign
         else if (entities is not { Children.Count: > 0 })
             YamlTree.Apply(yaml, Package, "entities", new JsonObject { [name] = entity });
         else
-            YamlTree.Apply(yaml, Entities, name, entity);
+            YamlTree.Apply(yaml, Entities, name, entity, Identity);
     }
 }
