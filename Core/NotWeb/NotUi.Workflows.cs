@@ -26,9 +26,13 @@ public static partial class NotUi
     private static void CheckWorkflows(UiDefinition definition, ModelAccess model, UiWorkflowSteps steps)
     {
         foreach (var owner in definition.AllEntities())
+        {
             foreach (var workflow in owner.Workflows)
                 UiWorkflows.Program(definition, owner, workflow, name => model.FindClass(name)?.Type ?? FindType(name),
                     name => model.FindClass(name)?.Type, steps);
+            foreach (var e in owner.Events.Where(e => e.Steps.Count > 0))
+                UiWorkflows.Program(definition, owner, e, name => model.FindClass(name)?.Type, name => model.FindClass(name)?.Type, steps);
+        }
     }
 
     private static async Task<IResult> StartWorkflow(string entity, string name, int? oid, UiRepository ui, ISessionFactory sessions,
@@ -144,38 +148,12 @@ public static partial class NotUi
                 var op = ops[run.Position];
                 switch (op)
                 {
-                    case ScriptOp script:
-                        Eval(script.Run);
-                        break;
-                    case SetVariableOp set:
-                        run.Values[set.Variable] = Eval(set.Value);
-                        break;
-                    case SetFeatureOp set:
-                        var target = (set.Target == null ? run.Context : Eval(set.Target))
-                            ?? throw new InvalidOperationException($"there is no object to set '{set.Property.Name}' of.");
-                        var value = Eval(set.Value);
-                        if (set.Property.PropertyType == typeof(LocalizedString))
-                            ((LocalizedString)set.Property.GetValue(target)!).Value = (string?)value ?? "";
-                        else
-                            set.Property.SetValue(target, value);
-                        break;
-                    case CreateOp create:
-                        run.Values[create.Variable] = run.Model.Create(create.Type);
-                        break;
                     case SaveOp:
+                        // shortcut: warnings of rules do not stop a workflow (it cannot ask about them yet); errors do.
+                        run.Session.AcceptWarnings = true;
                         await run.Session.CommitAsync();
                         run.Saved = true;
                         break;
-                    case DeleteOp delete:
-                        run.Session.Broker.Delete((delete.Target == null ? run.Context : Eval(delete.Target)) as BusinessObject
-                            ?? throw new InvalidOperationException("there is no object to delete."));
-                        break;
-                    case JumpUnlessOp jump when Eval(jump.Test) is not true:
-                        run.Position = jump.Target;
-                        continue;
-                    case JumpOp jump:
-                        run.Position = jump.Target;
-                        continue;
                     case MessageOp or QuestionOp or SelectOp:
                         run.Waiting = true;
                         return Results.Ok(new JsonObject { ["run"] = run.Id, ["ask"] = Ask(ui, run, op) });
@@ -183,11 +161,9 @@ public static partial class NotUi
                         run.Show = ((show.Target == null ? run.Context : Eval(show.Target)) as BusinessObject
                             ?? throw new InvalidOperationException("there is no object to show."), show.Form);
                         break;
-                    case RunOp step:
-                        var result = await step.Step(new UiWorkflowContext(run));
-                        if (step.Variable is { } variable)
-                            run.Values[variable] = result;
-                        break;
+                    default:
+                        run.Position = await UiWorkflows.RunAsync(run, op, run.Position);
+                        continue;
                 }
                 run.Position++;
             }

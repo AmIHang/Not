@@ -92,6 +92,59 @@ internal static class UiWorkflows
         return null;
     }
 
+    /// <summary>
+    /// Runs an operation that asks nothing and saves nothing (what workflows and events share) and gives the position to
+    /// go on at.
+    /// </summary>
+    public static async Task<int> RunAsync(WorkflowRun run, Op op, int position)
+    {
+        object? Eval(Compiled compiled) => compiled(run.Context, run.Session, run.Values);
+        switch (op)
+        {
+            case ScriptOp script:
+                Eval(script.Run);
+                break;
+            case SetVariableOp set:
+                run.Values[set.Variable] = Eval(set.Value);
+                break;
+            case SetFeatureOp set:
+                var target = (set.Target == null ? run.Context : Eval(set.Target))
+                    ?? throw new InvalidOperationException($"there is no object to set '{set.Property.Name}' of.");
+                var value = Eval(set.Value);
+                if (set.Property.PropertyType == typeof(LocalizedString))
+                    ((LocalizedString)set.Property.GetValue(target)!).Value = (string?)value ?? "";
+                else
+                    set.Property.SetValue(target, value);
+                break;
+            case CreateOp create:
+                run.Values[create.Variable] = run.Model.Create(create.Type);
+                break;
+            case DeleteOp delete:
+                run.Session.Broker.Delete((delete.Target == null ? run.Context : Eval(delete.Target)) as BusinessObject
+                    ?? throw new InvalidOperationException("there is no object to delete."));
+                break;
+            case JumpUnlessOp jump when Eval(jump.Test) is not true:
+                return jump.Target;
+            case JumpOp jump:
+                return jump.Target;
+            case RunOp step:
+                var result = await step.Step(new UiWorkflowContext(run));
+                if (step.Variable is { } variable)
+                    run.Values[variable] = result;
+                break;
+            case JumpUnlessOp:
+                break;
+            default:
+                throw new InvalidOperationException($"{op.GetType().Name} cannot run here.");
+        }
+        return position + 1;
+    }
+
+    /// <summary>An event's steps as a program (a workflow of the entity that asks nothing); its condition is the event's.</summary>
+    public static WorkflowProgram Program(UiDefinition definition, UiEntityDefinition owner, UiEvent e, Func<string, Type?> typeOf,
+        Func<string, Type?> classOf, UiWorkflowSteps steps)
+        => Program(definition, owner, new UiWorkflow { Name = $"event:{e.Name}", Condition = e.Condition, Steps = e.Steps }, typeOf, classOf, steps);
+
     /// <summary>The prepared workflow; prepared once per loaded UI, which also checks it (see <see cref="Prepare"/>).</summary>
     public static WorkflowProgram Program(UiDefinition definition, UiEntityDefinition owner, UiWorkflow workflow, Func<string, Type?> typeOf,
         Func<string, Type?> classOf, UiWorkflowSteps steps)

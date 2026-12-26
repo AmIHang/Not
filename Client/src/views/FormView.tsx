@@ -7,6 +7,7 @@ import { resolveControl } from '../registry';
 import { navigate } from '../route';
 import { flatten, runCommand } from './MenuNav';
 import { useWorkflows } from './Workflow';
+import { useWarnings } from './Warnings';
 
 /** A form of an object ("new" for a new one): the server's items in order, saved with the server's checks. */
 export function FormView({ entity, oid, form, parent }: { entity: string; oid: number | 'new'; form?: string; parent?: Parent }) {
@@ -20,6 +21,7 @@ export function FormView({ entity, oid, form, parent }: { entity: string; oid: n
   const [toolbar, setToolbar] = useState<MenuCommand[]>([]);
   const [version, setVersion] = useState(0);
   const workflows = useWorkflows(done => done.saved && !done.navigate && setVersion(v => v + 1));
+  const warnings = useWarnings();
   // Custom features with auto-update false keep the value they were first shown with, until the form is loaded or saved again.
   const fixed = useRef(new Map<string, Value>());
   const show = (f: Form, fresh: boolean) => {
@@ -51,13 +53,19 @@ export function FormView({ entity, oid, form, parent }: { entity: string; oid: n
   const save = async () => {
     setSaving(true); setProblem(null);
     try {
-      const saved = await api.save(entity, oid, toServer(changes), form, parent);
+      const done = await warnings.run(accept => api.save(entity, oid, toServer(changes), form, parent, accept));
+      if (!done.ok) return;
+      const saved = done.value;
       setChanges({}); setErrors({});
       // A new object of a collection: back to the object it was added to.
       if (oid === 'new') navigate(parent ? { view: 'form', entity: parent.entity, oid: parent.oid } : { view: 'form', entity: saved.entity, oid: saved.oid!, form });
       else show(saved, true);
     } catch (e) {
-      if (e instanceof ValidationError) setErrors(Object.fromEntries(Object.entries(e.errors).map(([k, v]) => [k, v.join(' ')])));
+      if (e instanceof ValidationError) {
+        setErrors(Object.fromEntries(Object.entries(e.errors).map(([k, v]) => [k, v.join(' ')])));
+        // Broken rules about the object as a whole.
+        if (e.errors['']) setProblem(e.errors[''].join(' '));
+      }
       else setProblem((e as Error).message);
     } finally {
       setSaving(false);
@@ -66,8 +74,8 @@ export function FormView({ entity, oid, form, parent }: { entity: string; oid: n
 
   const remove = async () => {
     try {
-      await api.remove(entity, data.oid!);
-      navigate({ view: 'list', entity: data.entity });
+      if ((await warnings.run(accept => api.remove(entity, data.oid!, undefined, accept))).ok)
+        navigate({ view: 'list', entity: data.entity });
     } catch (e) {
       setProblem((e as Error).message);
     }
@@ -103,6 +111,7 @@ export function FormView({ entity, oid, form, parent }: { entity: string; oid: n
         </Group>
       </Group>
       {problem && <Alert color="red" mb="md">{problem}</Alert>}
+      {warnings.dialog}
       {workflows.dialog}
       <Stack>{renderItems(data.items, context)}</Stack>
     </div>

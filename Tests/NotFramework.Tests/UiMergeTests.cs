@@ -611,4 +611,107 @@ public class UiMergeTests
     [InlineData("features: { Age: { style: { title: { ref: Boss } } }, Boss: { style: { title: { ref: Age } } } }", "Text references form a circle")]
     public void InvalidEntityUi_IsRejected(string entity, string error)
         => Assert.Contains(error, Error(BaseUiYaml, Entity($"      {entity}")));
+
+    // ── Rules ─────────────────────────────────────────────────────────────────
+
+    /// <summary>The base UI, then the rule files in load order, merged over the model.</summary>
+    private static Dictionary<string, UiEntityDefinition> MergeRules(params string[] rules)
+        => ModelMerger.Merge([LayerLoader.Parse(ModelYaml)], "Base", [LayerLoader.ParseUi(BaseUiYaml), .. rules.Select(LayerLoader.ParseRules)])
+            .Ui.AllEntities().ToDictionary(e => e.Name);
+
+    private static string RuleError(params string[] rules)
+        => Assert.Throws<ModelDefinitionException>(() => MergeRules(rules)).Message;
+
+    [Fact]
+    public void Rules_AreNamedByKind_ReplacedOrSwitchedOffByName_AndInherited()
+    {
+        var lower = Entity("""
+            rules:
+              - unique: [Name, Boss]
+              - { name: Adult, expression: Age >= 18, severity: warning, text: { ref: Contact/Hint } }
+              - group:
+                  filter: Age > 60
+                  rules: [{ required: Title }, { range: { feature: Age, max: "120" }, filter: Boss != null }]
+            """);
+        var higher = Entity("""
+            rules:
+              - { name: Adult, enabled: false }
+              - { range: { feature: Age, max: "130" } }
+            """);
+        var derived = Entity("rules: [{ name: Adult, enabled: true }, { emptyOnDelete: Team }]", "Employee");
+
+        var ui = MergeRules(lower, higher, derived);
+
+        var contact = ui["Contact"].Rules;
+        Assert.Equal(["unique:Name,Boss", "Adult", "required:Title", "range:Age"], contact.Select(r => r.Name));
+        Assert.Equal((false, "Fill in the name."), (contact[1].Enabled, Text(contact[1].Text)));   // switched off, text resolved
+        Assert.Equal(("Age > 60", null, "130"), (contact[2].Filter, contact[3].Filter, contact[3].Range!.Max));   // replaced as a whole
+        Assert.All(contact, r => Assert.Equal("T.Contact", r.Scope));
+        var employee = ui["Employee"].Rules;
+        Assert.Equal(["unique:Name,Boss", "Adult", "required:Title", "range:Age", "emptyOnDelete:Team"], employee.Select(r => r.Name));
+        Assert.Equal((true, "T.Contact", "T.Employee"), (employee[1].Enabled, employee[0].Scope, employee[4].Scope));
+    }
+
+    [Fact]
+    public void Rules_LiveInRuleFilesOnly()
+    {
+        Assert.Contains("rules belong in rule files", Assert.Throws<ModelDefinitionException>(() => LayerLoader.ParseUi(Entity("rules: [{ required: Age }]"))).Message);
+        Assert.Contains("a rule file declares rules only", Assert.Throws<ModelDefinitionException>(() => LayerLoader.ParseRules(Entity("lists: { x: { columns: [Name] } }"))).Message);
+    }
+
+    [Theory]
+    [InlineData("[{ expression: Age > 1 }]", "a rule with an expression needs a name")]
+    [InlineData("[{ name: Nope, enabled: false }]", "switches a rule on or off, but the entity has no rule of this name")]
+    [InlineData("[{ name: x, required: Age, unique: [Name] }]", "has several kinds (unique, required)")]
+    [InlineData("[{ unique: [Team] }]", "'Team' is no property or reference")]
+    [InlineData("[{ unique: [] }]", "unique needs at least one feature")]
+    [InlineData("[{ required: Nope }]", "'Nope' is no property or reference")]
+    [InlineData("[{ range: { feature: Name } }]", "'Name' is no value property")]
+    [InlineData("[{ length: { feature: Age, max: 3 } }]", "'Age' is no text property")]
+    [InlineData("[{ regex: { feature: Name, pattern: '(' } }]", "is no regular expression")]
+    [InlineData("[{ noCycle: Team }]", "'Team' is no reference")]
+    [InlineData("[{ emptyOnDelete: Boss }]", "'Boss' is no collection")]
+    [InlineData("[{ emptyOnDelete: Team, when: save }]", "emptyOnDelete is checked when deleting")]
+    [InlineData("[{ required: Age, when: always }]", "when must be save, add or delete")]
+    [InlineData("[{ required: Age, severity: info }]", "severity must be error or warning")]
+    [InlineData("[{ name: x, fail: Age < 0, features: [Nope] }]", "'Nope' is no feature of the entity")]
+    public void InvalidRules_AreRejected(string rules, string error)
+        => Assert.Contains(error, RuleError(Entity($"rules: {rules}")));
+
+    // ── Events ────────────────────────────────────────────────────────────────
+
+    private static Dictionary<string, UiEntityDefinition> MergeEvents(params string[] events)
+        => ModelMerger.Merge([LayerLoader.Parse(ModelYaml)], "Base", [LayerLoader.ParseUi(BaseUiYaml), .. events.Select(LayerLoader.ParseEvents)])
+            .Ui.AllEntities().ToDictionary(e => e.Name);
+
+    [Fact]
+    public void Events_AreReplacedOrSwitchedOffByName_AndInherited()
+    {
+        var lower = Entity("""
+            events:
+              - { name: Trim, on: saving, properties: [Name], steps: [{ script: Name.Trim() }] }
+              - cascadeDelete: Team
+            """);
+        var higher = Entity("events: [{ name: Trim, enabled: false }]");
+        var derived = Entity("events: [{ name: Trim, on: created, steps: [{ set: { feature: Staff, value: '\"x\"' } }] }]", "Employee");
+
+        var ui = MergeEvents(lower, higher, derived);
+
+        Assert.Equal([("Trim", false), ("cascadeDelete:Team", null)], ui["Contact"].Events.Select(e => (e.Name!, e.Enabled)));
+        Assert.Equal([("Trim", "created"), ("cascadeDelete:Team", null)], ui["Employee"].Events.Select(e => (e.Name!, e.On)));   // replaced
+        Assert.Contains("events belong in event files", Assert.Throws<ModelDefinitionException>(() => LayerLoader.ParseUi(Entity("events: [{ name: x }]"))).Message);
+    }
+
+    [Theory]
+    [InlineData("[{ on: saving, steps: [{ script: Name }] }]", "an event needs a name")]
+    [InlineData("[{ name: Nope, enabled: false }]", "switches an event on or off, but the entity has no event of this name")]
+    [InlineData("[{ name: x, on: changed, steps: [{ script: Name }] }]", "on must be created, saving or deleting")]
+    [InlineData("[{ name: x, on: created, properties: [Name], steps: [{ script: Name }] }]", "properties are for events on saving")]
+    [InlineData("[{ name: x, on: saving, properties: [Team], steps: [{ script: Name }] }]", "'Team' is no property or reference")]
+    [InlineData("[{ cascadeDelete: Boss }]", "'Boss' is no collection")]
+    [InlineData("[{ cascadeDelete: Team, on: saving }]", "cascadeDelete is an event on deleting")]
+    [InlineData("[{ name: x, on: saving, steps: [{ save: {} }] }]", "an event asks nothing and saves nothing")]
+    [InlineData("[{ name: x, on: saving, steps: [{ if: { test: Age > 1, then: [{ question: { text: x } }] } }] }]", "an event asks nothing")]
+    public void InvalidEvents_AreRejected(string events, string error)
+        => Assert.Contains(error, Assert.Throws<ModelDefinitionException>(() => MergeEvents(Entity($"events: {events}"))).Message);
 }

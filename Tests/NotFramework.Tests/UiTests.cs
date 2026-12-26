@@ -655,6 +655,109 @@ public sealed class UiTests : IAsyncLifetime
             (await client.DeleteAsync($"/ui/form/Contact/{_adaOid}?parent=Station&parentOid={_bareStationOid}&habitat=Residents")).StatusCode);
     }
 
+    [Fact]
+    public async Task CollectionCommands_OfTheFormPlacement_HoldOnTheServerToo()
+    {
+        var client = await Start(FilesSource());
+        Edit("product.ui.yaml", "              - feature: Residents\n", "              - { feature: Residents, style: { add-command: false } }\n");
+        Assert.Equal(HttpStatusCode.NoContent, (await client.PostAsync("/ui/reload", null)).StatusCode);
+
+        Assert.False((bool)Feature(await Get(client, $"/ui/form/Station/{_bareStationOid}"), "Residents")["collection"]!["add"]!);
+        Assert.Equal(HttpStatusCode.Conflict,   // the feature allows it, but the only form that shows it does not
+            (await Save(client, $"/ui/form/Contact/new?form=add&parent=Station&parentOid={_bareStationOid}&habitat=Residents", new { Name = "Di" })).Item1);
+    }
+
+    // ── Rules ─────────────────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task Rules_StopSaving_AtTheirFeatures()
+    {
+        var client = await Start();
+
+        var (status, problem) = await Save(client, "/ui/form/Station/new", new { Code = "S1" });
+
+        Assert.Equal(HttpStatusCode.BadRequest, status);
+        Assert.Equal("This is already used.", (string?)problem!["errors"]!["Code"]![0]);   // unique: [Code]
+        Assert.Equal(HttpStatusCode.Created, (await Save(client, "/ui/form/Station/new", new { Code = "S3" })).Item1);
+        var (old, tooOld) = await Save(client, $"/ui/form/Contact/{_adaOid}", new { Active = true, Birthday = "1700-05-01" });
+        Assert.Equal((HttpStatusCode.BadRequest, "At least 1/1/1800."), (old, (string?)tooOld!["errors"]!["Birthday"]![0]));
+    }
+
+    [Fact]
+    public async Task RuleWarnings_StopSaving_UntilTheUserGoesOn()
+    {
+        var client = await Start();
+        var url = $"/ui/form/Contact/{_adaOid}?form=add";
+
+        var (status, problem) = await Save(client, url, new { Phone = "call me" });
+
+        Assert.Equal(HttpStatusCode.Conflict, status);
+        Assert.Equal(["Phone: Phone numbers have digits, spaces and + / - only."], problem!["warnings"]!.AsArray().Select(w => (string?)w));
+        Assert.Equal("Go on anyway?", (string?)problem["question"]);
+        Assert.Equal(HttpStatusCode.OK, (await Save(client, url + "&acceptWarnings=true", new { Phone = "call me" })).Item1);
+        Assert.Equal("call me", (string?)Feature(await Get(client, url), "Phone")["value"]);
+    }
+
+    [Fact]
+    public async Task RulesWhenDeleting_KeepObjectsThatOthersNeed()
+    {
+        var client = await Start();
+        var north = (int)(await Get(client, "/ui/list/Region"))["rows"]![0]!["oid"]!;
+
+        var response = await client.DeleteAsync($"/ui/form/Region/{north}");
+
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        Assert.Contains("North still has", await response.Content.ReadAsStringAsync());   // emptyOnDelete: Stations
+    }
+
+    // ── Events ────────────────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task Events_RunWhenSaving_OnceTheirPropertiesChanged()
+    {
+        var client = await Start();
+        var url = $"/ui/form/Contact/{_adaOid}";
+
+        var (_, inactive) = await Save(client, url, new { Active = false });
+        var (_, back) = await Save(client, url, new { HomeStation = _stationOid });   // Active did not change: the event does not run
+
+        Assert.Null(Feature(inactive!, "HomeStation")["value"]);   // NoStationWhenInactive
+        Assert.Equal("S1", (string?)Feature(back!, "HomeStation")["value"]!["text"]);
+    }
+
+    [Fact]
+    public async Task Events_RunWhenCreatedAndDeleting_AndAreSwitchedOffByName()
+    {
+        var client = await Start(FilesSource());
+        Edit("product.events.yaml", "packages:\n", """
+            packages:
+              Sample.Product:
+                entities:
+                  Station:
+                    events:
+                      - cascadeDelete: Residents
+
+            """);
+        Edit("product.events.yaml", "            steps: [{ set: { feature: HomeStation, value: \"null\" } }]\n", """
+                        steps: [{ set: { feature: HomeStation, value: "null" } }]
+                      - { name: NoStationWhenInactive, enabled: false }
+                      - name: StartActive
+                        on: created
+                        steps: [{ set: { feature: Active, value: "true" } }]
+
+            """);
+        Assert.Equal(HttpStatusCode.NoContent, (await client.PostAsync("/ui/reload", null)).StatusCode);
+
+        Assert.True((bool?)Feature(await Get(client, "/ui/form/Contact/new"), "Active")["value"]);   // shown before saving
+        var (created, cy) = await Save(client, "/ui/form/Contact/new", new { Name = "Cy" });
+        Assert.Equal((HttpStatusCode.Created, true), (created, (bool?)Feature(cy!, "Active")["value"]));
+        var (_, ada) = await Save(client, $"/ui/form/Contact/{_adaOid}", new { Active = false });
+        Assert.Equal("S1", (string?)Feature(ada!, "HomeStation")["value"]!["text"]);   // switched off
+
+        Assert.Equal(HttpStatusCode.NoContent, (await client.DeleteAsync($"/ui/form/Station/{_stationOid}")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync($"/ui/form/Contact/{_adaOid}")).StatusCode);   // a resident of S1
+    }
+
     // ── Lookups ───────────────────────────────────────────────────────────────
 
     [Fact]
@@ -818,7 +921,7 @@ public sealed class UiTests : IAsyncLifetime
         string In(string file) => Path.Combine(_files.FullName, file);
         return UiSource.FromFiles("Product", [In("product.yaml"), In("base.yaml"), In("security.yaml"), In("system.yaml")],
             [In("security.ui.yaml"), In("base.ui.yaml"), In("product.ui.yaml")],
-            [In("product.workflows.yaml")]);
+            [In("product.workflows.yaml")], [In("security.rules.yaml"), In("product.rules.yaml")], [In("product.events.yaml")]);
     }
 
     private void Edit(string file, string from, string to)

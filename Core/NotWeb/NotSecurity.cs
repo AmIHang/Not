@@ -18,6 +18,9 @@ public sealed class NotSecurityOptions
     /// <summary>Sign in with username and password (users with a password hash): meant for development.</summary>
     public bool PasswordLogin { get; set; }
 
+    /// <summary>The fewest characters a new password needs when a user changes theirs.</summary>
+    public int MinPasswordLength { get; set; } = 8;
+
     /// <summary>Users created when the server starts, if they are missing, with their password and roles (ShortNames of known roles).</summary>
     public List<NotSecurityUser> Users { get; } = [];
 

@@ -14,7 +14,7 @@ using ISession = Not.Core.Persistence.ISession;
 namespace Not.Web;
 
 // Signing in: GET auth/me says who is signed in and how one signs in; POST auth/login (username and password),
-// POST auth/logout, POST auth/tenant (the tenant to work in) and GET auth/external/<provider> (sign in with a provider). Without AddNotSecurity, me says so and nothing else exists.
+// POST auth/logout, POST auth/tenant (the tenant to work in), POST auth/password (a new password) and GET auth/external/<provider> (sign in with a provider). Without AddNotSecurity, me says so and nothing else exists.
 public static partial class NotUi
 {
     private static void MapAuth(IEndpointRouteBuilder app, string prefix, NotSecurityOptions? security)
@@ -26,6 +26,7 @@ public static partial class NotUi
         auth.MapPost("/login", Login);
         auth.MapPost("/logout", Logout);
         auth.MapPost("/tenant", SwitchTenant);
+        auth.MapPost("/password", ChangePassword);
         auth.MapGet("/external/done", ExternalDone);
         auth.MapGet("/external/{provider}", (string provider, string? returnUrl, NotSecurityOptions options) => External(provider, returnUrl, options, prefix));
     }
@@ -52,7 +53,8 @@ public static partial class NotUi
             return result;
         var tenants = Tenants(session, model, oid);
         var current = NotSecurityExtensions.TenantOidOf(principal);
-        result["user"] = new JsonObject { ["oid"] = oid, ["username"] = Value<string>(user, "Username"), ["name"] = ui.GetDisplayText(user) };
+        result["user"] = new JsonObject { ["oid"] = oid, ["username"] = Value<string>(user, "Username"), ["name"] = ui.GetDisplayText(user),
+            ["canChangePassword"] = options.PasswordLogin && Value<string>(user, "PasswordHash") != null };
         result["tenants"] = new JsonArray([.. tenants.Select(t => (JsonNode)new JsonObject { ["oid"] = t.OID, ["name"] = ui.GetDisplayText(t) })]);
         result["tenant"] = tenants.FirstOrDefault(t => t.OID == current) is { } tenant ? new JsonObject { ["oid"] = tenant.OID, ["name"] = ui.GetDisplayText(tenant) } : null;
         return result;
@@ -138,6 +140,27 @@ public static partial class NotUi
         return Results.Ok(await MeOf(principal, session, options, ui));
     }
 
+    private sealed record PasswordChange(string Current, string Password);
+
+    /// <summary>Sets a new password of the signed-in user, who signs in with a password and gives the current one.</summary>
+    private static async Task<IResult> ChangePassword(PasswordChange change, HttpContext http, ISessionFactory sessions, NotSecurityOptions options, UiRepository ui)
+    {
+        if (NotSecurityExtensions.UserOidOf(http.User) is not { } oid)
+            return Results.Problem(statusCode: 401);
+        using var session = sessions.Create();
+        var model = new ModelAccess(session);
+        if (!options.PasswordLogin || await model.FindAsync(Class(model, SecurityKnown.UserClass), oid, []) is not { } user
+            || Value<string>(user, "PasswordHash") is not { } hash)
+            return Results.NotFound();
+        if (change.Current == null || !Passwords.Verify(hash, change.Current))
+            return Results.ValidationProblem(new Dictionary<string, string[]> { ["current"] = [ui.GetMessage(UiMessages.WrongPassword)] });
+        if ((change.Password ?? "").Length < options.MinPasswordLength)
+            return Results.ValidationProblem(new Dictionary<string, string[]> { ["password"] = [ui.GetMessage(UiMessages.PasswordTooShort, options.MinPasswordLength)] });
+        user.GetType().GetProperty("PasswordHash")!.SetValue(user, Passwords.Hash(change.Password!));
+        await session.CommitAsync();
+        return Results.NoContent();
+    }
+
     /// <summary>What me says with nobody signed in: how one signs in.</summary>
     private static JsonObject SignedOut(NotSecurityOptions options, UiRepository ui) => new()
     {
@@ -148,7 +171,8 @@ public static partial class NotUi
         ["texts"] = AuthTexts(ui),
     };
 
-    private static JsonObject AuthTexts(UiRepository ui) => new(new[] { UiMessages.Username, UiMessages.Password, UiMessages.SignIn, UiMessages.SignOut, UiMessages.SignInWith, UiMessages.ExternalLoginFailed }
+    private static JsonObject AuthTexts(UiRepository ui) => new(new[] { UiMessages.Username, UiMessages.Password, UiMessages.SignIn, UiMessages.SignOut, UiMessages.SignInWith, UiMessages.ExternalLoginFailed,
+        UiMessages.ChangePassword, UiMessages.CurrentPassword, UiMessages.NewPassword, UiMessages.PasswordChanged, UiMessages.Save }
         .Select(n => KeyValuePair.Create(char.ToLowerInvariant(n[0]) + n[1..], (JsonNode?)ui.GetMessage(n))));
 
     private static ClaimsPrincipal Principal(int user, string username, int? tenant)

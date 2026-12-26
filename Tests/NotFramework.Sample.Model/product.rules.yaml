@@ -1,0 +1,25 @@
+# Rules of the Product layer. Rule files load after the workflow files, in the order of the NotRules items; a rule of
+# the same name in a later file replaces one before it, and { name: ..., enabled: false } switches one off.
+# Texts are those of the entities (product.ui.yaml) or the messages of System.Object.
+packages:
+  Sample.Product:
+    entities:
+      Station:
+        rules:
+          - unique: [Code]
+      Region:
+        rules:
+          # A region with stations cannot be deleted.
+          - emptyOnDelete: Stations
+  Sample.Base:
+    entities:
+      Contact:
+        rules:
+          - range: { feature: Birthday, min: "1800-01-01" }
+          # Only a warning: the user may save anyway.
+          - name: PhoneFormat
+            severity: warning
+            regex: { feature: Phone, pattern: '^[0-9 +/-]*$' }
+            text: { ref: Contact/PhoneFormat }
+          # Also only a warning, with the message of its kind ("At least 2 characters.").
+          - { name: NameLength, severity: warning, length: { feature: Name, min: 2 } }

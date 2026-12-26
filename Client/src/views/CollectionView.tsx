@@ -3,6 +3,7 @@ import { ActionIcon, Alert, Button, Group, Modal, Stack, Text } from '@mantine/c
 import { api, type Field, type ListView as List, type Row } from '../api';
 import { navigate } from '../route';
 import { ListTable } from './ListTable';
+import { useWarnings } from './Warnings';
 
 /**
  * A collection in a form: the objects that belong to the form's object, page by page from the server, and what the
@@ -28,10 +29,13 @@ export function CollectionView({ field, label, owner }: { field: Field; label?: 
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the page size comes with the result
   }, [owner.entity, owner.oid, field.name, collection.list, page, orderBy, version]);
 
-  const remove = (row: Row) =>
-    api.remove(row.entity, row.oid, { entity: owner.entity, oid: owner.oid!, habitat: field.name })
-      .then(() => { setDeleting(null); setVersion(v => v + 1); })
-      .catch(e => { setDeleting(null); setProblem(e.message); });
+  const warnings = useWarnings();
+  const remove = (row: Row) => {
+    setDeleting(null);
+    warnings.run(accept => api.remove(row.entity, row.oid, { entity: owner.entity, oid: owner.oid!, habitat: field.name }, accept))
+      .then(done => done.ok && setVersion(v => v + 1))
+      .catch(e => setProblem(e.message));
+  };
 
   return (
     <div className="not-collection">
@@ -50,6 +54,7 @@ export function CollectionView({ field, label, owner }: { field: Field; label?: 
           onRow={collection.edit ? row => navigate({ view: 'form', entity: row.entity, oid: row.oid, form: collection.editForm ?? undefined }) : undefined}
           actions={collection.delete ? row => <ActionIcon variant="subtle" color="red" onClick={() => setDeleting(row)}>✕</ActionIcon> : undefined} />
       )}
+      {warnings.dialog}
       <Modal opened={deleting !== null} onClose={() => setDeleting(null)} centered withCloseButton={false}>
         {deleting && (
           <Stack>

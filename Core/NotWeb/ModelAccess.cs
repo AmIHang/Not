@@ -50,13 +50,24 @@ internal sealed class ModelAccess
     /// <summary>Creates an object that the next commit saves.</summary>
     public BusinessObject Create(Type type) => (BusinessObject)_session.Broker.Create(type);
 
-    /// <summary>An object to show in an empty form: not added to the session, but with what a new object gets (its tenant).</summary>
+    /// <summary>
+    /// An object to show in an empty form: not added to the session, but with what a new object gets (its tenant, what
+    /// its created events set).
+    /// </summary>
     public BusinessObject New(Type type)
     {
         var item = (BusinessObject)Activator.CreateInstance(type)!;
         _session.GetService<DatabaseContext>()?.AssignTenant(item);
+        foreach (var interceptor in _session.GetService<IEnumerable<ICommitInterceptor>>() ?? [])
+            interceptor.Created(_session, item);
         return item;
     }
+
+    private static readonly MethodInfo IgnoreQueryFilters = typeof(EntityFrameworkQueryableExtensions).GetMethods()
+        .Single(m => m.Name == nameof(EntityFrameworkQueryableExtensions.IgnoreQueryFilters) && m.GetParameters().Length == 1);
+
+    /// <summary>The objects of <paramref name="type"/> in every tenant, e.g. for checks that must see all of them.</summary>
+    public IQueryable QueryAllTenants(Type type) => (IQueryable)IgnoreQueryFilters.MakeGenericMethod(type).Invoke(null, [_session.Query(type)])!;
 
     /// <summary>Own and inherited properties, base class first.</summary>
     public IEnumerable<MetaProperty> PropertiesOf(Type type)

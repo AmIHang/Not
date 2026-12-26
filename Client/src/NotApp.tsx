@@ -14,6 +14,7 @@ import { MenuNav } from './views/MenuNav';
 import { useWorkflows } from './views/Workflow';
 import { ListView } from './views/ListView';
 import { FormView } from './views/FormView';
+import { PasswordDialog } from './views/PasswordDialog';
 
 export interface NotAppProps {
   /** Shown in the header. */
@@ -30,6 +31,7 @@ export function NotApp({ title = 'NotFramework', menu = 'main', languages = ['en
   const browser = navigator.language.slice(0, 2);
   const [language, setCurrent] = useState(languages.includes(browser) ? browser : languages[0]);
   const [nav, setNav] = useState<MenuView | null>(null);
+  const [changingPassword, setChangingPassword] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [opened, { toggle }] = useDisclosure();
   const route = useRoute();
@@ -81,6 +83,7 @@ export function NotApp({ title = 'NotFramework', menu = 'main', languages = ['en
                 <Menu position="bottom-end">
                   <Menu.Target><Button size="xs" variant="subtle">{user.name}</Button></Menu.Target>
                   <Menu.Dropdown>
+                    {user.canChangePassword && <Menu.Item onClick={() => setChangingPassword(true)}>{me.texts?.changePassword}</Menu.Item>}
                     <Menu.Item onClick={() => api.logout().then(setMe).catch(e => setError(e.message))}>{me.texts?.signOut}</Menu.Item>
                   </Menu.Dropdown>
                 </Menu>
@@ -93,6 +96,7 @@ export function NotApp({ title = 'NotFramework', menu = 'main', languages = ['en
         <AppShell.Main>
           {error && <Alert color="red">{error}</Alert>}
           {workflows.dialog}
+          {changingPassword && me.texts && <PasswordDialog texts={me.texts} onClose={() => setChangingPassword(false)} />}
           {view}
         </AppShell.Main>
       </AppShell>

@@ -50,6 +50,10 @@ public static class LayerLoader
         var ui = Deserializer.Deserialize<UiDefinition?>(InlineStyles(yaml)) ?? new UiDefinition();
         if (Declared(ui).FirstOrDefault(e => e.Ui.Workflows.Count > 0) is { Name: not null } entity)
             throw new ModelDefinitionException($"UI of '{entity.Name}': workflows belong in workflow files.");
+        if (Declared(ui).FirstOrDefault(e => e.Ui.Rules.Count > 0) is { Name: not null } ruled)
+            throw new ModelDefinitionException($"UI of '{ruled.Name}': rules belong in rule files.");
+        if (Declared(ui).FirstOrDefault(e => e.Ui.Events.Count > 0) is { Name: not null } evented)
+            throw new ModelDefinitionException($"UI of '{evented.Name}': events belong in event files.");
         return ui;
     }
 
@@ -75,6 +79,48 @@ public static class LayerLoader
     }
 
     public static UiDefinition LoadWorkflows(string path) => ParseWorkflows(File.ReadAllText(path));
+
+    /// <summary>
+    /// A rule file: like a UI file, but its entities hold rules only. Rule files overlay the UI and workflow files and each
+    /// other in their configured order; a rule replaces one of the same name.
+    /// </summary>
+    public static UiDefinition ParseRules(string yaml)
+    {
+        var ui = Deserializer.Deserialize<UiDefinition?>(yaml) ?? new UiDefinition();
+        var empty = System.Text.Json.JsonSerializer.Serialize(new UiEntityDefinition(), UiJson.Options);
+        foreach (var (name, entity) in Declared(ui))
+        {
+            var rules = entity.Rules;
+            entity.Rules = [];
+            if (System.Text.Json.JsonSerializer.Serialize(entity, UiJson.Options) != empty)
+                throw new ModelDefinitionException($"Rules of '{name}': a rule file declares rules only.");
+            entity.Rules = rules;
+        }
+        return ui;
+    }
+
+    public static UiDefinition LoadRules(string path) => ParseRules(File.ReadAllText(path));
+
+    /// <summary>
+    /// An event file: like a UI file, but its entities hold events only. Event files overlay the rule files and each
+    /// other in their configured order; an event replaces one of the same name.
+    /// </summary>
+    public static UiDefinition ParseEvents(string yaml)
+    {
+        var ui = Deserializer.Deserialize<UiDefinition?>(yaml) ?? new UiDefinition();
+        var empty = System.Text.Json.JsonSerializer.Serialize(new UiEntityDefinition(), UiJson.Options);
+        foreach (var (name, entity) in Declared(ui))
+        {
+            var events = entity.Events;
+            entity.Events = [];
+            if (System.Text.Json.JsonSerializer.Serialize(entity, UiJson.Options) != empty)
+                throw new ModelDefinitionException($"Events of '{name}': an event file declares events only.");
+            entity.Events = events;
+        }
+        return ui;
+    }
+
+    public static UiDefinition LoadEvents(string path) => ParseEvents(File.ReadAllText(path));
 
     private static IEnumerable<(string Name, UiEntityDefinition Ui)> Declared(UiDefinition ui)
         => ui.Packages.SelectMany(p => p.Value.Entities.Select(e => ($"{p.Key}.{e.Key}", e.Value)))

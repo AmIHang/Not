@@ -48,6 +48,8 @@ packages:
           MoveTo: { "": "Move {0} to {1}?", de: "{0} nach {1} umziehen?" }
           NotMoved: { "": Nothing was changed., de: Es wurde nichts geändert. }
           Counted: { "": "There are {0} contacts.", de: "Es gibt {0} Kontakte." }
+          # Text of the rule PhoneFormat (product.rules.yaml).
+          PhoneFormat: { "": "Phone numbers have digits, spaces and + / - only.", de: "Telefonnummern haben nur Ziffern, Leerzeichen und + / -." }
         features:
           Phone: { gui: phone, style: { title: { "": Phone, de: Telefon }, mask: "+00 000 0000", control-source: PhoneBox } }
           Birthday: { style: { title: { "": Birthday, de: Geburtstag }, dateMode: date } }

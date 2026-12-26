@@ -140,10 +140,14 @@ export interface Me {
   passwordLogin?: boolean;
   /** Sign-in providers; signing in with one leaves the page (GET /ui/auth/external/<name>). */
   providers?: { name: string; title: string }[];
-  user?: { oid: number; username: string; name: string } | null;
+  /** canChangePassword: the user signs in with a password and may set a new one (POST /ui/auth/password). */
+  user?: { oid: number; username: string; name: string; canChangePassword?: boolean } | null;
   tenants?: { oid: number; name: string }[];
   tenant?: { oid: number; name: string } | null;
-  texts?: { username: string; password: string; signIn: string; signOut: string; signInWith: string; externalLoginFailed: string };
+  texts?: {
+    username: string; password: string; signIn: string; signOut: string; signInWith: string; externalLoginFailed: string;
+    changePassword: string; currentPassword: string; newPassword: string; passwordChanged: string; save: string;
+  };
 }
 
 export type WorkflowStep =
@@ -214,8 +218,9 @@ export const api = {
   form: (entity: string, oid: number | 'new', form?: string, parent?: Parent) =>
     call<FormView>('GET', `/form/${at(entity)}/${oid}${query({ form, ...parentQuery(parent) })}`),
 
-  save: (entity: string, oid: number | 'new', values: Record<string, unknown>, form?: string, parent?: Parent) =>
-    call<FormView>('POST', `/form/${at(entity)}/${oid}${query({ form, ...parentQuery(parent) })}`, values),
+  /** acceptWarnings: the user confirmed the warnings of rules (see useWarnings). */
+  save: (entity: string, oid: number | 'new', values: Record<string, unknown>, form?: string, parent?: Parent, acceptWarnings?: boolean) =>
+    call<FormView>('POST', `/form/${at(entity)}/${oid}${query({ form, ...parentQuery(parent), acceptWarnings: acceptWarnings ? 'true' : undefined })}`, values),
 
   /** The form as it would be with the values set; nothing is saved. */
   evaluate: (entity: string, oid: number | 'new', values: Record<string, unknown>, form?: string, parent?: Parent) =>
@@ -226,7 +231,8 @@ export const api = {
     call<ListView>('GET', `/form/${at(entity)}/${oid}/collection/${encodeURIComponent(feature)}${query(p)}`),
 
   /** Deletes an object; from a collection, name its parent (the server checks the collection's delete-command). */
-  remove: (entity: string, oid: number, parent?: Parent) => call<void>('DELETE', `/form/${at(entity)}/${oid}${query(parentQuery(parent))}`),
+  remove: (entity: string, oid: number, parent?: Parent, acceptWarnings?: boolean) =>
+    call<void>('DELETE', `/form/${at(entity)}/${oid}${query({ ...parentQuery(parent), acceptWarnings: acceptWarnings ? 'true' : undefined })}`),
 
   me: () => call<Me>('GET', '/auth/me'),
   login: (username: string, password: string) => call<Me>('POST', '/auth/login', { username, password }),
@@ -235,6 +241,8 @@ export const api = {
   externalLogin: (provider: string, returnUrl: string) => `/ui/auth/external/${encodeURIComponent(provider)}?returnUrl=${encodeURIComponent(returnUrl)}`,
   /** The tenant to work in, one of me.tenants. */
   tenant: (oid: number) => call<Me>('POST', '/auth/tenant', { tenant: oid }),
+  /** A new password; a wrong current one or a too short new one is a ValidationError (current, password). */
+  changePassword: (current: string, password: string) => call<void>('POST', '/auth/password', { current, password }),
 
   /** Choices for a feature of an entity, or (with lookup) for a filter feature of that lookup. */
   choices: (entity: string, feature: string, p: { lookup?: string; oid?: number; q?: string; take?: number }) =>

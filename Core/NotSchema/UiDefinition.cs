@@ -128,6 +128,10 @@ public class UiEntityDefinition
     public Dictionary<string, UiCustomFeature> CustomFeatures { get; set; } = [];
     /// <summary>Workflows of the entity, declared in workflow files; found by type and name, else on base entities, else on System.Object.</summary>
     public List<UiWorkflow> Workflows { get; set; } = [];
+    /// <summary>Rules of the entity, declared in rule files; they hold for derived entities too, which may replace or switch them off by name.</summary>
+    public List<UiRule> Rules { get; set; } = [];
+    /// <summary>Events of the entity, declared in event files; they hold for derived entities too, which may replace or switch them off by name.</summary>
+    public List<UiEvent> Events { get; set; } = [];
 
     [YamlIgnore, JsonIgnore] public string FullName => Package == "" ? Name : $"{Package}.{Name}";
 }
@@ -458,4 +462,123 @@ public class UiRunStep
 {
     public string Name { get; set; } = "";
     public string? Variable { get; set; }
+}
+
+// ── Rules ─────────────────────────────────────────────────────────────────────
+
+/// <summary>
+/// A rule objects of the entity must keep; a commit checks it and stops on errors (a warning only until the user
+/// confirms it). Exactly one kind is set, or none to switch the rule of <see cref="Name"/> on or off
+/// (<c>{ name: X, enabled: false }</c>). A later rule file replaces a rule of the same name; one without a name takes
+/// it from its kind and features, e.g. "unique:Username".
+/// </summary>
+public class UiRule
+{
+    public string? Name { get; set; }
+    /// <summary>False: the rule does not hold (here and for derived entities, until one switches it on again).</summary>
+    public bool? Enabled { get; set; }
+    /// <summary>"save" (default: new and changed objects), "add" (new ones only) or "delete" (default of emptyOnDelete).</summary>
+    public string? When { get; set; }
+    /// <summary>"error" (default) or "warning".</summary>
+    public string? Severity { get; set; }
+    /// <summary>An expression on the object: the rule holds only where it is true.</summary>
+    public string? Filter { get; set; }
+    /// <summary>The message instead of the kind's own; placeholders {0}, {1}, ... for the values of <see cref="Args"/>.</summary>
+    public object? Text { get; set; }
+    public List<string> Args { get; set; } = [];
+    /// <summary>Where a form shows the message of an expression or fail rule (default: for the object as a whole).</summary>
+    public List<string>? Features { get; set; }
+
+    /// <summary>No other object of <see cref="Scope"/> has the same values; an empty value is never compared.</summary>
+    public List<string>? Unique { get; set; }
+    public string? Required { get; set; }
+    public UiRangeRule? Range { get; set; }
+    public UiLengthRule? Length { get; set; }
+    public UiRegexRule? Regex { get; set; }
+    /// <summary>Following this reference from the object never comes back to it.</summary>
+    public string? NoCycle { get; set; }
+    /// <summary>The object may be deleted only while this collection is empty.</summary>
+    public string? EmptyOnDelete { get; set; }
+    /// <summary>An expression on the object that must be true.</summary>
+    public string? Expression { get; set; }
+    /// <summary>An expression on the object: true breaks the rule.</summary>
+    public string? Fail { get; set; }
+    /// <summary>Rules with a common filter; read as these rules, each with the group's filter as well.</summary>
+    public UiRuleGroup? Group { get; set; }
+
+    /// <summary>The entity that declares the rule (set when merging): unique compares the objects of this entity.</summary>
+    public string? Scope { get; set; }
+
+    /// <summary>The kinds of the rule that are set.</summary>
+    public IEnumerable<string> Kinds()
+    {
+        if (Unique != null) yield return "unique";
+        if (Required != null) yield return "required";
+        if (Range != null) yield return "range";
+        if (Length != null) yield return "length";
+        if (Regex != null) yield return "regex";
+        if (NoCycle != null) yield return "noCycle";
+        if (EmptyOnDelete != null) yield return "emptyOnDelete";
+        if (Expression != null) yield return "expression";
+        if (Fail != null) yield return "fail";
+        if (Group != null) yield return "group";
+    }
+}
+
+public class UiRuleGroup
+{
+    public string? Filter { get; set; }
+    public List<UiRule> Rules { get; set; } = [];
+}
+
+/// <summary>The value of <see cref="Feature"/> lies between <see cref="Min"/> and <see cref="Max"/> (each optional, both included).</summary>
+public class UiRangeRule
+{
+    public string Feature { get; set; } = "";
+    public string? Min { get; set; }
+    public string? Max { get; set; }
+}
+
+/// <summary>The text of <see cref="Feature"/> has at least <see cref="Min"/> and at most <see cref="Max"/> characters.</summary>
+public class UiLengthRule
+{
+    public string Feature { get; set; } = "";
+    public int? Min { get; set; }
+    public int? Max { get; set; }
+}
+
+/// <summary>The text of <see cref="Feature"/> matches <see cref="Pattern"/> (a .NET regular expression).</summary>
+public class UiRegexRule
+{
+    public string Feature { get; set; } = "";
+    public string Pattern { get; set; } = "";
+}
+
+// ── Events ────────────────────────────────────────────────────────────────────
+
+/// <summary>
+/// Steps the server runs when an object of the entity is created, saved or deleted, in the session that does it: the
+/// steps of workflows that ask nothing and save nothing (script, set, create, delete, if, run). A later event file
+/// replaces an event of the same name; one with only a name and enabled switches it on or off.
+/// </summary>
+public class UiEvent
+{
+    /// <summary>Required, except for cascadeDelete ("cascadeDelete:Children").</summary>
+    public string? Name { get; set; }
+    public bool? Enabled { get; set; }
+    /// <summary>
+    /// "created" (the object comes into the session, before the user fills it in), "saving" (a commit saves a new or
+    /// changed object) or "deleting" (a commit deletes it; the default of cascadeDelete).
+    /// </summary>
+    public string? On { get; set; }
+    /// <summary>Saving: only when one of these changed (always for a new object).</summary>
+    public List<string>? Properties { get; set; }
+    /// <summary>An expression on the object: the event runs only while it is true.</summary>
+    public string? Condition { get; set; }
+    public List<UiWorkflowStep> Steps { get; set; } = [];
+    /// <summary>Deleting: deletes the objects of this collection too (their events and rules run as well).</summary>
+    public string? CascadeDelete { get; set; }
+
+    /// <summary>Whether the event says what to do; one that does not only switches the event of its name on or off.</summary>
+    [YamlIgnore, JsonIgnore] public bool Acts => Steps.Count > 0 || CascadeDelete != null;
 }

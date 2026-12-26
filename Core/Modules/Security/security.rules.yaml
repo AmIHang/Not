@@ -1,0 +1,20 @@
+# Rules of the Security layer: what must stay unique. A higher layer replaces a rule by its name or switches it off,
+# e.g. { name: "unique:Username", enabled: false }.
+packages:
+  Not.Modules.Security:
+    entities:
+      User:
+        rules:
+          - unique: [Username]
+      UserLogin:
+        rules:
+          - unique: [Provider, Subject]
+      Tenant:
+        rules:
+          - unique: [ShortName]
+      Permission:
+        rules:
+          - unique: [ShortName]
+      Role:
+        rules:
+          - unique: [ShortName]

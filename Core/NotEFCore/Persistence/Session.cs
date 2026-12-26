@@ -1,6 +1,8 @@
 ﻿using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Not.Core.Model;
+using Microsoft.EntityFrameworkCore.ChangeTracking;
+using EFState = Microsoft.EntityFrameworkCore.EntityState;
 
 namespace Not.Core.Persistence
 {
@@ -33,6 +35,7 @@ namespace Not.Core.Persistence
             _broker = new EntityBroker(_dbc);
             _dbc.TenantSource = () => Auth.TenantOid;
             _dbc.EnsureTrackerSubscribed();   // new objects get their tenant also before the first query
+            _dbc.ChangeTracker.Tracked += OnTracked;
             Current = this;
         }
 
@@ -57,13 +60,50 @@ namespace Not.Core.Persistence
         public IQueryable<T> SqlQuery<T>(FormattableString sql)
             => _dbc.Database.SqlQuery<T>(sql);
 
+        public bool AcceptWarnings { get; set; }
+
         public void Commit()
         {
+            Intercept();
             _dbc.SaveChanges();
         }
 
         public Task CommitAsync(CancellationToken cancellationToken = default)
-            => _dbc.SaveChangesAsync(cancellationToken);
+        {
+            Intercept();
+            return _dbc.SaveChangesAsync(cancellationToken);
+        }
+
+        /// <summary>Gives the registered interceptors what the commit saves; for a changed object also what changed in it.</summary>
+        private void Intercept()
+        {
+            foreach (var interceptor in Interceptors)
+                interceptor.Committing(this, Changes);
+        }
+
+        private List<ICommitInterceptor>? _interceptors;
+        private List<ICommitInterceptor> Interceptors => _interceptors ??= [.. _scope.ServiceProvider.GetServices<ICommitInterceptor>()];
+
+        private List<CommitChange> Changes()
+        {
+            _dbc.ChangeTracker.DetectChanges();
+            return [.. _dbc.ChangeTracker.Entries()
+                .Where(e => e.Entity is BusinessObject && e.State is EFState.Added or EFState.Modified or EFState.Deleted)
+                .Select(e => new CommitChange((BusinessObject)e.Entity,
+                    e.State switch { EFState.Added => EntityState.Added, EFState.Deleted => EntityState.Deleted, _ => EntityState.Modified },
+                    e.State == EFState.Modified
+                        ? e.Properties.Where(p => p.IsModified && !p.Metadata.IsForeignKey()).Select(p => p.Metadata.Name)
+                            .Concat(e.References.Where(r => r.IsModified).Select(r => r.Metadata.Name)).ToHashSet()
+                        : []))];
+        }
+
+        /// <summary>A new object came into the session: after its tenant (DatabaseContext), the interceptors' created events.</summary>
+        private void OnTracked(object? sender, EntityTrackedEventArgs e)
+        {
+            if (!e.FromQuery && e.Entry.State == EFState.Added && e.Entry.Entity is BusinessObject item)
+                foreach (var interceptor in Interceptors)
+                    interceptor.Created(this, item);
+        }
 
         public object? GetService(Type type)
             => _scope.ServiceProvider.GetService(type);

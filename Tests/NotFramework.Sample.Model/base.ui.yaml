@@ -28,6 +28,23 @@ packages:
           SignOut: { de: Abmelden }
           SignInWith: { de: "Anmelden mit {0}" }
           ExternalLoginFailed: { de: "Die Anmeldung hat nicht geklappt: zu dieser Anmeldung gibt es keinen aktiven Benutzer." }
+          ChangePassword: { de: Passwort ändern }
+          CurrentPassword: { de: Aktuelles Passwort }
+          NewPassword: { de: Neues Passwort }
+          WrongPassword: { de: Das aktuelle Passwort stimmt nicht. }
+          PasswordTooShort: { de: "Mindestens {0} Zeichen." }
+          PasswordChanged: { de: Das Passwort ist geändert. }
+          Save: { de: Speichern }
+          NotUnique: { de: Das ist schon vergeben. }
+          Between: { de: "Zwischen {0} und {1}." }
+          AtLeast: { de: "Mindestens {0}." }
+          AtMost: { de: "Höchstens {0}." }
+          MinLength: { de: "Mindestens {0} Zeichen." }
+          InvalidFormat: { de: Das hat nicht das erwartete Format. }
+          Cycle: { de: Das ergäbe einen Kreis. }
+          NotEmpty: { de: "{0} hat noch {1}." }
+          RuleBroken: { de: "{0} verletzt die Regel {1}." }
+          GoOnAnyway: { de: Trotzdem fortfahren? }
         menus:
           main:
             items:

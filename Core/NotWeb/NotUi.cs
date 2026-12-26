@@ -46,7 +46,8 @@ public static partial class NotUi
     public static NotUiBuilder AddNotUi(this IServiceCollection services, UiSource source)
     {
         var (filters, steps) = (new UiLookupFilters(), new UiWorkflowSteps());
-        services.AddSingleton(source).AddSingleton(filters).AddSingleton(steps).AddSingleton<UiWorkflowRuns>().AddSingleton<UiRepository>();
+        services.AddSingleton(source).AddSingleton(filters).AddSingleton(steps).AddSingleton<UiWorkflowRuns>().AddSingleton<UiRepository>()
+            .AddSingleton<ICommitInterceptor, UiEvents>().AddSingleton<ICommitInterceptor, UiRules>();   // events first, then rules check the result
         services.AddHostedService<KnownObjectsAtStartup>();
         return new NotUiBuilder(services, filters, steps);
     }
@@ -137,6 +138,17 @@ public static partial class NotUi
         foreach (var feature in UsedMembers(view).Where(f => !view.CustomFeatures.ContainsKey(f)))
             if (!properties.ContainsKey(feature))
                 throw new ModelDefinitionException($"{where}: the compiled model has no member '{feature}'.");
+        foreach (var range in view.Rules.Select(r => r.Range).OfType<UiRangeRule>())
+            foreach (var bound in new[] { range.Min, range.Max }.OfType<string>())
+                try
+                {
+                    var p = properties[range.Feature].PropertyType;
+                    Convert.ChangeType(bound, Nullable.GetUnderlyingType(p) ?? p, CultureInfo.InvariantCulture);
+                }
+                catch (Exception e) when (e is FormatException or InvalidCastException or OverflowException)
+                {
+                    throw new ModelDefinitionException($"{where}, rule 'range:{range.Feature}': '{bound}' is no value of the feature.");
+                }
         foreach (var (name, feature) in view.Features)
         {
             if (feature.Style.GetValueOrDefault(UiStyles.InitialValue) is { } initial
@@ -225,6 +237,17 @@ public static partial class NotUi
         }
         foreach (var (name, menu) in view.Menus)
             MenuFilters(menu.Items, $"{where}, menu '{name}'");
+        foreach (var rule in view.Rules)
+        {
+            var at = $"{where}, rule '{rule.Name}'";
+            Parse(type, rule.Filter, typeof(bool), at);
+            Parse(type, rule.Expression, typeof(bool), at);
+            Parse(type, rule.Fail, typeof(bool), at);
+            foreach (var arg in rule.Args)
+                Parse(type, arg, typeof(object), at);
+        }
+        foreach (var e in view.Events.Where(e => e.CascadeDelete != null))
+            Parse(type, e.Condition, typeof(bool), $"{where}, event '{e.Name}'");
     }
 
     /// <summary>Every member name the entity's UI uses.</summary>
@@ -570,10 +593,11 @@ public static partial class NotUi
     }
 
     private static async Task<IResult> SaveForm(string entity, string oid, string? form, string? parent, int? parentOid, string? habitat,
-        JsonObject values, UiRepository ui,
+        bool? acceptWarnings, JsonObject values, UiRepository ui,
         ISessionFactory sessions)
     {
         using var session = sessions.Create();
+        session.AcceptWarnings = acceptWarnings == true;
         var model = new ModelAccess(session);
         var (item, name, definition, error) = await Load(ui, model, entity, oid, form, forSave: true, Parent.Of(parent, parentOid, habitat));
         if (error != null)
@@ -588,7 +612,7 @@ public static partial class NotUi
         var shown = Placements(ui, model, item!, view, definition!.Items, readOnly: false).ToList();
         foreach (var feature in changed.Where(c => !shown.Any(s => s.Placement.Feature == c && s.Editable)))
             errors[feature] = [ui.GetMessage(UiMessages.ReadOnly)];
-        foreach (var (placement, _) in shown.Where(s => !errors.ContainsKey(s.Placement.Feature!) && !view.CustomFeatures.ContainsKey(s.Placement.Feature!)))
+        foreach (var (placement, _, _) in shown.Where(s => !errors.ContainsKey(s.Placement.Feature!) && !view.CustomFeatures.ContainsKey(s.Placement.Feature!)))
             if (Validate(ui, item!, model.Property(item!.GetType(), placement.Feature!), placement) is { } message)
                 errors[placement.Feature!] = [message];
         if (errors.Count > 0)
@@ -597,6 +621,10 @@ public static partial class NotUi
         try
         {
             await session.CommitAsync();
+        }
+        catch (RuleException e)
+        {
+            return RulesBroken(ui, model, item!, e, inForm: true);
         }
         catch (DbUpdateException e)
         {
@@ -646,7 +674,7 @@ public static partial class NotUi
     }
 
     /// <summary>The features a form shows for the object as it is (conditions and choose applied), and whether each is editable.</summary>
-    private static IEnumerable<(UiFormItem Placement, bool Editable)> Placements(UiRepository ui, ModelAccess model, BusinessObject item,
+    private static IEnumerable<(UiFormItem Placement, bool Editable, bool InReadOnlyPart)> Placements(UiRepository ui, ModelAccess model, BusinessObject item,
         UiEntityDefinition view, IEnumerable<UiFormItem> items, bool readOnly)
     {
         foreach (var i in items)
@@ -660,7 +688,7 @@ public static partial class NotUi
             if (i.Feature != null)
             {
                 if (Holds(ui, model, item, i.VisibilityCondition))
-                    yield return (i, !readOnly && Editable(ui, model, ShownOf(model, view, item.GetType(), i.Feature), i, item));
+                    yield return (i, !readOnly && Editable(ui, model, ShownOf(model, view, item.GetType(), i.Feature), i, item), readOnly);
                 continue;
             }
             var part = (i.Section ?? i.Tile ?? i.Tabs)!;
@@ -711,10 +739,11 @@ public static partial class NotUi
     }
 
     /// <summary>Deletes an object; from a collection (parent, parentOid, habitat), only while its delete-command allows it.</summary>
-    private static async Task<IResult> Delete(string entity, int oid, string? parent, int? parentOid, string? habitat, UiRepository ui,
-        ISessionFactory sessions)
+    private static async Task<IResult> Delete(string entity, int oid, string? parent, int? parentOid, string? habitat, bool? acceptWarnings,
+        UiRepository ui, ISessionFactory sessions)
     {
         using var session = sessions.Create();
+        session.AcceptWarnings = acceptWarnings == true;
         var model = new ModelAccess(session);
         var (item, _, _, error) = await Load(ui, model, entity, oid.ToString(CultureInfo.InvariantCulture), null, forSave: false);
         if (error != null)
@@ -725,7 +754,7 @@ public static partial class NotUi
                 || model.PropertiesOf(owner.GetType()).FirstOrDefault(p => p.PropertyName == from.Habitat) is not NavigationPropertyInfo { InverseNavigation: { } inverse } collection
                 || !ReferenceEquals(item!.GetType().GetProperty(inverse)?.GetValue(item), owner))
                 return Results.NotFound();
-            if (!Allows(ui, model, owner, ui.GetStyle(collection, null), UiStyles.DeleteCommand, false))
+            if (!Permits(ui, model, owner, collection, UiStyles.DeleteCommand, false))
                 return Problem(403, ui.GetMessage(UiMessages.NotPermitted));
         }
 
@@ -733,6 +762,10 @@ public static partial class NotUi
         try
         {
             await session.CommitAsync();
+        }
+        catch (RuleException e)
+        {
+            return RulesBroken(ui, model, item!, e, inForm: false);
         }
         catch (DbUpdateException e)
         {
@@ -747,16 +780,15 @@ public static partial class NotUi
     /// </summary>
     /// <summary>
     /// Puts a new object into the collection of its parent: sets the reference that points back to the parent, once
-    /// the collection lets the user add to it there (add-command of the feature).
+    /// a form of the parent lets the user add to the collection.
     /// </summary>
-    // shortcut: checks the feature's add-command only, not one a form placement sets; enough until there are rights (step 8).
     private static async Task<IResult?> AddTo(UiRepository ui, ModelAccess model, BusinessObject item, Parent parent)
     {
         if (model.FindClass(parent.Entity) is not { } parentClass || await model.FindAsync(parentClass.Type, parent.Oid, []) is not { } owner
             || model.PropertiesOf(owner.GetType()).FirstOrDefault(p => p.PropertyName == parent.Habitat) is not NavigationPropertyInfo { InverseNavigation: { } inverse } collection
             || !collection.TargetType.IsInstanceOfType(item))
             return Results.NotFound();
-        if (!Allows(ui, model, owner, ui.GetStyle(collection, null), UiStyles.AddCommand, true))
+        if (!Permits(ui, model, owner, collection, UiStyles.AddCommand, true))
             return Problem(409, ui.GetMessage(UiMessages.NotAvailable));
         item.GetType().GetProperty(inverse)!.SetValue(item, owner);
         return null;
@@ -909,6 +941,19 @@ public static partial class NotUi
     }
 
     /// <summary>Whether a collection command is allowed for the object: its style is true, false or an expression on the object.</summary>
+    /// <summary>
+    /// Whether a form of <paramref name="owner"/> shows the collection where it can be changed and lets the user run
+    /// <paramref name="command"/> there, as the form shows it: any form, since the client may open each by name.
+    /// </summary>
+    private static bool Permits(UiRepository ui, ModelAccess model, BusinessObject owner, NavigationPropertyInfo collection, string command,
+        bool fallback)
+    {
+        var view = ui.GetEntity(owner.GetType());
+        return view.Forms.Values.Any(form => Placements(ui, model, owner, view, form.Items, readOnly: false).Any(s =>
+            s.Placement.Feature == collection.PropertyName && !s.InReadOnlyPart
+            && Allows(ui, model, owner, ui.GetStyle(collection, s.Placement.Style), command, fallback)));
+    }
+
     private static bool Allows(UiRepository ui, ModelAccess model, BusinessObject item, IReadOnlyDictionary<string, object?> style, string command,
         bool fallback) => style.GetValueOrDefault(command) switch
     {
@@ -1176,4 +1221,34 @@ public static partial class NotUi
     }
 
     private static IResult Problem(int status, string message) => Results.Problem(message, statusCode: status);
+
+    /// <summary>
+    /// Rules stopped a commit. Only warnings: 409 with the warnings and the question whether to go on (the client asks
+    /// and repeats the request with acceptWarnings). Errors: in a form, at the features they are about (others, and
+    /// those of other objects, for the form as a whole, key ""); else one problem.
+    /// </summary>
+    private static IResult RulesBroken(UiRepository ui, ModelAccess model, BusinessObject item, RuleException e, bool inForm)
+    {
+        // Away from its features: the other object it is about and, for a warning, the titles of its features.
+        string Text(RuleViolation v)
+        {
+            var features = v.IsWarning ? v.Features.Select(f => model.PropertiesOf(v.Object.GetType()).FirstOrDefault(p => p.PropertyName == f) is { } p ? ui.GetTitle(p) : f) : [];
+            var about = string.Join(", ", features.Prepend(ReferenceEquals(v.Object, item) ? "" : ui.GetDisplayText(v.Object)).Where(s => s != ""));
+            return about == "" ? v.Message : $"{about}: {v.Message}";
+        }
+        if (e.OnlyWarnings)
+            return Results.Problem(string.Join(" ", e.Violations.Select(Text)), statusCode: 409, extensions: new Dictionary<string, object?>
+            {
+                ["warnings"] = e.Violations.Select(Text).ToArray(),
+                ["question"] = ui.GetMessage(UiMessages.GoOnAnyway),
+                ["yes"] = ui.GetMessage(UiMessages.Yes),
+                ["no"] = ui.GetMessage(UiMessages.No),
+            });
+        var errors = e.Violations.Where(v => !v.IsWarning).ToList();
+        if (!inForm)
+            return Problem(409, string.Join(" ", errors.Select(Text)));
+        return Results.ValidationProblem(errors
+            .SelectMany(v => ReferenceEquals(v.Object, item) && v.Features.Count > 0 ? v.Features.Select(f => (Key: f, Text: v.Message)) : [(Key: "", Text: Text(v))])
+            .GroupBy(x => x.Key).ToDictionary(g => g.Key, g => g.Select(x => x.Text).Distinct().ToArray()));
+    }
 }

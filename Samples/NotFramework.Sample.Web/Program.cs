@@ -19,7 +19,9 @@ var ui = args.Contains("--ui-files")
     ? UiSource.FromFiles("Product",
         [Path.Combine(sample, "product.yaml"), Path.Combine(sample, "base.yaml"), Path.Combine(modules, "Security", "security.yaml"), Path.Combine(modules, "System", "system.yaml")],
         [Path.Combine(modules, "Security", "security.ui.yaml"), Path.Combine(sample, "base.ui.yaml"), Path.Combine(sample, "product.ui.yaml")],
-        [Path.Combine(sample, "product.workflows.yaml")])
+        [Path.Combine(sample, "product.workflows.yaml")],
+        [Path.Combine(modules, "Security", "security.rules.yaml"), Path.Combine(sample, "product.rules.yaml")],
+        [Path.Combine(sample, "product.events.yaml")])
     : UiSource.FromJson(ProductUi.Json);
 builder.Services.AddNotUi(ui)
     .AddLookupFilter<Station>("WithRegion", stations => stations.Where(s => s.Region != null))

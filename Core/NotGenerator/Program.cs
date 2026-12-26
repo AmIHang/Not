@@ -3,8 +3,8 @@ using Not.Schema;
 
 if (args.Length < 3)
 {
-    Console.Error.WriteLine("usage: NotGenerator <top layer> <output .cs file> <layer .yaml file>... [--ui <ui .yaml file>...] [--workflows <workflow .yaml file>...]");
-    Console.Error.WriteLine("       UI and then workflow files are loaded in the given order; each overlays the ones before it.");
+    Console.Error.WriteLine("usage: NotGenerator <top layer> <output .cs file> <layer .yaml file>... [--ui <ui .yaml file>...] [--workflows <workflow .yaml file>...] [--rules <rule .yaml file>...] [--events <event .yaml file>...]");
+    Console.Error.WriteLine("       UI, workflow, rule and then event files are loaded in the given order; each overlays the ones before it.");
     return 1;
 }
 
@@ -20,7 +20,8 @@ try
     }
     var firstOption = files.FindIndex(f => f.StartsWith("--", StringComparison.Ordinal));
     var layers = firstOption < 0 ? files : files[..firstOption];
-    var ui = After("--ui").Select(LayerLoader.LoadUi).Concat(After("--workflows").Select(LayerLoader.LoadWorkflows));
+    var ui = After("--ui").Select(LayerLoader.LoadUi).Concat(After("--workflows").Select(LayerLoader.LoadWorkflows))
+        .Concat(After("--rules").Select(LayerLoader.LoadRules)).Concat(After("--events").Select(LayerLoader.LoadEvents));
     var model = ModelMerger.Merge(layers.Select(LayerLoader.Load), args[0], ui);
     File.WriteAllText(args[1], CSharpGenerator.Generate(model));
     return 0;

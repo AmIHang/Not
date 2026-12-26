@@ -40,6 +40,26 @@ public static class UiMessages
     public const string SignInWith = "SignInWith";
     /// <summary>A sign-in with a provider gave no active user.</summary>
     public const string ExternalLoginFailed = "ExternalLoginFailed";
+    /// <summary>Changing the signed-in user's password; {0} of PasswordTooShort: the fewest characters.</summary>
+    public const string ChangePassword = "ChangePassword";
+    public const string CurrentPassword = "CurrentPassword";
+    public const string NewPassword = "NewPassword";
+    public const string WrongPassword = "WrongPassword";
+    public const string PasswordTooShort = "PasswordTooShort";
+    public const string PasswordChanged = "PasswordChanged";
+    public const string Save = "Save";
+    /// <summary>Messages of broken rules (rule files); {0}, {1}: the bounds, the object and its collection, the object and the rule.</summary>
+    public const string NotUnique = "NotUnique";
+    public const string Between = "Between";
+    public const string AtLeast = "AtLeast";
+    public const string AtMost = "AtMost";
+    public const string MinLength = "MinLength";
+    public const string InvalidFormat = "InvalidFormat";
+    public const string Cycle = "Cycle";
+    public const string NotEmpty = "NotEmpty";
+    public const string RuleBroken = "RuleBroken";
+    /// <summary>Asked when only warnings of rules stop saving or deleting.</summary>
+    public const string GoOnAnyway = "GoOnAnyway";
 
     public static IReadOnlyDictionary<string, string> Defaults { get; } = new Dictionary<string, string>
     {
@@ -64,5 +84,22 @@ public static class UiMessages
         [SignOut] = "Sign out",
         [SignInWith] = "Sign in with {0}",
         [ExternalLoginFailed] = "Signing in did not work: there is no active user for this sign-in.",
+        [ChangePassword] = "Change password",
+        [CurrentPassword] = "Current password",
+        [NewPassword] = "New password",
+        [WrongPassword] = "The current password is wrong.",
+        [PasswordTooShort] = "At least {0} characters.",
+        [PasswordChanged] = "The password is changed.",
+        [Save] = "Save",
+        [NotUnique] = "This is already used.",
+        [Between] = "Between {0} and {1}.",
+        [AtLeast] = "At least {0}.",
+        [AtMost] = "At most {0}.",
+        [MinLength] = "At least {0} characters.",
+        [InvalidFormat] = "This is not in the expected format.",
+        [Cycle] = "This would make a cycle.",
+        [NotEmpty] = "{0} still has {1}.",
+        [RuleBroken] = "{0} breaks the rule {1}.",
+        [GoOnAnyway] = "Go on anyway?",
     };
 }

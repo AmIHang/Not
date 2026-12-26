@@ -55,7 +55,9 @@ internal static class UiMerger
             var ui = c.Base == null ? new UiEntityDefinition() : Inherit(merged[c.Base], generated[c.Base]);
             (ui.Name, ui.Package) = (c.Name, c.Namespace);
             if (declarations.TryGetValue(c.FullName, out var declaration))
-                OverlayEntity(ui, declaration);
+                OverlayEntity(ui, declaration, c.FullName);
+            foreach (var rule in ui.Rules.Where(r => r.Scope == null))
+                rule.Scope = c.FullName;
             membersOf[c.FullName] = Members(c, byName, associations);
             foreach (var (name, feature) in ui.CustomFeatures)
             {
@@ -85,6 +87,15 @@ internal static class UiMerger
             => byName.TryGetValue(entity, out var c) && TargetOf(c, feature, byName, associations) is { } t ? (merged[t], membersOf[t]) : null;
         foreach (var c in classes)
             Check(merged[c.FullName], membersOf[c.FullName], Targets);
+        foreach (var c in classes)
+        {
+            CheckRules(merged[c.FullName], membersOf[c.FullName]);
+            CheckEvents(merged[c.FullName], membersOf[c.FullName]);
+        }
+        foreach (var entity in external)
+            Require(entity.Rules.Count == 0, $"Rules of '{entity.FullName}': only model classes have rules.");
+        foreach (var entity in external)
+            Require(entity.Events.Count == 0, $"Events of '{entity.FullName}': only model classes have events.");
         foreach (var entity in external)
             Check(entity, null, Targets);
         var menus = new MenuResolver(all, merged);
@@ -112,7 +123,7 @@ internal static class UiMerger
                 target.Packages[package] = existing = new UiPackageDefinition();
             if (!existing.Entities.TryGetValue(name, out var current))
                 existing.Entities[name] = current = new UiEntityDefinition();
-            OverlayEntity(current, ui);
+            OverlayEntity(current, ui, $"{package}.{name}");
         }
     }
 
@@ -134,7 +145,7 @@ internal static class UiMerger
 
     // ── Overlay ───────────────────────────────────────────────────────────────
 
-    private static void OverlayEntity(UiEntityDefinition target, UiEntityDefinition ui)
+    private static void OverlayEntity(UiEntityDefinition target, UiEntityDefinition ui, string? entity = null)
     {
         Style(target.Style, ui.Style);
         foreach (var (name, text) in ui.Texts)
@@ -164,7 +175,72 @@ internal static class UiMerger
             target.Workflows.RemoveAll(w => w.Type == workflow.Type && w.Name == workflow.Name);
             target.Workflows.Add(Copy(workflow));
         }
+        foreach (var rule in ui.Rules.SelectMany(Flatten))
+            OverlayRule(target.Rules, rule, entity ?? target.FullName);
+        foreach (var e in ui.Events)
+            OverlayEvent(target.Events, e, entity ?? target.FullName);
     }
+
+    /// <summary>A rule, or the rules of a group, each with the group's filter as well.</summary>
+    private static IEnumerable<UiRule> Flatten(UiRule rule)
+    {
+        if (rule.Group is not { } group)
+            return [rule];
+        return group.Rules.SelectMany(Flatten).Select(r =>
+        {
+            var copy = Copy(r);
+            copy.Filter = group.Filter == null ? r.Filter : r.Filter == null ? group.Filter : $"({group.Filter}) && ({r.Filter})";
+            return copy;
+        });
+    }
+
+    /// <summary>
+    /// Adds a rule, replacing one of the same name; one that sets no kind only switches the rule of its name on or off
+    /// (kept until there is such a rule: a lower file or the base entity may bring it).
+    /// </summary>
+    private static void OverlayRule(List<UiRule> rules, UiRule rule, string entity)
+    {
+        var name = rule.Name ?? DefaultName(rule)
+            ?? throw new ModelDefinitionException($"Rules of '{entity}': a rule with an expression needs a name.");
+        var existing = rules.FindIndex(r => r.Name == name);
+        if (!rule.Kinds().Any() && existing >= 0)
+        {
+            rules[existing].Enabled = rule.Enabled;
+            return;
+        }
+        var copy = Copy(rule);
+        copy.Name = name;
+        if (existing >= 0) rules[existing] = copy;
+        else rules.Add(copy);
+    }
+
+    /// <summary>Adds an event, replacing one of the same name; one that does nothing only switches the event of its name on or off.</summary>
+    private static void OverlayEvent(List<UiEvent> events, UiEvent e, string entity)
+    {
+        var name = e.Name ?? (e.CascadeDelete != null ? $"cascadeDelete:{e.CascadeDelete}" : null)
+            ?? throw new ModelDefinitionException($"Events of '{entity}': an event needs a name.");
+        var existing = events.FindIndex(x => x.Name == name);
+        if (!e.Acts && existing >= 0)
+        {
+            events[existing].Enabled = e.Enabled;
+            return;
+        }
+        var copy = Copy(e);
+        copy.Name = name;
+        if (existing >= 0) events[existing] = copy;
+        else events.Add(copy);
+    }
+
+    /// <summary>The name of a rule from its kind and features, e.g. "unique:Provider,Subject"; null for expression rules.</summary>
+    private static string? DefaultName(UiRule r)
+        => r.Unique != null ? $"unique:{string.Join(",", r.Unique)}"
+            : r.Required != null ? $"required:{r.Required}"
+            : r.Range != null ? $"range:{r.Range.Feature}"
+            : r.Length != null ? $"length:{r.Length.Feature}"
+            : r.Regex != null ? $"regex:{r.Regex.Feature}"
+            : r.NoCycle != null ? $"noCycle:{r.NoCycle}"
+            : r.EmptyOnDelete != null ? $"emptyOnDelete:{r.EmptyOnDelete}"
+            : null;
 
     private static void OverlayFeature(UiFeatureDefinition target, UiFeatureDefinition feature)
     {
@@ -535,8 +611,78 @@ internal static class UiMerger
         }
     }
 
+    /// <summary>Checks the rules of a model entity against its members; expressions are checked by the server, which knows the types.</summary>
+    private static void CheckRules(UiEntityDefinition ui, Dictionary<string, MemberKind> members)
+    {
+        foreach (var rule in ui.Rules)
+        {
+            var at = $"Rule '{rule.Name}' of '{ui.FullName}'";
+            var kinds = rule.Kinds().ToList();
+            Require(kinds.Count > 0, $"{at} switches a rule on or off, but the entity has no rule of this name.");
+            Require(kinds.Count == 1, $"{at} has several kinds ({string.Join(", ", kinds)}); give each its own rule.");
+            Require(rule.When is null or "save" or "add" or "delete", $"{at}: when must be save, add or delete.");
+            Require(rule.Severity is null or "error" or "warning", $"{at}: severity must be error or warning.");
+            Require(rule.EmptyOnDelete == null || rule.When is null or "delete", $"{at}: emptyOnDelete is checked when deleting.");
+            void Feature(string feature, string what, params MemberKind[] kinds)
+                => Require(members.TryGetValue(feature, out var kind) && kinds.Contains(kind), $"{at}: '{feature}' is no {what} of the entity.");
+            foreach (var feature in rule.Unique ?? [])
+                Feature(feature, "property or reference", MemberKind.Text, MemberKind.Scalar, MemberKind.Reference);
+            Require(rule.Unique is null or { Count: > 0 }, $"{at}: unique needs at least one feature.");
+            if (rule.Required != null) Feature(rule.Required, "property or reference", MemberKind.Text, MemberKind.LocalizedText, MemberKind.Scalar, MemberKind.Reference);
+            if (rule.Range != null) Feature(rule.Range.Feature, "value property", MemberKind.Scalar);
+            if (rule.Length != null) Feature(rule.Length.Feature, "text property", MemberKind.Text);
+            if (rule.Regex != null)
+            {
+                Feature(rule.Regex.Feature, "text property", MemberKind.Text);
+                try { _ = new System.Text.RegularExpressions.Regex(rule.Regex.Pattern); }
+                catch (ArgumentException e) { throw new ModelDefinitionException($"{at}: pattern '{rule.Regex.Pattern}' is no regular expression: {e.Message}"); }
+            }
+            if (rule.NoCycle != null) Feature(rule.NoCycle, "reference", MemberKind.Reference);
+            if (rule.EmptyOnDelete != null) Feature(rule.EmptyOnDelete, "collection", MemberKind.Collection);
+            foreach (var feature in rule.Features ?? [])
+                Require(members.ContainsKey(feature), $"{at}: '{feature}' is no feature of the entity.");
+        }
+    }
+
+    /// <summary>Checks the events of a model entity; their steps are compiled by the server, which knows the types.</summary>
+    private static void CheckEvents(UiEntityDefinition ui, Dictionary<string, MemberKind> members)
+    {
+        foreach (var e in ui.Events)
+        {
+            var at = $"Event '{e.Name}' of '{ui.FullName}'";
+            Require(e.Acts, $"{at} switches an event on or off, but the entity has no event of this name.");
+            var on = e.On ?? (e.CascadeDelete != null ? "deleting" : null);
+            Require(on is "created" or "saving" or "deleting", $"{at}: on must be created, saving or deleting.");
+            Require(e.Properties == null || on == "saving", $"{at}: properties are for events on saving.");
+            foreach (var p in e.Properties ?? [])
+                Require(members.TryGetValue(p, out var kind) && kind is not (MemberKind.Collection or MemberKind.Computed), $"{at}: '{p}' is no property or reference of the entity.");
+            if (e.CascadeDelete != null)
+            {
+                Require(on == "deleting" && e.Steps.Count == 0, $"{at}: cascadeDelete is an event on deleting, without steps.");
+                Require(members.GetValueOrDefault(e.CascadeDelete) == MemberKind.Collection, $"{at}: '{e.CascadeDelete}' is no collection of the entity.");
+            }
+            CheckEventSteps(e.Steps, at);
+        }
+    }
+
+    private static void CheckEventSteps(List<UiWorkflowStep> steps, string at)
+    {
+        foreach (var step in steps)
+        {
+            Require(step.Message == null && step.Question == null && step.SelectObject == null && step.ShowForm == null && step.Save == null,
+                $"{at}: an event asks nothing and saves nothing (the commit it runs in saves); use script, set, create, delete, if or run.");
+            if (step.If is { } branch)
+            {
+                CheckEventSteps(branch.Then, at);
+                CheckEventSteps(branch.Else ?? [], at);
+            }
+        }
+    }
+
     private static void CheckWorkflows(UiEntityDefinition owner, MenuResolver menus)
     {
+        foreach (var e in owner.Events)
+            CheckSteps(e.Steps, menus, $"Event '{e.Name}' of '{owner.FullName}'");
         foreach (var workflow in owner.Workflows)
         {
             var where = $"Workflow '{workflow.Name}' of '{owner.FullName}'";
@@ -767,6 +913,8 @@ internal static class UiMerger
                     ResolveItems(menu.Items, e.FullName);
                 foreach (var workflow in e.Workflows)
                     ResolveSteps(workflow.Steps, e.FullName);
+                foreach (var rule in e.Rules)
+                    rule.Text = Resolve(rule.Text, e.FullName);
                 ResolveStyle(e.Style, e.FullName);
                 foreach (var name in e.Texts.Keys.ToList())
                     e.Texts[name] = Resolve(e.Texts[name], e.FullName);

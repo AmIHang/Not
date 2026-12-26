@@ -1,0 +1,14 @@
+# Events of the Product layer: steps the server runs when a contact is created, saved or deleted, in that session.
+# Event files load after the rule files, in the order of the NotEvents items; an event of the same name in a later
+# file replaces one before it, and { name: ..., enabled: false } switches one off.
+packages:
+  Sample.Base:
+    entities:
+      Contact:
+        events:
+          # A contact that is not active has no home station (as the workflow deactivate does).
+          - name: NoStationWhenInactive
+            on: saving
+            properties: [Active]
+            condition: Active == false
+            steps: [{ set: { feature: HomeStation, value: "null" } }]

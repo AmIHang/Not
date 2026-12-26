@@ -41,6 +41,10 @@ namespace Not.Core.Persistence
         /// </summary>
         public IQueryable<T> SqlQuery<T>(FormattableString sql);
 
+        /// <summary>A commit goes on despite rule warnings (the user confirmed them); errors stop it still.</summary>
+        public bool AcceptWarnings { get; set; }
+
+        /// <summary>Saves what changed; the <see cref="ICommitInterceptor"/>s run first and may stop it (<see cref="RuleException"/>).</summary>
         public void Commit();
         public Task CommitAsync(CancellationToken cancellationToken = default);
 

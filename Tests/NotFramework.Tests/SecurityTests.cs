@@ -205,6 +205,25 @@ public sealed class SecurityTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Users_ChangeTheirPassword_WithTheCurrentOne()
+    {
+        var (anna, me) = await SignIn("anna", "anna");
+        async Task<HttpResponseMessage> Change(string current, string password) => await anna.PostAsJsonAsync("/ui/auth/password", new { current, password });
+
+        Assert.True((bool)me["user"]!["canChangePassword"]!);
+        var wrong = await Change("nope", "a long password");
+        Assert.Equal(HttpStatusCode.BadRequest, wrong.StatusCode);
+        Assert.Contains("current", (await wrong.Content.ReadFromJsonAsync<JsonNode>())!["errors"]!.AsObject().Select(e => e.Key));
+        var tooShort = await Change("anna", "short");
+        Assert.Contains("At least 8 characters.", await tooShort.Content.ReadAsStringAsync());
+        Assert.Equal(HttpStatusCode.NoContent, (await Change("anna", "a long password")).StatusCode);
+
+        Assert.Equal(HttpStatusCode.Unauthorized, (await Client().PostAsJsonAsync("/ui/auth/login", new { username = "anna", password = "anna" })).StatusCode);
+        await SignIn("anna", "a long password");
+        Assert.Equal(HttpStatusCode.Unauthorized, (await Client().PostAsJsonAsync("/ui/auth/password", new { current = "x", password = "yyyyyyyyy" })).StatusCode);
+    }
+
+    [Fact]
     public async Task TenantObjects_AreSeenAndAddedInTheCurrentTenant()
     {
         using (var session = _app.Services.GetRequiredService<ISessionFactory>().Create())
