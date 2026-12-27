@@ -729,7 +729,7 @@ public sealed class UiTests : IAsyncLifetime
         var form = await Get(client, $"/ui/form/Region/{north}", "de");
         var description = Feature(form, "Description");
         Assert.Equal(["", "de"], Names(description["languages"]!, "code"));               // the default, then the configured cultures
-        Assert.Equal(["Default", "DE"], Names(description["languages"]!, "title"));
+        Assert.Equal(["Standard", "DE"], Names(description["languages"]!, "title"));        // the default's title is a message, here in German
         Assert.Equal(("", ""), ((string?)description["value"]![""], (string?)description["value"]!["de"]));
 
         var (saved, after) = await Save(client, $"/ui/form/Region/{north}", new Dictionary<string, object> { ["Description"] = new Dictionary<string, string> { [""] = "The north", ["de"] = "Der Norden" } }, "de");
