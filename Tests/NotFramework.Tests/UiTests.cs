@@ -710,6 +710,53 @@ public sealed class UiTests : IAsyncLifetime
         Assert.Contains("North still has", await response.Content.ReadAsStringAsync());   // emptyOnDelete: Stations
     }
 
+    // ── Localized texts ───────────────────────────────────────────────────────
+
+    private static async Task<(HttpStatusCode, JsonNode?)> Save(HttpClient client, string url, object values, string language)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, url) { Content = JsonContent.Create(values) };
+        request.Headers.AcceptLanguage.ParseAdd(language);
+        var response = await client.SendAsync(request);
+        return (response.StatusCode, await response.Content.ReadFromJsonAsync<JsonNode>());
+    }
+
+    [Fact]
+    public async Task LocalizedText_IsEditedInEveryLanguage_AndShownInTheCurrentOneWithTheDefaultAsFallback()
+    {
+        var client = await Start();
+        var north = (int)(await Get(client, "/ui/list/Region"))["rows"]![0]!["oid"]!;
+
+        var form = await Get(client, $"/ui/form/Region/{north}", "de");
+        var description = Feature(form, "Description");
+        Assert.Equal(["", "de"], Names(description["languages"]!, "code"));               // the default, then the configured cultures
+        Assert.Equal(["Default", "DE"], Names(description["languages"]!, "title"));
+        Assert.Equal(("", ""), ((string?)description["value"]![""], (string?)description["value"]!["de"]));
+
+        var (saved, after) = await Save(client, $"/ui/form/Region/{north}", new Dictionary<string, object> { ["Description"] = new Dictionary<string, string> { [""] = "The north", ["de"] = "Der Norden" } }, "de");
+        Assert.Equal(HttpStatusCode.OK, saved);
+        Assert.Equal(("The north", "Der Norden"), ((string?)Feature(after!, "Description")["value"]![""], (string?)Feature(after!, "Description")["value"]!["de"]));
+        Assert.Equal("Der Norden", (string?)(await Get(client, "/ui/list/Region", "de"))["rows"]![0]!["values"]!["Description"]);
+        Assert.Equal("The north", (string?)(await Get(client, "/ui/list/Region", "en"))["rows"]![0]!["values"]!["Description"]);
+
+        await Save(client, $"/ui/form/Region/{north}", new { Description = new Dictionary<string, string> { ["de"] = "" } }, "de");   // only the languages sent change
+        Assert.Equal("The north", (string?)(await Get(client, "/ui/list/Region", "de"))["rows"]![0]!["values"]!["Description"]);   // not translated: the default
+
+        await Save(client, $"/ui/form/Region/{north}", new { Description = "Up there" }, "fr");    // a single text, in a language not kept: the default
+        Assert.Equal("Up there", (string?)Feature(await Get(client, $"/ui/form/Region/{north}"), "Description")["value"]![""]);
+    }
+
+    [Fact]
+    public async Task LocalizedText_IsCheckedInEveryLanguage()
+    {
+        var client = await Start();
+        var north = (int)(await Get(client, "/ui/list/Region"))["rows"]![0]!["oid"]!;
+
+        var (status, problem) = await Save(client, $"/ui/form/Region/{north}", new { Description = new Dictionary<string, string> { ["de"] = new string('x', 201) } }, "en");
+
+        Assert.Equal(HttpStatusCode.BadRequest, status);
+        Assert.Equal("DE: At most 200 characters.", (string?)problem!["errors"]!["Description"]![0]);
+    }
+
     // ── Events ────────────────────────────────────────────────────────────────
 
     [Fact]

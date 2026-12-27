@@ -112,7 +112,7 @@ internal static class UiWorkflows
                     ?? throw new InvalidOperationException($"there is no object to set '{set.Property.Name}' of.");
                 var value = Eval(set.Value);
                 if (set.Property.PropertyType == typeof(LocalizedString))
-                    ((LocalizedString)set.Property.GetValue(target)!).Value = (string?)value ?? "";
+                    UiLanguages.Set((LocalizedString)set.Property.GetValue(target)!, (string?)value);
                 else
                     set.Property.SetValue(target, value);
                 break;

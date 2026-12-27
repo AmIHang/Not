@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Alert, Button, Fieldset, Group, Paper, SimpleGrid, Stack, Tabs, Text, Title } from '@mantine/core';
 import { useDebouncedValue } from '@mantine/hooks';
-import { api, ValidationError, type FormItem, type FormPart, type FormView as Form, type MenuCommand, type Parent, type Value } from '../api';
+import { api, isReference, ValidationError, type FormItem, type FormPart, type FormView as Form, type MenuCommand, type Parent, type Value } from '../api';
 import { CollectionView } from './CollectionView';
 import { resolveControl } from '../registry';
 import { navigate } from '../route';
@@ -128,9 +128,9 @@ function keep(items: FormItem[], kept: Map<string, Value>): FormItem[] {
   });
 }
 
-/** Values as the server takes them: references as their OID. */
+/** Values as the server takes them: references as their OID, localized texts as they are. */
 const toServer = (values: Record<string, Value>) =>
-  Object.fromEntries(Object.entries(values).map(([k, v]) => [k, v !== null && typeof v === 'object' ? v.oid : v]));
+  Object.fromEntries(Object.entries(values).map(([k, v]) => [k, isReference(v) ? v.oid : v]));
 
 interface Context {
   entity: string;

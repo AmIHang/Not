@@ -269,7 +269,7 @@ internal sealed class ModelAccess
                     return "Cannot be set here; set the reference on the other side instead.";
                 default:
                     if (clr.PropertyType == typeof(LocalizedString))
-                        ((LocalizedString)clr.GetValue(item)!).Value = value?.GetValue<string>() ?? "";
+                        SetText((LocalizedString)clr.GetValue(item)!, value);
                     else
                         clr.SetValue(item, value?.Deserialize(clr.PropertyType));
                     return null;
@@ -279,5 +279,19 @@ internal sealed class ModelAccess
         {
             return e.Message;
         }
+    }
+
+    /// <summary>A localized text: an object sets the languages it names (of those kept), a string the current one.</summary>
+    private static void SetText(LocalizedString text, JsonNode? value)
+    {
+        if (value is not JsonObject translations)
+        {
+            UiLanguages.Set(text, value?.GetValue<string>());
+            return;
+        }
+        var codes = UiLanguages.Codes;
+        foreach (var (code, translation) in translations)
+            if (codes.Contains(code.ToLowerInvariant()))
+                text[code] = translation?.GetValue<string>() ?? "";
     }
 }

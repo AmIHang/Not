@@ -44,3 +44,4 @@ packages:
           NotEmpty: { de: "{0} hat noch {1}." }
           RuleBroken: { de: "{0} verletzt die Regel {1}." }
           GoOnAnyway: { de: Trotzdem fortfahren? }
+          DefaultLanguage: { de: Standard }

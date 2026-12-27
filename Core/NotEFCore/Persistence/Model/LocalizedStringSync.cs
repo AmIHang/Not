@@ -66,6 +66,9 @@ namespace Not.Core.EF.Persistence.Model
                     if (shadow.CurrentValue is string s)
                         ls[SuffixToCultureCode(shadow.Metadata.Name[prefix.Length..])] = s;
                 }
+                // As loaded, with every language: else the next save would see the languages just added as a change.
+                if (entry.Metadata.FindProperty(clrProp.Name) != null)
+                    entry.Property(clrProp.Name).OriginalValue = LocalizedStringComparer.Copy(ls);
             }
         }
 

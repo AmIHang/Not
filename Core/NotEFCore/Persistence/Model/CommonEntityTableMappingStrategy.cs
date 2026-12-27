@@ -86,7 +86,7 @@ namespace Not.Core.EF.Persistence.Model
                     // Map the CLR property to the invariant column so EF Core can resolve the type.
                     ApplyMaxLength(builder.Property(prop.PropertyType, prop.PropertyName)
                            .HasColumnName(prop.ColumnName)
-                           .HasConversion(new LocalizedStringInvariantConverter())
+                           .HasConversion(new LocalizedStringInvariantConverter(), new LocalizedStringComparer())
                            .IsRequired(false), prop);
 
                     // Register one shadow property per non-invariant configured culture.

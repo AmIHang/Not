@@ -60,6 +60,8 @@ public static class UiMessages
     public const string RuleBroken = "RuleBroken";
     /// <summary>Asked when only warnings of rules stop saving or deleting.</summary>
     public const string GoOnAnyway = "GoOnAnyway";
+    /// <summary>A localized feature: the tab of its default text, which every other language falls back to.</summary>
+    public const string DefaultLanguage = "DefaultLanguage";
 
     public static IReadOnlyDictionary<string, string> Defaults { get; } = new Dictionary<string, string>
     {
@@ -101,5 +103,6 @@ public static class UiMessages
         [NotEmpty] = "{0} still has {1}.",
         [RuleBroken] = "{0} breaks the rule {1}.",
         [GoOnAnyway] = "Go on anyway?",
+        [DefaultLanguage] = "Default",
     };
 }
