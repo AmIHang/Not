@@ -160,54 +160,92 @@ Schema-Zuordnung für VS Code mit. Während der Entwicklung am Framework: `dotne
 
 ## Was ein Layer mitbringt: Module Services
 
-Jeder Layer registriert in seinem Code, was er mitbringt: Module Services, Known Objects, Lookup-Filter und
-Workflow-Steps. Der Generator legt dafür pro Layer die Klasse `<Layer>Layer` im Namespace des Layers an; der Layer
-implementiert ihre partielle Methode `Register` (die Templates legen sie unter `Logic/` an):
+Jeder Layer registriert in seinem Code, was er mitbringt: Module Services, Known Objects und Lookup-Filter. Der
+Generator legt dafür pro Layer die Klasse `<Layer>Layer` im Namespace des Layers an; der Layer implementiert ihre
+partielle Methode `Register` (die Templates legen sie unter `Logic/` an):
 
 ```csharp
 static partial class ShopLayer
 {
     static partial void Register(NotLayerBuilder layer) => layer
         .Known(typeof(ShopKnown))
-        .Service<IMailService, SmtpMailService>()
-        .LookupFilter<Customer>("Active", q => q.Where(c => c.IsActive))
-        .WorkflowStep("countOrders", c => c.Session.Query<Order>().Count());
+        .Service<DocumentService>(s => s.Folder = "data/templates")
+        .LookupFilter<Customer>("Active", q => q.Where(c => c.IsActive));
 }
 ```
 
 Der Host nimmt alles mit einer Zeile, ohne die Module einzeln zu kennen: `builder.Services.AddNotLayers<ShopLayers>()`
 (die Klasse erzeugt der Generator für den obersten Layer). Jede Anwendung hat damit alles aus den Layern darunter, so
-wie diese es festlegen:
+wie diese es festlegen.
 
-- Ein Service ist an seinem Typ zu erkennen. Registriert ein höherer Layer denselben Service noch einmal (die Klasse,
-  eine Ableitung davon über beliebig viele Ebenen oder eine andere Implementierung der Schnittstelle, unter der er
-  zuerst registriert wurde), ruft der Start `Merge(lower)` des höheren Services auf. Dessen Antwort entscheidet:
-  `Replace` (der höhere tritt an die Stelle des unteren, auch in der Startreihenfolge; der Default), `Merge` (der
-  höhere hat seinen Inhalt in den unteren gegeben, der bleibt) oder `Parallel` (beide laufen; nach dem Typ gefragt
-  kommt der höhere, `GetServices` gibt beide). Derselbe Service zweimal im selben Layer ist ein Fehler.
-- Ein Lookup-Filter oder Workflow-Step mit demselben Namen in einem höheren Layer tritt an die Stelle des unteren.
+Ein Module Service nennt sich selbst als den Service, der er ist:
+
+```csharp
+public class DocumentService : ModuleService<DocumentService>
+{
+    public string Folder { get; set; } = "templates";          // eine Einstellung: eine Property
+    public Dictionary<string, string> Templates { get; } = new() { ["invoice"] = "invoice.docx" };
+
+    public string PathOf(string name) => Path.Combine(Folder, Templates[name]);
+}
+
+public class ShopDocumentService : DocumentService                // derselbe Service, in einem höheren Layer
+{
+    public ShopDocumentService() => Templates["delivery-note"] = "delivery-note.docx";
+
+    protected override ModuleServiceMerge Merge(DocumentService lower)
+    {
+        foreach (var (name, file) in Templates)
+            lower.Templates[name] = file;
+        return ModuleServiceMerge.Merge;
+    }
+}
+```
+
+- Registriert ein höherer Layer denselben Service noch einmal oder eine Ableitung davon (über beliebig viele Ebenen),
+  ruft der Start `Merge(lower)` des höheren auf, typisiert auf den Service. Die Antwort entscheidet: `Replace` (der
+  höhere tritt an die Stelle des unteren, auch in der Startreihenfolge; der Default), `Merge` (der höhere hat seinen
+  Inhalt in den unteren gegeben, der bleibt) oder `Parallel` (beide laufen; nach dem Typ gefragt kommt der höhere,
+  `GetServices` gibt beide). Derselbe Service zweimal im selben Layer ist ein Fehler.
+- `Service<IMailService, SmtpMailService>()` registriert einen Service, der auch unter einer Schnittstelle zu holen ist.
+- Ein Lookup-Filter mit demselben Namen in einem höheren Layer tritt an die Stelle des unteren.
 - Known Objects werden nur angelegt, wenn sie fehlen, und nie geändert. Zwei mit demselben Schlüssel sind dasselbe
   Objekt: Der untere Layer legt es an, beide finden es.
 
-Ein Module Service erbt von `ModuleService`, mit Einstellungen von `ModuleService<TSettings>`. Er ist einmal pro
-Anwendung da und wird wie jeder Service geholt (`session.GetService<IMailService>()` oder im Konstruktor). Beim Start
-laufen erst die Update-Skripte, dann werden die fehlenden Known Objects angelegt, dann starten die Services in
-Layer-Reihenfolge (`StartAsync`, mit einer System-Session); beim Beenden stoppen sie in umgekehrter Reihenfolge. Das
-alles ist fertig, bevor der Server Anfragen annimmt. Für eigene Arbeit eines Services gibt
-`ISessionFactory.CreateSystem()` eine Session mit allen Rechten, auch mitten in einem Request.
+Ein Module Service ist einmal pro Anwendung da und wird wie jeder Service geholt (`session.GetService<DocumentService>()`
+oder im Konstruktor). Beim Start laufen erst die Update-Skripte, dann werden die Services erzeugt und zusammengeführt,
+dann die fehlenden Known Objects angelegt, dann starten die Services in Layer-Reihenfolge (`StartAsync`, mit einer
+System-Session); beim Beenden stoppen sie in umgekehrter Reihenfolge. Das alles ist fertig, bevor der Server Anfragen
+annimmt. Für eigene Arbeit eines Services gibt `ISessionFactory.CreateSystem()` eine Session mit allen Rechten, auch
+mitten in einem Request.
 
-Die Einstellungen eines Services setzen sich in dieser Reihenfolge zusammen, das Spätere gewinnt:
+Die Einstellungen eines Services sind seine Properties. Sie setzen sich in dieser Reihenfolge zusammen, das Spätere
+gewinnt:
 
-1. die Defaults der Settings-Klasse,
-2. die `settings:`-Dateien der Layer, in Layer-Reihenfolge, Wert für Wert (eine Liste als Ganzes):
+1. die Defaults im Code,
+2. die Setter beim Registrieren (`Service<DocumentService>(s => s.Folder = ...)`), für die Instanz dieses Layers,
+3. die `settings:`-Dateien der Layer, in Layer-Reihenfolge, Wert für Wert (eine Liste als Ganzes):
    ```yaml
-   Shop.Mail.IMailService:
-     Sender: no-reply@example.com
+   Shop.Base.DocumentService:
+     Folder: data/templates
    ```
-3. die Konfiguration des Hosts unter `Not:Services:<voller Name>` (appsettings, Umgebungsvariablen, User Secrets),
+4. die Konfiguration des Hosts unter `Not:Services:<voller Name>` (appsettings, Umgebungsvariablen, User Secrets),
    für alles, was davon abhängt, wo die Anwendung läuft.
 
-Die Einstellungen stehen unter dem vollen Namen (mit Namespace) des Typs, unter dem der Service zuerst registriert
-wurde; das gilt für alle Layer, die den Service noch einmal registrieren.
+Die Einstellungen stehen unter dem vollen Namen (mit Namespace) des Services und gelten für jede Instanz davon; sie
+sind gesetzt, bevor `Merge` läuft. Eine Einstellung, die zu keinem Service oder zu keiner Property passt, stoppt den
+Start.
 
-Eine Einstellung, die zu keinem Service oder zu keiner Property passt, stoppt den Start.
+### Module Services in Workflows
+
+Logik in Code ruft ein Workflow über einen Module Service auf: Der Step `service` legt ihn in eine Variable, spätere
+Steps rufen seine Methoden in Ausdrücken auf. So ersetzt oder ergänzt ein höherer Layer auch diese Logik, indem er den
+Service ableitet.
+
+```yaml
+- service: { type: Sample.Product.ContactService, variable: contacts }
+- set: { variable: count, value: contacts.Count(session) }
+- message: { text: { ref: Sample.Base.Contact/Counted }, args: [count] }
+```
+
+Ob es den Service gibt, prüft der Start, wie die übrigen Ausdrücke. Events können ihn genauso nutzen.

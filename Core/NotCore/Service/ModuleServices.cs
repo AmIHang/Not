@@ -5,31 +5,39 @@ using Microsoft.Extensions.Hosting;
 namespace Not.Core.Service;
 
 /// <summary>
-/// The module services the layers registered, in layer order. A service is the class or interface it was first
-/// registered as (<see cref="ModuleServiceRegistration.Service"/>): a later registration of it, of a class derived from
-/// it or of another implementation of the interface is the same service, and when the application starts each higher
-/// one decides in <see cref="ModuleService.Merge"/> what becomes of the lower one.
+/// The module services the layers registered, in layer order. A registration is of the service TService of the
+/// <see cref="ModuleService{TService}"/> its class derives from (<see cref="ModuleServiceRegistration.Service"/>); when
+/// the application starts, each higher registration of a service decides in its Merge what becomes of the lower one.
 /// </summary>
 public sealed class ModuleServices
 {
     private readonly List<ModuleServiceRegistration> _all = [];
-    // The classes and interfaces the services were first registered as.
-    private readonly List<Type> _services = [];
 
     public IReadOnlyList<ModuleServiceRegistration> All => _all;
 
     /// <summary>The layers' merged settings (see <see cref="INotLayers.Settings"/>).</summary>
     public IReadOnlyDictionary<string, string?> Settings { get; internal set; } = new Dictionary<string, string?>();
 
-    /// <summary>The registrations of the service first registered as <paramref name="service"/>, in layer order.</summary>
+    /// <summary>The registrations of <paramref name="service"/> (a TService), in layer order.</summary>
     public IEnumerable<ModuleServiceRegistration> Of(Type service) => _all.Where(r => r.Service == service);
 
-    /// <summary>The service whose settings are under <paramref name="name"/> (its full name, see <see cref="NameOf"/>).</summary>
-    internal Type? Find(string name) => _services.FirstOrDefault(s => string.Equals(NameOf(s), name, StringComparison.OrdinalIgnoreCase));
+    /// <summary>
+    /// Every class and interface a module service is found by: the one it was registered as, its class and that one's
+    /// base classes down to its service.
+    /// </summary>
+    public IEnumerable<Type> Types
+        => _all.SelectMany(r => BaseClasses(r.ImplementationType).Prepend(r.RegisteredAs)).Distinct();
+
+    /// <summary>The class or interface a module service is found by, by its full name (see <see cref="NameOf"/>), e.g. for a workflow's service step.</summary>
+    public Type? FindType(string name) => Types.FirstOrDefault(t => string.Equals(NameOf(t), name, StringComparison.Ordinal));
+
+    /// <summary>The service whose settings are under <paramref name="name"/>, its full name.</summary>
+    internal Type? FindService(string name)
+        => _all.Select(r => r.Service).FirstOrDefault(s => string.Equals(NameOf(s), name, StringComparison.OrdinalIgnoreCase));
 
     /// <summary>
-    /// The full name of a class or interface, with its namespace (and the classes a nested one is in): what its settings
-    /// are under, e.g. <c>Shop.Mail.IMailService</c>.
+    /// The full name of a class or interface, with its namespace (and the classes a nested one is in): what a service's
+    /// settings are under and what a workflow names it by, e.g. <c>Shop.Mail.MailService</c>.
     /// </summary>
     public static string NameOf(Type type)
     {
@@ -40,53 +48,56 @@ public sealed class ModuleServices
         return type.Namespace is { Length: > 0 } ns ? $"{ns}.{name}" : name;
     }
 
-    /// <summary>Adds a registration to the service it is, or a new service; gives that service.</summary>
-    internal Type Add(string layer, Type registeredAs, Type implementation)
+    /// <summary>Adds a registration of the service its class is; gives that service.</summary>
+    internal Type Add(string layer, Type registeredAs, Type implementation, Action<object>? configure)
     {
-        var services = _services.Where(s => s.IsAssignableFrom(implementation)).ToList();
-        if (services.Count > 1)
-            throw new InvalidOperationException($"Layer '{layer}' registers {implementation.FullName}, which is more than one service: {string.Join(", ", services.Select(s => s.FullName))}.");
-        var service = services.SingleOrDefault();
-        if (service == null)
-            _services.Add(service = registeredAs);
-        _all.Add(new ModuleServiceRegistration(service, layer, registeredAs, implementation));
+        if (implementation.IsAbstract)
+            throw new InvalidOperationException($"Layer '{layer}' registers {implementation.FullName}, which is abstract.");
+        var service = ModuleService.ServiceOf(implementation)!;
+        if (!service.IsAssignableFrom(implementation))
+            throw new InvalidOperationException($"Layer '{layer}' registers {implementation.FullName} as a ModuleService<{service.Name}>, " +
+                $"but it is no {service.FullName}: derive it from {service.Name}, or name itself (ModuleService<{implementation.Name}>).");
+        _all.Add(new ModuleServiceRegistration(service, layer, registeredAs, implementation) { Configure = configure });
         return service;
     }
 
     /// <summary>
-    /// Registers every class a module service is found by: the class it was registered as, its implementation and
-    /// that one's base classes. Asking for one gives the highest layer's service of it, asking for all (GetServices)
-    /// every one of it in start order.
+    /// Registers every class a module service is found by (see <see cref="Types"/>): asking for one gives the highest
+    /// layer's running service of it, asking for all (GetServices) every running one of it in start order.
     /// </summary>
     internal void Register(IServiceCollection services)
     {
-        var types = _all.SelectMany(r => BaseClasses(r.ImplementationType).Prepend(r.RegisteredAs)).Append(typeof(ModuleService)).Distinct();
-        foreach (var type in types)
+        foreach (var type in Types.Append(typeof(ModuleService)).Distinct())
         {
             services.AddSingleton(type, provider => provider.GetRequiredService<ModuleServiceSet>().Latest(type));
             services.AddSingleton(typeof(IEnumerable<>).MakeGenericType(type), provider => provider.GetRequiredService<ModuleServiceSet>().All(type));
         }
-        services.AddSingleton(provider => new ModuleServiceSet(provider, this));
+        services.TryAddSingleton(provider => new ModuleServiceSet(provider, this));
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IHostedService, NotStartup>());
     }
 
-    /// <summary>A class and its base classes down to (not including) ModuleService and ModuleService&lt;TSettings&gt;.</summary>
+    /// <summary>A class and its base classes down to (not including) ModuleService&lt;TService&gt;.</summary>
     private static IEnumerable<Type> BaseClasses(Type type)
     {
-        for (var t = type; t != null && t != typeof(ModuleService) && !(t.IsGenericType && t.GetGenericTypeDefinition() == typeof(ModuleService<>)); t = t.BaseType)
+        for (var t = type; t != null && !(t.IsGenericType && t.GetGenericTypeDefinition() == typeof(ModuleService<>)); t = t.BaseType)
             yield return t;
     }
 }
 
 /// <summary>
-/// A registration of a module service: the service (the class or interface it was first registered as), the layer, the
-/// class or interface this registration is found by, and its implementation.
+/// A registration of a module service: the service (TService), the layer, the class or interface this registration is
+/// found by, and its class.
 /// </summary>
-public sealed record ModuleServiceRegistration(Type Service, string Layer, Type RegisteredAs, Type ImplementationType);
+public sealed record ModuleServiceRegistration(Type Service, string Layer, Type RegisteredAs, Type ImplementationType)
+{
+    /// <summary>What the layer sets when it registers the service.</summary>
+    internal Action<object>? Configure { get; init; }
+}
 
 /// <summary>
-/// The module services that run: created in layer order with their settings, each higher one of a family merged with
-/// the lower one (<see cref="ModuleService.Merge"/>). Created once, at the start (or when one is first asked for).
+/// The module services that run: created in layer order with their settings, each higher registration of a service
+/// merged with the lower one (ModuleService&lt;TService&gt;.Merge). Created once, at the start (or when one is first
+/// asked for).
 /// </summary>
 internal sealed class ModuleServiceSet : IDisposable
 {
@@ -101,9 +112,9 @@ internal sealed class ModuleServiceSet : IDisposable
         {
             var registration = registry.All[i];
             var service = Create(provider, registry, registration);
-            var family = _running.Where(r => r.Registration.Service == registration.Service).ToList();
-            // The lower one: the latest this one derives from, else the latest of the family (e.g. of its interface).
-            var lower = family.LastOrDefault(r => r.Service.GetType().IsAssignableFrom(registration.ImplementationType)) ?? family.LastOrDefault();
+            var same = _running.Where(r => r.Registration.Service == registration.Service).ToList();
+            // The lower one: the latest this one derives from, else the latest of the service.
+            var lower = same.LastOrDefault(r => r.Service.GetType().IsAssignableFrom(registration.ImplementationType)) ?? same.LastOrDefault();
             if (lower == null)
             {
                 _running.Add(new Running(registration, service, i, i));
@@ -112,7 +123,7 @@ internal sealed class ModuleServiceSet : IDisposable
             ModuleServiceMerge merge;
             try
             {
-                merge = service.Merge(lower.Service);
+                merge = service.MergeWith(lower.Service);
             }
             catch (Exception e)
             {
@@ -155,12 +166,14 @@ internal sealed class ModuleServiceSet : IDisposable
         return array;
     }
 
+    /// <summary>The service with its settings: what the layer set when registering it, then the layers' files, then the configuration.</summary>
     private static ModuleService Create(IServiceProvider provider, ModuleServices registry, ModuleServiceRegistration registration)
     {
         try
         {
             var service = (ModuleService)ActivatorUtilities.CreateInstance(provider, registration.ImplementationType);
-            service.Initialize(ModuleServiceSettings.Bind(provider, registry, ModuleServices.NameOf(registration.Service), service.SettingsType));
+            registration.Configure?.Invoke(service);
+            ModuleServiceSettings.Bind(provider, registry, ModuleServices.NameOf(registration.Service), service);
             return service;
         }
         catch (Exception e) when (e is InvalidOperationException or InvalidDataException)

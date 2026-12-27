@@ -549,7 +549,7 @@ public class UiMergeTests
     [InlineData("[{ name: x, steps: [{ question: { variable: ok } }] }]", "step 1 (question): needs a text")]
     [InlineData("[{ name: x, steps: [{ selectObject: { entity: T.Contact, variable: c, lookup: nope } }] }]", "'Contact' has no lookup 'nope'")]
     [InlineData("[{ name: x, steps: [{ message: { text: Hi, severity: loud } }] }]", "severity must be info, warning, error")]
-    [InlineData("[{ name: x, steps: [{ if: { test: Age > 1, then: [{ run: { name: \"\" } }] } }] }]", "step 1 (if), then, step 1 (run): needs the name")]
+    [InlineData("[{ name: x, steps: [{ if: { test: Age > 1, then: [{ service: { type: \"\", variable: s } }] } }] }]", "step 1 (if), then, step 1 (service): needs the full name of a module service")]
     public void InvalidWorkflow_IsRejected(string workflows, string error)
         => Assert.Contains(error, Assert.Throws<ModelDefinitionException>(() => MergeWorkflows(Entity("workflows: " + workflows))).Message);
 

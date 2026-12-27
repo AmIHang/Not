@@ -6,7 +6,7 @@ import type { UiEntity, Yaml, YamlObject } from './api';
 import { ExpressionField, MessageField } from './uiFields';
 import { get, isObject, set, textOf } from './uiState';
 
-type Kind = 'script' | 'set' | 'create' | 'save' | 'delete' | 'if' | 'message' | 'question' | 'selectObject' | 'showForm' | 'run';
+type Kind = 'script' | 'set' | 'create' | 'save' | 'delete' | 'if' | 'message' | 'question' | 'selectObject' | 'showForm' | 'service';
 
 const KINDS: { kind: Kind; label: string; hint: string; make: (first: string) => Yaml }[] = [
   { kind: 'script', label: 'Script', hint: 'An expression run for what it does, e.g. context.Approve()', make: () => 'context.Method()' },
@@ -19,11 +19,11 @@ const KINDS: { kind: Kind; label: string; hint: string; make: (first: string) =>
   { kind: 'question', label: 'Question', hint: 'Asks yes or no; without a variable, no ends the workflow', make: () => ({ text: { '': 'Sure?' } }) },
   { kind: 'selectObject', label: 'Select object', hint: 'Lets the user choose an object of an entity', make: () => ({ entity: '', variable: 'chosen' }) },
   { kind: 'showForm', label: 'Show form', hint: 'Opens a form of an object when the workflow is done', make: () => ({}) },
-  { kind: 'run', label: 'Run', hint: 'A step written in code (AddWorkflowStep)', make: () => ({ name: '' }) },
+  { kind: 'service', label: 'Service', hint: 'A module service as a variable, to call its methods in later steps', make: () => ({ type: '', variable: 'service' }) },
 ];
 
 /** What events may do: steps that ask nothing and save nothing. */
-export const EVENT_KINDS: Kind[] = ['script', 'set', 'create', 'delete', 'if', 'run'];
+export const EVENT_KINDS: Kind[] = ['script', 'set', 'create', 'delete', 'if', 'service'];
 
 type Step = YamlObject;
 const kindOf = (step: Step): Kind => (KINDS.find(k => k.kind in step)?.kind ?? 'script');
@@ -76,7 +76,7 @@ function summary(step: Step, language: string): string {
     case 'question': return `“${text(get(b, ['text']))}”${get(b, ['variable']) ? ` → ${str(get(b, ['variable']))}` : ' (no ends it)'}`;
     case 'selectObject': return `${str(get(b, ['variable']))} = choose ${str(get(b, ['entity'])).split('.').pop()}`;
     case 'showForm': return `show ${str(get(b, ['form'])) || 'the form'} of ${str(get(b, ['object'])) || 'the object'}`;
-    case 'run': return `run ${str(get(b, ['name']))}${get(b, ['variable']) ? ` → ${str(get(b, ['variable']))}` : ''}`;
+    case 'service': return `${str(get(b, ['variable']))} = service ${str(get(b, ['type'])).split('.').pop()}`;
   }
 }
 
@@ -276,10 +276,10 @@ function StepSettings({ step, entity, entities, languages, names, onChange, onRe
           <MessageField label="Title" value={value(['title'])} entity={entity.fullName} texts={texts} languages={languages} onChange={v => put(['title'], v)} />
         </>}
         {kind === 'showForm' && <>{expr('Object (default: the context)', ['object'])}{expr('Form', ['form'], 'default')}</>}
-        {kind === 'run' && <>
-          <TextInput key={`name:${str(value(['name']))}`} size="xs" label="Name (registered in code)" defaultValue={str(value(['name']))}
-            onBlur={e => { const v = e.currentTarget.value.trim(); if (v !== str(value(['name']))) put(['name'], v); }} />
-          {variable('What it returns, as the variable')}
+        {kind === 'service' && <>
+          <TextInput key={`type:${str(value(['type']))}`} size="xs" label="Service (full name of its class, e.g. Shop.Base.DocumentService)" defaultValue={str(value(['type']))}
+            onBlur={e => { const v = e.currentTarget.value.trim(); if (v !== str(value(['type']))) put(['type'], v); }} />
+          {variable('As the variable')}
         </>}
       </Stack>
     </Paper>

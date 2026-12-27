@@ -195,22 +195,6 @@
       },
       "additionalProperties": false
     },
-    "UiRunStep": {
-      "type": "object",
-      "description": "Runs the step registered in code as Name (AddWorkflowStep); what it returns goes to Variable.",
-      "properties": {
-        "name": {
-          "type": "string"
-        },
-        "variable": {
-          "type": [
-            "string",
-            "null"
-          ]
-        }
-      },
-      "additionalProperties": false
-    },
     "UiSaveStep": {
       "type": "object",
       "properties": {},
@@ -239,6 +223,19 @@
           ]
         },
         "title": {}
+      },
+      "additionalProperties": false
+    },
+    "UiServiceStep": {
+      "type": "object",
+      "description": "Puts the module service Type (the full name of its class or interface, e.g. Shop.Base.DocumentService) into Variable, so later steps call its methods: contacts.Count(session).",
+      "properties": {
+        "type": {
+          "type": "string"
+        },
+        "variable": {
+          "type": "string"
+        }
       },
       "additionalProperties": false
     },
@@ -391,10 +388,10 @@
             }
           ]
         },
-        "run": {
+        "service": {
           "anyOf": [
             {
-              "$ref": "#/definitions/UiRunStep"
+              "$ref": "#/definitions/UiServiceStep"
             },
             {
               "type": "null"

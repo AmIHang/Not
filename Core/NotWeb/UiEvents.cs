@@ -54,7 +54,7 @@ internal sealed class UiEvents(UiRepository ui) : ICommitInterceptor
                     continue;
                 }
                 var program = UiWorkflows.Program(ui.Source.Definition, view, e, name => model.FindClass(name)?.Type,
-                    name => model.FindClass(name)?.Type, ui.WorkflowSteps);
+                    name => model.FindClass(name)?.Type, ui.ServiceType);
                 if (!program.IsAvailable(item, session))
                     continue;
                 var run = new WorkflowRun(program, session, item);   // not disposed: the session is the caller's

@@ -21,18 +21,18 @@ public static partial class NotUi
 
     private static WorkflowProgram ProgramOf(UiRepository ui, ModelAccess model, UiEntityDefinition owner, UiWorkflow workflow)
         => UiWorkflows.Program(ui.Source.Definition, owner, workflow, name => model.FindClass(name)?.Type ?? FindType(name),
-            name => model.FindClass(name)?.Type, ui.WorkflowSteps);
+            name => model.FindClass(name)?.Type, ui.ServiceType);
 
     /// <summary>Prepares every workflow, which compiles and checks it (see <see cref="UiWorkflows.Program"/>).</summary>
-    private static void CheckWorkflows(UiDefinition definition, ModelAccess model, WorkflowSteps steps)
+    private static void CheckWorkflows(UiDefinition definition, ModelAccess model, Func<string, Type?> serviceOf)
     {
         foreach (var owner in definition.AllEntities())
         {
             foreach (var workflow in owner.Workflows)
                 UiWorkflows.Program(definition, owner, workflow, name => model.FindClass(name)?.Type ?? FindType(name),
-                    name => model.FindClass(name)?.Type, steps);
+                    name => model.FindClass(name)?.Type, serviceOf);
             foreach (var e in owner.Events.Where(e => e.Steps.Count > 0))
-                UiWorkflows.Program(definition, owner, e, name => model.FindClass(name)?.Type, name => model.FindClass(name)?.Type, steps);
+                UiWorkflows.Program(definition, owner, e, name => model.FindClass(name)?.Type, name => model.FindClass(name)?.Type, serviceOf);
         }
     }
 

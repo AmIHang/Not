@@ -46,31 +46,30 @@ internal sealed class NotStartup(IServiceProvider services) : IHostedService
     private ISessionFactory Sessions => services.GetRequiredService<ISessionFactory>();
 }
 
-/// <summary>A module service's settings: its class's defaults, then the layers' settings, then the configuration.</summary>
+/// <summary>
+/// A module service's settings, its public properties: after its defaults and what the layer set when registering it,
+/// the layers' settings files, then the configuration, each under the service's full name.
+/// </summary>
 internal static class ModuleServiceSettings
 {
     /// <summary>Where the configuration (appsettings and the like) holds the settings of the module services.</summary>
     public const string Section = "Not:Services";
 
-    public static object? Bind(IServiceProvider provider, ModuleServices registry, string name, Type? type)
+    public static void Bind(IServiceProvider provider, ModuleServices registry, string name, ModuleService service)
     {
-        if (type == null)
-            return null;
-        var settings = Activator.CreateInstance(type)!;
         Action<BinderOptions> strict = o => o.ErrorOnUnknownConfiguration = true;
         try
         {
-            new ConfigurationBuilder().AddInMemoryCollection(registry.Settings).Build().GetSection(name).Bind(settings, strict);
-            provider.GetService<IConfiguration>()?.GetSection($"{Section}:{name}").Bind(settings, strict);
+            new ConfigurationBuilder().AddInMemoryCollection(registry.Settings).Build().GetSection(name).Bind(service, strict);
+            provider.GetService<IConfiguration>()?.GetSection($"{Section}:{name}").Bind(service, strict);
         }
         catch (InvalidOperationException e)
         {
-            throw new InvalidDataException($"its settings ({name}) do not fit {type.FullName}: {e.Message}", e);
+            throw new InvalidDataException($"its settings ({name}) do not fit {service.GetType().FullName}: {e.Message}", e);
         }
-        return settings;
     }
 
-    /// <summary>Every service the settings name (by its full name) exists and has settings: a name written wrong stops the start.</summary>
+    /// <summary>Every service the settings name (by its full name) is registered: a name written wrong stops the start.</summary>
     public static void Check(IServiceProvider provider, ModuleServices registry)
     {
         var layers = registry.Settings.Keys.Select(k => k.Split(':')[0]).Distinct(StringComparer.OrdinalIgnoreCase);
@@ -83,17 +82,7 @@ internal static class ModuleServiceSettings
 
     private static void Require(ModuleServices registry, string name, string where)
     {
-        var service = registry.Find(name)
-            ?? throw new InvalidOperationException($"{where} name the service '{name}', which no layer registers.");
-        if (!registry.Of(service).Any(r => HasSettings(r.ImplementationType)))
-            throw new InvalidOperationException($"{where} have settings for the service '{name}', which has none (it is no ModuleService<TSettings>).");
-    }
-
-    private static bool HasSettings(Type? type)
-    {
-        for (; type != null; type = type.BaseType)
-            if (type.IsGenericType && type.GetGenericTypeDefinition() == typeof(ModuleService<>))
-                return true;
-        return false;
+        if (registry.FindService(name) == null)
+            throw new InvalidOperationException($"{where} name the service '{name}', which no layer registers.");
     }
 }

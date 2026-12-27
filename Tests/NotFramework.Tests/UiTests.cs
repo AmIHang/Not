@@ -332,7 +332,7 @@ public sealed class UiTests : IAsyncLifetime
 
     [Fact]
     public void Messages_HaveEnglishDefaultsWithoutAUi()
-        => Assert.Equal("At most 5 characters.", new UiRepository(UiSource.FromJson("{}"), new LookupFilters(), new WorkflowSteps()).GetMessage(UiMessages.MaxLength, 5));
+        => Assert.Equal("At most 5 characters.", new UiRepository(UiSource.FromJson("{}"), new LookupFilters()).GetMessage(UiMessages.MaxLength, 5));
 
     [Fact]
     public async Task Save_RefusesReferencesOutsideTheFeaturesLookupFilter()
@@ -544,7 +544,7 @@ public sealed class UiTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task Workflow_ForNoObject_RunsStepsWrittenInCode_AndCanBeCancelled()
+    public async Task Workflow_ForNoObject_CallsAModuleService_AndCanBeCancelled()
     {
         var client = await Start();
         var command = Command((await Get(client, "/ui/menu/extras")), "countContacts");

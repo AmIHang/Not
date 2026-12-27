@@ -383,7 +383,7 @@ public class UiWorkflowStep
     public UiQuestionStep? Question { get; set; }
     public UiSelectObjectStep? SelectObject { get; set; }
     public UiShowFormStep? ShowForm { get; set; }
-    public UiRunStep? Run { get; set; }
+    public UiServiceStep? Service { get; set; }
 }
 
 /// <summary>Sets <see cref="Feature"/> of <see cref="Object"/> (default: the context), or <see cref="Variable"/>, to <see cref="Value"/>.</summary>
@@ -457,11 +457,14 @@ public class UiShowFormStep
     public string? Form { get; set; }
 }
 
-/// <summary>Runs the step registered in code as <see cref="Name"/> (AddWorkflowStep); what it returns goes to <see cref="Variable"/>.</summary>
-public class UiRunStep
+/// <summary>
+/// Puts the module service <see cref="Type"/> (the full name of its class or interface, e.g. Shop.Base.DocumentService)
+/// into <see cref="Variable"/>, so later steps call its methods: <c>contacts.Count(session)</c>.
+/// </summary>
+public class UiServiceStep
 {
-    public string Name { get; set; } = "";
-    public string? Variable { get; set; }
+    public string Type { get; set; } = "";
+    public string Variable { get; set; } = "";
 }
 
 // ── Rules ─────────────────────────────────────────────────────────────────────

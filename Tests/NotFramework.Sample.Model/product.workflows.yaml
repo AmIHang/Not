@@ -35,6 +35,7 @@ packages:
           # For no object: started from the main menu.
           - name: countContacts
             steps:
-              # A step written in code (AddWorkflowStep in the host).
-              - run: { name: countContacts, variable: count }
+              # Logic in code: a module service of the layer (ContactService), its method called in an expression.
+              - service: { type: Sample.Product.ContactService, variable: contacts }
+              - set: { variable: count, value: contacts.Count(session) }
               - message: { text: { ref: Sample.Base.Contact/Counted }, args: [count] }

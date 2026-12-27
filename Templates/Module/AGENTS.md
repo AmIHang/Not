@@ -14,11 +14,13 @@ The framework is in `__Not__` (do not change it here).
   and events go into files of their own (`*.workflows.yaml`, `*.rules.yaml`, `*.events.yaml`), which the project
   file lists for the layer. They are laid out like the UI file.
 - `__Name__.Model/Logic/__Name__Layer.cs`: what the layer brings along in code, in its `Register`: module services
-  (classes derived from `ModuleService`, known by their type), known objects, lookup filters and workflow steps (`run:`).
-  Every project built on the layer has them. A higher layer that registers the same service again (or one derived from
-  it) decides in its `Merge` whether it replaces the lower one, merges into it or runs next to it.
-- `*.settings.yaml`: settings of module services, under the full name of the service's type (`Shop.Mail.IMailService:`),
-  listed as `settings:` for the layer. The host's configuration (`Not:Services:<full name>`) goes over them.
+  (`class DocumentService : ModuleService<DocumentService>`, their settings are their properties), known objects and
+  lookup filters. Every project built on the layer has them. A higher layer that registers the same service again (or
+  one derived from it) decides in its `Merge` whether it replaces the lower one, merges into it or runs next to it.
+  Workflows call code through a module service: a `service:` step puts it into a variable, expressions call its methods.
+- `*.settings.yaml`: settings of module services (their properties), under the full name of the service
+  (`Shop.Base.DocumentService:`), listed as `settings:` for the layer. The host's configuration
+  (`Not:Services:<full name>`) goes over them.
 - `*.sheets.yaml`: where the designer draws the classes. Only the designer needs them.
 - `__Name__.Model`: builds the layers to check them.
 

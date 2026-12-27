@@ -672,7 +672,7 @@ internal static class UiMerger
         foreach (var step in steps)
         {
             Require(step.Message == null && step.Question == null && step.SelectObject == null && step.ShowForm == null && step.Save == null,
-                $"{at}: an event asks nothing and saves nothing (the commit it runs in saves); use script, set, create, delete, if or run.");
+                $"{at}: an event asks nothing and saves nothing (the commit it runs in saves); use script, set, create, delete, if or service.");
             if (step.If is { } branch)
             {
                 CheckEventSteps(branch.Then, at);
@@ -714,19 +714,19 @@ internal static class UiMerger
             {
                 ("script", step.Script), ("set", step.Set), ("create", step.Create), ("save", step.Save), ("delete", step.Delete),
                 ("if", step.If), ("message", step.Message), ("question", step.Question), ("selectObject", step.SelectObject),
-                ("showForm", step.ShowForm), ("run", step.Run),
+                ("showForm", step.ShowForm), ("service", step.Service),
             }.Where(k => k.Value != null).Select(k => k.Kind).ToList();
             var at = $"{where}, step {i + 1}";
-            Require(kinds.Count == 1, $"{at}: a step is exactly one of script, set, create, save, delete, if, message, question, selectObject, showForm or run.");
+            Require(kinds.Count == 1, $"{at}: a step is exactly one of script, set, create, save, delete, if, message, question, selectObject, showForm or service.");
             at = $"{at} ({kinds[0]})";
             switch (step)
             {
                 case { Script: "" }:
                     Require(false, $"{at}: needs an expression.");
                     break;
-                case { Run: { } run }:
-                    Require(run.Name != "", $"{at}: needs the name of a step registered in code.");
-                    if (run.Variable != null) Variable(run.Variable, at);
+                case { Service: { } service }:
+                    Require(service.Type != "", $"{at}: needs the full name of a module service.");
+                    Variable(service.Variable, at);
                     break;
                 case { Set: { } set }:
                     Require((set.Feature == null) != (set.Variable == null), $"{at}: sets either a feature or a variable.");

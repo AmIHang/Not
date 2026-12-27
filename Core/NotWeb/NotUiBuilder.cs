@@ -8,7 +8,7 @@ namespace Not.Web;
 /// Returned by AddNotUi to register, in the host, what the UI file refers to by name. What a layer brings along it
 /// registers in its own code (NotLayerBuilder, AddNotLayers); one registered here takes the place of a layer's.
 /// </summary>
-public sealed class NotUiBuilder(IServiceCollection services, LookupFilters filters, WorkflowSteps steps)
+public sealed class NotUiBuilder(IServiceCollection services, LookupFilters filters)
 {
     public IServiceCollection Services { get; } = services;
 
@@ -16,23 +16,6 @@ public sealed class NotUiBuilder(IServiceCollection services, LookupFilters filt
     public NotUiBuilder AddLookupFilter<T>(string name, Func<IQueryable<T>, IQueryable<T>> filter) where T : BusinessObject
     {
         filters.Add(name, filter);
-        return this;
-    }
-
-    /// <summary>
-    /// A workflow step written in code, run by name (<c>run: { name: ..., variable: ... }</c>); what it returns goes to
-    /// the variable, e.g. <c>AddWorkflowStep("countContacts", c =&gt; c.Session.Query&lt;Contact&gt;().Count())</c>.
-    /// </summary>
-    public NotUiBuilder AddWorkflowStep(string name, Func<IWorkflowStepContext, object?> step)
-    {
-        steps.Add(name, context => Task.FromResult(step(context)));
-        return this;
-    }
-
-    /// <summary>An asynchronous workflow step written in code; see the other overload.</summary>
-    public NotUiBuilder AddWorkflowStep(string name, Func<IWorkflowStepContext, Task<object?>> step)
-    {
-        steps.Add(name, step);
         return this;
     }
 }

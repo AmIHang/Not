@@ -60,7 +60,8 @@ public sealed class ModuleServiceTests : IAsyncLifetime
         string Greet();
     }
 
-    public class RecordingService(Journal journal) : ModuleService
+    /// <summary>A service that writes down when it starts and stops; <typeparamref name="T"/> is the service it is.</summary>
+    public abstract class Recording<T>(Journal journal) : ModuleService<T> where T : Recording<T>
     {
         public override Task StartAsync(ISession session, CancellationToken cancellationToken)
         {
@@ -77,10 +78,10 @@ public sealed class ModuleServiceTests : IAsyncLifetime
         }
     }
 
-    public sealed class FirstService(Journal journal) : RecordingService(journal);
-    public sealed class SecondService(Journal journal) : RecordingService(journal);
+    public sealed class FirstService(Journal journal) : Recording<FirstService>(journal);
+    public sealed class SecondService(Journal journal) : Recording<SecondService>(journal);
 
-    public class Greeter(Journal journal) : RecordingService(journal), IGreeter
+    public class Greeter(Journal journal) : Recording<Greeter>(journal), IGreeter
     {
         public virtual string Greet() => "hello";
     }
@@ -122,26 +123,25 @@ public sealed class ModuleServiceTests : IAsyncLifetime
         var loud = app.Services.GetRequiredService<LoudGreeter>();
         Assert.Equal("HELLO", app.Services.GetRequiredService<IGreeter>().Greet());
         Assert.Same(loud, app.Services.GetRequiredService<Greeter>());
-        Assert.Equal(3, app.Services.GetServices<ModuleService>().Count());
+        Assert.Equal(4, app.Services.GetServices<ModuleService>().Count());   // with the sample's ContactService
         using var session = app.Services.GetRequiredService<ISessionFactory>().Create();
         Assert.Same(loud, session.GetService<IGreeter>());
-        Assert.Equal(["Low", "High"], app.Services.GetRequiredService<ModuleServices>().Of(typeof(IGreeter)).Select(r => r.Layer));
+        Assert.Equal(["Low", "High"], app.Services.GetRequiredService<ModuleServices>().Of(typeof(Greeter)).Select(r => r.Layer));
     }
 
     /// <summary>Reports each layer adds; how a higher layer's service merges with the lower one is its <see cref="Mode"/>.</summary>
-    public class Reports : ModuleService
+    public class Reports : ModuleService<Reports>
     {
         public List<string> All { get; } = ["contacts"];
 
         public virtual ModuleServiceMerge Mode => ModuleServiceMerge.Replace;
 
-        protected override ModuleServiceMerge Merge(ModuleService lower)
+        protected override ModuleServiceMerge Merge(Reports lower)
         {
-            var reports = (Reports)lower;
             if (Mode == ModuleServiceMerge.Merge)
-                reports.All.AddRange(All.Where(r => !reports.All.Contains(r)));   // into the lower one
+                lower.All.AddRange(All.Where(r => !lower.All.Contains(r)));   // into the lower one
             else if (Mode == ModuleServiceMerge.Replace)
-                All.InsertRange(0, reports.All.Where(r => !All.Contains(r)));     // taken over from it
+                All.InsertRange(0, lower.All.Where(r => !All.Contains(r)));   // taken over from it
             return Mode;
         }
     }
@@ -210,18 +210,12 @@ public sealed class ModuleServiceTests : IAsyncLifetime
         Assert.Equal(2, services.GetServices<ModuleService>().Count());
     }
 
-    public interface IReportSource;
-    public interface IMailSource;
-    public sealed class ReportsOnly : ModuleService, IReportSource;
-    public sealed class MailOnly : ModuleService, IMailSource;
-    public sealed class Both : ModuleService, IReportSource, IMailSource;
-    public sealed class Ambiguous : INotLayers
+    /// <summary>Says it is Reports, but is none.</summary>
+    public sealed class NoReports : ModuleService<Reports>;
+
+    public sealed class WrongService : INotLayers
     {
-        public static void Register(NotLayerBuilder layers)
-        {
-            layers.Begin("Low").Service<IReportSource, ReportsOnly>().Service<IMailSource, MailOnly>();
-            layers.Begin("High").Service<Both>();
-        }
+        public static void Register(NotLayerBuilder layers) => layers.Begin("Low").Service<NoReports>();
 
         public static IReadOnlyDictionary<string, string?> Settings { get; } = new Dictionary<string, string?>();
     }
@@ -229,7 +223,7 @@ public sealed class ModuleServiceTests : IAsyncLifetime
     public sealed class Twice : INotLayers
     {
         public static void Register(NotLayerBuilder layers)
-            => layers.Begin("Low").WorkflowStep("count", _ => 1).WorkflowStep("count", _ => 2);
+            => layers.Begin("Low").LookupFilter<Station>("Some", q => q).LookupFilter<Station>("Some", q => q);
 
         public static IReadOnlyDictionary<string, string?> Settings { get; } = new Dictionary<string, string?>();
     }
@@ -242,36 +236,37 @@ public sealed class ModuleServiceTests : IAsyncLifetime
     }
 
     [Fact]
-    public void AServiceOfTwoFamilies_OrOneTwiceInALayer_IsRefused()
+    public void AClassThatIsNotItsService_OrOneTwiceInALayer_IsRefused()
     {
-        Assert.Contains("Layer 'High' registers "+typeof(Both).FullName+", which is more than one service: " + typeof(IReportSource).FullName + ", " + typeof(IMailSource).FullName, Assert.Throws<InvalidOperationException>(() => new ServiceCollection().AddNotLayers<Ambiguous>()).Message);
+        Assert.Contains("but it is no " + typeof(Reports).FullName, Assert.Throws<InvalidOperationException>(() => new ServiceCollection().AddNotLayers<WrongService>()).Message);
         Assert.Contains("Layer 'Low' registers the service 'Not.Core.Tests.ModuleServiceTests.Reports' twice", Assert.Throws<InvalidOperationException>(() => new ServiceCollection().AddNotLayers<ServiceTwice>()).Message);
-        Assert.Contains("Layer 'Low' registers the workflow step 'count' twice", Assert.Throws<InvalidOperationException>(() => new ServiceCollection().AddNotLayers<Twice>()).Message);
+        Assert.Contains("Layer 'Low' registers the lookup filter of Sample.Product.Station 'Some' twice", Assert.Throws<InvalidOperationException>(() => new ServiceCollection().AddNotLayers<Twice>()).Message);
     }
 
     [Theory]
     [InlineData(typeof(Reports), "Not.Core.Tests.ModuleServiceTests.Reports")]
     [InlineData(typeof(IGreeter), "Not.Core.Tests.ModuleServiceTests.IGreeter")]
     [InlineData(typeof(ModuleService), "Not.Core.Service.ModuleService")]
-    public void TheSettingsOfAService_AreUnderItsFullName(Type type, string name) => Assert.Equal(name, ModuleServices.NameOf(type));
+    public void TheFullNameOfAService_IsWhatItsSettingsAreUnder(Type type, string name) => Assert.Equal(name, ModuleServices.NameOf(type));
 
-    public sealed class StepsOverLayers : INotLayers
+    public sealed class FiltersOverLayers : INotLayers
     {
         public static void Register(NotLayerBuilder layers)
         {
-            layers.Begin("Low").WorkflowStep("count", _ => 1).LookupFilter<Station>("Some", q => q.Take(1));
-            layers.Begin("High").WorkflowStep("count", _ => 2);
+            layers.Begin("Low").LookupFilter<Station>("Some", q => q.Take(1)).LookupFilter<Station>("Other", q => q);
+            layers.Begin("High").LookupFilter<Station>("Some", q => q.Take(2));
         }
 
         public static IReadOnlyDictionary<string, string?> Settings { get; } = new Dictionary<string, string?>();
     }
 
     [Fact]
-    public async Task WorkflowStepsAndLookupFilters_OfAllLayersAreThere_AHigherOneInThePlaceOfTheLower()
+    public void LookupFilters_OfAllLayersAreThere_AHigherOneInThePlaceOfTheLower()
     {
-        var services = new ServiceCollection().AddNotLayers<StepsOverLayers>().BuildServiceProvider();
-        Assert.Equal(2, await services.GetRequiredService<WorkflowSteps>().Find("count")!(null!));
-        Assert.NotNull(services.GetRequiredService<LookupFilters>().Find(typeof(Station), "Some"));
+        var filters = new ServiceCollection().AddNotLayers<FiltersOverLayers>().BuildServiceProvider().GetRequiredService<LookupFilters>();
+        var some = (Func<IQueryable<Station>, IQueryable<Station>>)filters.Find(typeof(Station), "Some")!;
+        Assert.Contains("Take(2)", some(Array.Empty<Station>().AsQueryable()).Expression.ToString());
+        Assert.NotNull(filters.Find(typeof(Station), "Other"));
     }
 
     // ── Known objects ─────────────────────────────────────────────────────────
@@ -306,42 +301,44 @@ public sealed class ModuleServiceTests : IAsyncLifetime
 
     // ── Settings ──────────────────────────────────────────────────────────────
 
-    public sealed class MailSettings
+    /// <summary>A service whose settings are its properties.</summary>
+    public sealed class MailService : ModuleService<MailService>
     {
         public string Sender { get; set; } = "default@example.com";
         public int Retries { get; set; } = 1;
         public string? Server { get; set; }
+        public List<string> Copies { get; } = [];
     }
 
-    public sealed class MailService : ModuleService<MailSettings>;
+    private const string MailName = "Not.Core.Tests.ModuleServiceTests.MailService";
 
     public sealed class Mail : INotLayers
     {
         public static void Register(NotLayerBuilder layers)
         {
             ProductLayers.Register(layers);
-            layers.Begin("Low").Service<MailService>().Service<FirstService>();
+            layers.Begin("Low").Service<MailService>(s => (s.Sender, s.Server) = ("code@example.com", "code.local")).Service<FirstService>();
         }
 
         public static IReadOnlyDictionary<string, string?> Settings { get; } = new Dictionary<string, string?>
         {
-            ["Not.Core.Tests.ModuleServiceTests.MailService:Sender"] = "layer@example.com",
-            ["Not.Core.Tests.ModuleServiceTests.MailService:Retries"] = "2",
+            [$"{MailName}:Sender"] = "layer@example.com",
+            [$"{MailName}:Retries"] = "2",
+            [$"{MailName}:Copies:0"] = "audit@example.com",
         };
     }
 
     [Fact]
-    public async Task Settings_AreTheDefaults_OverlaidByTheLayers_ThenByTheConfiguration()
+    public async Task Settings_AreTheDefaults_ThenTheSetters_ThenTheLayers_ThenTheConfiguration()
     {
-        var app = await Start<Mail>(new() { ["Not:Services:Not.Core.Tests.ModuleServiceTests.MailService:Retries"] = "5", ["Not:Services:Not.Core.Tests.ModuleServiceTests.MailService:Server"] = "smtp.local" });
+        var app = await Start<Mail>(new() { [$"Not:Services:{MailName}:Retries"] = "5" });
         var mail = app.Services.GetRequiredService<MailService>();
-        Assert.Equal(("layer@example.com", 5, "smtp.local"), (mail.Settings.Sender, mail.Settings.Retries, mail.Settings.Server));
+        Assert.Equal(("layer@example.com", 5, "code.local", "audit@example.com"), (mail.Sender, mail.Retries, mail.Server, mail.Copies.Single()));
     }
 
     [Theory]
-    [InlineData("Not:Services:Not.Core.Tests.ModuleServiceTests.MailService:Sendr", "Sendr")]
+    [InlineData($"Not:Services:{MailName}:Sendr", "Sendr")]
     [InlineData("Not:Services:Post:Sender", "the service 'Post', which no layer registers")]
-    [InlineData("Not:Services:Not.Core.Tests.ModuleServiceTests.FirstService:Sender", "the service 'Not.Core.Tests.ModuleServiceTests.FirstService', which has none")]
     public async Task Settings_ThatFitNoService_StopTheStart(string key, string error)
     {
         var e = await Assert.ThrowsAnyAsync<Exception>(() => Start<Mail>(new() { [key] = "x" }));
@@ -367,36 +364,43 @@ public sealed class ModuleServiceTests : IAsyncLifetime
     // ── Generated code ────────────────────────────────────────────────────────
 
     [Fact]
-    public async Task TheGeneratedLayers_CallEachLayersRegister_InLayerOrder_WithTheMergedSettings()
+    public void TheGeneratedLayers_CallEachLayersRegister_InLayerOrder_WithTheMergedSettings()
     {
         var model = ModelMerger.Merge([
             LayerLoader.Parse("name: Low\nnamespace: Demo.Low\n"),
             LayerLoader.Parse("name: High\nnamespace: Demo.High\ndependsOn: [Low]\n"),
         ], "High");
-        var code = CSharpGenerator.Generate(model, settings: new Dictionary<string, string?> { ["Mail:Sender"] = "a\"b" }) + """
+        var code = CSharpGenerator.Generate(model, settings: new Dictionary<string, string?> { ["Demo.Low.Texts:Greeting"] = "say \"hi\"" }) + """
 
             namespace Demo.Low
             {
+                public class Texts : global::Not.Core.Service.ModuleService<Texts>
+                {
+                    public string Greeting { get; set; } = "";
+                }
+
                 static partial class LowLayer
                 {
-                    static partial void Register(global::Not.Core.Service.NotLayerBuilder layer) => layer.WorkflowStep("who", _ => "low").WorkflowStep("low", _ => layer.Layer);
+                    static partial void Register(global::Not.Core.Service.NotLayerBuilder layer) => layer.Service<Texts>(t => t.Greeting = "set in code");
                 }
             }
             namespace Demo.High
             {
+                public sealed class HighTexts : global::Demo.Low.Texts;
+
                 static partial class HighLayer
                 {
-                    static partial void Register(global::Not.Core.Service.NotLayerBuilder layer) => layer.WorkflowStep("who", _ => "high");
+                    static partial void Register(global::Not.Core.Service.NotLayerBuilder layer) => layer.Service<HighTexts>();
                 }
             }
             """;
-        var layers = GeneratorTests.Compile(code).GetType("Demo.High.HighLayers", throwOnError: true)!;
+        var assembly = GeneratorTests.Compile(code);
+        var layers = assembly.GetType("Demo.High.HighLayers", throwOnError: true)!;
         var services = new ServiceCollection();
         typeof(NotLayerExtensions).GetMethod(nameof(NotLayerExtensions.AddNotLayers))!.MakeGenericMethod(layers).Invoke(null, [services]);
-        var steps = services.BuildServiceProvider().GetRequiredService<WorkflowSteps>();
-        Assert.Equal("high", await steps.Find("who")!(null!));
-        Assert.Equal("High", await steps.Find("low")!(null!));   // the builder is at the last layer by then
-        var settings = (IReadOnlyDictionary<string, string?>)layers.GetProperty(nameof(INotLayers.Settings))!.GetValue(null)!;
-        Assert.Equal("a\"b", settings["mail:sender"]);
+        var provider = services.BuildServiceProvider();
+        Assert.Equal(["Low", "High"], provider.GetRequiredService<ModuleServices>().All.Select(r => r.Layer));
+        dynamic texts = provider.GetRequiredService(assembly.GetType("Demo.Low.Texts", throwOnError: true)!);
+        Assert.Equal(("Demo.High.HighTexts", "say \"hi\""), ((string)texts.GetType().FullName, (string)texts.Greeting));
     }
 }

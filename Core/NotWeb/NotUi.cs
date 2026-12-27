@@ -43,16 +43,16 @@ public static partial class NotUi
     /// <summary>
     /// Registers the UI to serve and the <see cref="UiRepository"/> for C# code, e.g.
     /// <c>AddNotUi(UiSource.FromJson(ProductUi.Json))</c> or <c>AddNotUi(UiSource.FromFiles(...))</c> for reloading.
-    /// The lookup filters and workflow steps the UI names come from the layers (AddNotLayers), before or after this.
+    /// The lookup filters and module services the UI names come from the layers (AddNotLayers), before or after this.
     /// </summary>
     public static NotUiBuilder AddNotUi(this IServiceCollection services, UiSource source)
     {
-        var (filters, steps) = (services.Instance<LookupFilters>(), services.Instance<WorkflowSteps>());
+        var filters = services.Instance<LookupFilters>();
         services.AddSingleton(source).AddSingleton<UiWorkflowRuns>().AddSingleton<UiRepository>()
             .AddSingleton<ICommitInterceptor, UiEvents>().AddSingleton<ICommitInterceptor, UiRules>();   // events first, then rules check the result
         if (source.Watched)
             services.AddHostedService<UiWatcher>();
-        return new NotUiBuilder(services, filters, steps);
+        return new NotUiBuilder(services, filters);
     }
 
     /// <summary>Maps the UI endpoints for the source registered with <see cref="AddNotUi"/>.</summary>
@@ -111,7 +111,7 @@ public static partial class NotUi
     internal static void Check(UiDefinition ui, ModelAccess model, UiRepository repository)
     {
         var filters = repository.LookupFilters;
-        UiExpressions.AllowMethodsOf([.. model.Types, typeof(Not.Core.Persistence.ISession), typeof(IEntityBroker), typeof(IAuthorization)]);
+        UiExpressions.AllowMethodsOf([.. model.Types, .. repository.ModuleServices?.Types ?? [], typeof(Not.Core.Persistence.ISession), typeof(IEntityBroker), typeof(IAuthorization)]);
         var byName = ui.AllEntities().ToDictionary(e => e.FullName);
         IReadOnlyDictionary<string, UiCustomFeature>? CustomFeaturesOf(Type t) => byName.GetValueOrDefault(t.FullName!)?.CustomFeatures;
         foreach (var view in ui.AllEntities())
@@ -130,7 +130,7 @@ public static partial class NotUi
                 CheckExpressions(view, type, _ => null, CustomFeaturesOf, where);
             }
         }
-        CheckWorkflows(ui, model, repository.WorkflowSteps);
+        CheckWorkflows(ui, model, repository.ServiceType);
     }
 
     private static void CheckModelEntity(UiEntityDefinition view, Type type, ModelAccess model, LookupFilters filters,

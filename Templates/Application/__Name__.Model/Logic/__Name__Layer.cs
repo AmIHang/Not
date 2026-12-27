@@ -10,6 +10,6 @@ static partial class __Name__Layer
 {
     static partial void Register(NotLayerBuilder layer)
     {
-        // e.g. layer.Known(typeof(__Name__Known)).Service<ImportService>();
+        // e.g. layer.Known(typeof(__Name__Known)).Service<ImportService>(s => s.Folder = "import");
     }
 }

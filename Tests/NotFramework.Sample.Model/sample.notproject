@@ -14,3 +14,4 @@ layers:
     workflows: [product.workflows.yaml]
     rules: [product.rules.yaml]
     events: [product.events.yaml]
+    settings: [product.settings.yaml]
