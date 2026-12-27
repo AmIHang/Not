@@ -245,6 +245,92 @@ public sealed class UiDesignTests : IDisposable
     }
 
     [Fact]
+    public void AWorkflowOfALowerLayer_IsOverriddenInTheLayersOwnWorkflowFile()
+    {
+        CreateOnBase();
+        File.WriteAllText(Path.Combine(_dir.FullName, "base", "base.notproject"),
+            "name: Base\nlayers:\n  - model: [base.yaml]\n    ui: [base.ui.yaml]\n    workflows: [base.workflows.yaml]\n");
+        File.WriteAllText(Path.Combine(_dir.FullName, "base", "base.workflows.yaml"),
+            "packages:\n  Acme.Base:\n    entities:\n      Order:\n        workflows:\n          - { name: stamp, steps: [{ set: { feature: Number, value: '\"1\"' } }, { save: {} }] }\n");
+        var view = UiDesign.Load(Project, kindKey: "workflows");
+        Assert.Equal("Base", Entity(view, "Acme.Base.Order").Origins["workflows/Custom:stamp"]);
+
+        UiDesign.Save(new UiChange(Project, view.Version, "Shop", new()
+        {
+            ["Acme.Base.Order"] = JsonNode.Parse("""
+                { "workflows": [{ "name": "stamp", "condition": "Number == null", "steps": [
+                  { "question": { "text": { "": "Stamp it?" }, "variable": "sure" } },
+                  { "if": { "test": "sure", "then": [{ "set": { "feature": "Number", "value": "\"2\"" } }, { "save": {} }] } }] }] }
+                """)!.AsObject(),
+        }, "workflows"), new Store());
+
+        Assert.Contains("    workflows: [shop.workflows.yaml]", File.ReadAllText(Project));
+        var text = File.ReadAllText(Path.Combine(_dir.FullName, "shop.workflows.yaml")).ReplaceLineEndings("\n");
+        Assert.Contains("""
+                    workflows:
+                      # BEGIN Override of Base
+                      - name: stamp
+                        condition: Number == null
+                        steps:
+                          - question: { text: { "": Stamp it? }, variable: sure }
+                          - if:
+                              test: sure
+                              then:
+                                - { set: { feature: Number, value: "\"2\"" } }
+                                - { save: {} }
+                      # END Override of Base
+            """, text);
+    }
+
+    [Fact]
+    public void TheLayersWorkflows_Load_WhileItsUiFileHasACommandThatStartsOne()
+    {
+        Create(ui: null);
+        File.WriteAllText(UiFile, "packages:\n  Acme.Shop:\n    entities:\n      Order:\n        menus:\n          toolbar:\n            items:\n" +
+            "              - command: { name: greet, title: { \"\": greet }, workflowType: Custom, workflowName: greet, contextObject: this }\n");
+        File.AppendAllText(Project, "    ui: [shop.ui.yaml]\n    workflows: [shop.workflows.yaml]\n");
+        File.WriteAllText(Path.Combine(_dir.FullName, "shop.workflows.yaml"),
+            "packages:\n  Acme.Shop:\n    entities:\n      Order:\n        workflows:\n          - { name: greet, steps: [{ save: {} }] }\n");
+
+        var view = UiDesign.Load(Project, kindKey: "workflows");
+
+        Assert.Contains("greet", Entity(view, "Acme.Shop.Order").Own!["workflows"]!.ToJsonString());
+    }
+
+    [Fact]
+    public void Events_OfALowerLayer_AreSwitchedOffInTheLayersOwnEventFile_AndOneWithoutStepsIsRefused()
+    {
+        CreateOnBase();
+        File.WriteAllText(Path.Combine(_dir.FullName, "base", "base.notproject"),
+            "name: Base\nlayers:\n  - model: [base.yaml]\n    ui: [base.ui.yaml]\n    events: [base.events.yaml]\n");
+        File.WriteAllText(Path.Combine(_dir.FullName, "base", "base.events.yaml"),
+            "packages:\n  Acme.Base:\n    entities:\n      Order:\n        events:\n          - { name: stamp, on: saving, steps: [{ set: { feature: Number, value: '\"1\"' } }] }\n");
+        var view = UiDesign.Load(Project, kindKey: "events");
+        Assert.Equal("Base", Entity(view, "Acme.Base.Order").Origins["events/stamp"]);
+        UiChange Change(string events) => new(Project, view.Version, "Shop", new() { ["Acme.Base.Order"] = JsonNode.Parse(events)!.AsObject() }, "events");
+
+        var empty = Assert.ThrowsAny<Exception>(() => UiDesign.Save(Change("""{ "events": [{ "name": "fresh", "on": "created", "steps": [] }] }"""), new Store()));
+        Assert.Contains("has no steps", empty.Message);
+
+        UiDesign.Save(Change("""
+            { "events": [{ "name": "stamp", "enabled": false },
+              { "name": "fresh", "on": "created", "steps": [{ "set": { "feature": "Number", "value": "\"0\"" } }] }] }
+            """), new Store());
+
+        Assert.Contains("    events: [shop.events.yaml]", File.ReadAllText(Project));
+        Assert.Contains("""
+                    events:
+                      # BEGIN Override of Base
+                      - { name: stamp, enabled: false }
+                      # END Override of Base
+                      - name: fresh
+                        on: created
+                        steps:
+                          - { set: { feature: Number, value: "\"0\"" } }
+            """, File.ReadAllText(Path.Combine(_dir.FullName, "shop.events.yaml")).ReplaceLineEndings("\n"));
+    }
+
+    [Fact]
     public void AShortListOfEntries_IsWrittenInBlockStyle_SoItsEntriesHaveLinesOfTheirOwn()
     {
         var text = new YamlText("a: 1\nrules: [{ name: X, required: A }]\n");
@@ -289,7 +375,8 @@ public sealed class UiDesignTests : IDisposable
     [InlineData("a:\n  b: 1   # keep\n  c: 2\n", """{ "a": { "b": 1, "d": [1, 2] } }""", "a:\n  b: 1   # keep\n  d: [1, 2]\n")]
     [InlineData("a: { b: 1 }\n", """{ "a": { "b": 1, "c": "x y" } }""", "a: { b: 1, c: x y }\n")]
     [InlineData("a: 1\n", """{ "a": 1, "c": "x: y" }""", "a: 1\nc: \"x: y\"\n")]
-    [InlineData("a: 1\n", """{ "a": 1, "c": "a > b" }""", "a: 1\nc: \"a > b\"\n")]
+    [InlineData("a: 1\n", """{ "a": 1, "c": "a > b" }""", "a: 1\nc: a > b\n")]
+    [InlineData("a: 1\n", """{ "a": 1, "c": "x # <y>" }""", "a: 1\nc: \"x # <y>\"\n")]
     // Nested too deep for one line, though its block form is a single line: it goes below its key.
     [InlineData("a: 1\n", """{ "a": 1, "lookups": { "default": { "textFilter": ["Name"] } } }""", "a: 1\nlookups:\n  default: { textFilter: [Name] }\n")]
     [InlineData("a: 1\n", """{ "a": 1, "mask": "000" }""", "a: 1\nmask: \"000\"\n")]

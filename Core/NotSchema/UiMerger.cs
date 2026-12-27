@@ -650,7 +650,9 @@ internal static class UiMerger
         foreach (var e in ui.Events)
         {
             var at = $"Event '{e.Name}' of '{ui.FullName}'";
-            Require(e.Acts, $"{at} switches an event on or off, but the entity has no event of this name.");
+            Require(e.Acts, e.On == null && e.Condition == null && e.Properties == null
+                ? $"{at} switches an event on or off, but the entity has no event of this name."
+                : $"{at} has no steps: give it at least one.");
             var on = e.On ?? (e.CascadeDelete != null ? "deleting" : null);
             Require(on is "created" or "saving" or "deleting", $"{at}: on must be created, saving or deleting.");
             Require(e.Properties == null || on == "saving", $"{at}: properties are for events on saving.");

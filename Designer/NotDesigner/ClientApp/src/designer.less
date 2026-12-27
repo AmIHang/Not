@@ -160,3 +160,10 @@
 .rl-row { padding: 4px 8px; border-left: 2px solid transparent; cursor: pointer; &:hover { background: var(--mantine-color-gray-0); } }
 .rl-chosen, .rl-chosen:hover { background: var(--mantine-color-blue-0); border-left-color: var(--mantine-color-blue-5); }
 .rl-off { opacity: 0.55; }
+
+// ── Steps: one below the other, an if with its branches ───────────────────────
+.sb-list { display: flex; flex-direction: column; }
+.sb-step { padding: 4px 6px; border: 1px solid var(--mantine-color-default-border); border-radius: 4px; background: var(--mantine-color-body); cursor: grab; }
+.sb-if { border-color: var(--mantine-color-grape-3); }
+.sb-branches { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 4px; }
+.sb-branch { border-left: 2px solid var(--mantine-color-grape-2); padding-left: 6px; min-height: 24px; }

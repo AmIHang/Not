@@ -2,7 +2,7 @@
 // A rule of below can be switched off, or overridden by one of the same name; the file's own ones are edited here.
 import { useState, type ReactNode } from 'react';
 import {
-  ActionIcon, Badge, Button, Group, MultiSelect, NumberInput, Paper, Select, Stack, TagsInput, Text, Textarea, TextInput, Title, Tooltip,
+  ActionIcon, Badge, Button, Group, MultiSelect, Switch, NumberInput, Paper, Select, Stack, TagsInput, Text, Textarea, TextInput, Title, Tooltip,
 } from '@mantine/core';
 import type { UiEntity, Yaml, YamlObject } from './api';
 import { acts, entriesOf, get, isObject, RULE_KINDS, set, textOf, withText } from './uiState';
@@ -118,6 +118,9 @@ export function RulesEditor({ entity, own, languages, origin, onChange }: {
             <Group justify="space-between">
               <Group gap={6}><Title order={5}>{row.id}</Title>{origin(`rules/${row.id}`)}</Group>
               <Group gap={4}>
+                {editable && <Switch size="xs" label="Active" checked={editable.enabled !== false} onChange={e => {
+                  const next = structuredClone(editable); if (e.currentTarget.checked) delete next.enabled; else next.enabled = false; put(row.id, next);
+                }} />}
                 {row.below && !row.own && <>
                   <Button size="compact-xs" variant="light" color="gray" onClick={() => put(row.id, { name: row.id, enabled: false })}>Switch off</Button>
                   <Tooltip label="A rule of the same name here replaces the one below">

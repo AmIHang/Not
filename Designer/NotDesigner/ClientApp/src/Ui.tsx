@@ -8,6 +8,8 @@ import { Origin, OtherStyles, TextsField, ValueField, type FieldProps } from './
 import { FormBuilder } from './FormBuilder';
 import { ui as uiApi, type UiEntity, type UiKind, type UiMember, type UiView, type Yaml, type YamlObject } from './api';
 import { RulesEditor } from './RulesEditor';
+import { WorkflowsEditor } from './WorkflowsEditor';
+import { EventsEditor } from './EventsEditor';
 import {
   ACCENTS, column, columnOf, CONTROLS, diffLines, unitValue, effective, get, isObject, overridesOf, resultOf, set, textOf, toYaml, unitsOf, withText,
 } from './uiState';
@@ -100,7 +102,8 @@ function Editor({ path, view, onSaved, chosen, setChosen }: {
               ? <EntityEditor key={entity.fullName} entity={entity} own={current[entity.fullName]} languages={view.languages}
                   entities={view.entities} layer={view.layer} onChange={step => change(entity.fullName, step)} onDiff={setDiff} />
               : <LogicEntity key={entity.fullName} kind={view.kind} entity={entity} own={current[entity.fullName]} languages={view.languages}
-                  layer={view.layer} onChange={step => change(entity.fullName, step)} onDiff={setDiff} />
+                  layer={view.layer} path={path} entities={view.entities.map(e => e.fullName)} saved={!changed.includes(entity.fullName)}
+                  onChange={step => change(entity.fullName, step)} onDiff={setDiff} />
             : <Text c="dimmed" size="sm" p="md">Choose an entity on the right.</Text>}
         </ScrollArea>
       </div>
@@ -561,8 +564,8 @@ function Lookups({ entity, ...props }: Omit<FieldProps, 'path'> & { entity: UiEn
 
 // ── Workflows, rules and events ───────────────────────────────────────────────
 
-function LogicEntity({ kind, entity, own, languages, layer, onChange, onDiff }: {
-  kind: UiKind; entity: UiEntity; own: YamlObject | null; languages: string[]; layer: string;
+function LogicEntity({ kind, entity, own, languages, layer, path, entities, saved, onChange, onDiff }: {
+  kind: UiKind; entity: UiEntity; own: YamlObject | null; languages: string[]; layer: string; path: string; entities: string[]; saved: boolean;
   onChange: (step: (own: YamlObject) => void) => void; onDiff: (unit: string) => void;
 }) {
   const origin = (unit: string) => <UnitOrigin unit={unit} entity={entity} own={own} onDiff={onDiff} />;
@@ -576,6 +579,8 @@ function LogicEntity({ kind, entity, own, languages, layer, onChange, onDiff }: 
         {overridden.length > 0 && <Text size="xs" c="orange.8">Overrides {[...new Set(overridden.map(u => entity.origins[u]))].join(', ')}: {overridden.map(u => u.split('/').slice(1).join('/')).join(', ')}</Text>}
       </div>
       {kind === 'rules' && <RulesEditor entity={entity} own={own} languages={languages} origin={origin} onChange={onChange} />}
+      {kind === 'events' && <EventsEditor entity={entity} entities={entities} own={own} languages={languages} origin={origin} onChange={onChange} />}
+      {kind === 'workflows' && <WorkflowsEditor path={path} entity={entity} entities={entities} own={own} languages={languages} saved={saved} origin={origin} onChange={onChange} />}
     </Stack>
   );
 }

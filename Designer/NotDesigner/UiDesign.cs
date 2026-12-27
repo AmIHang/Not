@@ -77,11 +77,10 @@ public static partial class UiDesign
     /// <summary>The files of a kind of every layer, in their order.</summary>
     private static IEnumerable<string> FilesOf(ResolvedProject project, FileKind kind) => project.Layers.SelectMany(l => kind.Files(l.Files));
 
-    /// <summary>The merged UI with the edited file as given (null: without it): the UI files, then the workflow, rule and event files.</summary>
-    private static UiDefinition Merge(ResolvedProject project, string? edited, string? text)
+    /// <summary>The merged UI with the edited file as given: the UI files, then the workflow, rule and event files.</summary>
+    private static UiDefinition Merge(ResolvedProject project, string edited, string text)
         => ModelMerger.Merge(project.Layers.SelectMany(l => l.Definitions), project.Top,
-            Kinds.SelectMany(k => FilesOf(project, k).Where(f => f != edited || text != null)
-                .Select(f => k.Parse(f == edited ? text! : File.ReadAllText(f))))).Ui;
+            Kinds.SelectMany(k => FilesOf(project, k).Select(f => k.Parse(f == edited ? text : File.ReadAllText(f))))).Ui;
 
     public static UiView Load(string path, string? layerName = null, string? kindKey = null)
     {
@@ -89,7 +88,11 @@ public static partial class UiDesign
         var layer = LayerOf(project, layerName);
         var kind = KindOf(kindKey);
         var edited = kind.Files(layer.Files).FirstOrDefault();
-        var below = Merge(project, edited, null);
+        // Below is the lower layers alone: the layer's other files add nothing to the kind's section, but may refer to
+        // the edited file (a UI command to its workflow), which would not merge without it.
+        var lower = project.Layers.TakeWhile(l => l.Name != layer.Name).ToList();
+        var below = ModelMerger.Merge(project.Layers.SelectMany(l => l.Definitions), project.Top,
+            Kinds.SelectMany(k => lower.SelectMany(l => k.Files(l.Files)).Select(f => k.Parse(File.ReadAllText(f))))).Ui;
         var own = edited != null && File.Exists(edited) ? EntitiesIn(YamlTree.Parse(File.ReadAllText(edited))) : [];
         var model = project.Merge();
         var classes = model.Classes.ToDictionary(c => c.FullName);

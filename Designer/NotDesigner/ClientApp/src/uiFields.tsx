@@ -96,3 +96,74 @@ export function OtherStyles({ own, below, path, known, onChange }: FieldProps & 
     </div>
   );
 }
+
+// ── Expressions and messages (rules, workflow steps) ──────────────────────────
+
+/**
+ * An expression: free text, with the names it may use below it to put in where the cursor is (the entity's features,
+ * the variables of earlier steps, context and session).
+ */
+export function ExpressionField({ label, value, names, placeholder, area, onChange }: {
+  label: string; value: string; names: string[]; placeholder?: string; area?: boolean; onChange: (value: string | undefined) => void;
+}) {
+  const [text, setText] = useState(value);
+  const [at, setAt] = useState<number | null>(null);
+  const commit = (v: string) => { if (v !== value) onChange(v.trim() === '' ? undefined : v); };
+  const insert = (name: string) => {
+    const pos = at ?? text.length;
+    const next = text.slice(0, pos) + name + text.slice(pos);
+    setText(next);
+    setAt(pos + name.length);
+    commit(next);
+  };
+  const common = {
+    size: 'xs' as const, label, placeholder, value: text, ff: 'monospace',
+    onChange: (e: { currentTarget: { value: string; selectionStart: number | null } }) => { setText(e.currentTarget.value); setAt(e.currentTarget.selectionStart); },
+    onSelect: (e: { currentTarget: { selectionStart: number | null } }) => setAt(e.currentTarget.selectionStart),
+    onBlur: () => commit(text),
+  };
+  return (
+    <div>
+      {area ? <Textarea {...common} autosize minRows={2} /> : <TextInput {...common} />}
+      {names.length > 0 && (
+        <Group gap={4} mt={4}>
+          {names.map(n => (
+            <Badge key={n} size="xs" variant="light" color="gray" style={{ cursor: 'pointer', textTransform: 'none' }}
+              onMouseDown={e => { e.preventDefault(); insert(n); }}>{n}</Badge>
+          ))}
+        </Group>
+      )}
+    </div>
+  );
+}
+
+/**
+ * A message: a text of the entity (a reference, Entity/Name), or texts written here in every language; empty: the
+ * default message. Placeholders {0}, {1}, ... take the values of the arguments.
+ */
+export function MessageField({ label, value, entity, texts, languages, hint, onChange }: {
+  label: string; value: Yaml | undefined; entity: string; texts: string[]; languages: string[]; hint?: string;
+  onChange: (value: Yaml | undefined) => void;
+}) {
+  const ref = typeof value === 'object' && value !== null && !Array.isArray(value) && typeof value.ref === 'string' ? value.ref : null;
+  const short = entity.split('.').pop();
+  return (
+    <div>
+      <Group gap={6} mb={4}>
+        <Text size="sm" fw={500}>{label}</Text>
+        {hint && <Text size="xs" c="dimmed">{hint}</Text>}
+      </Group>
+      <Select size="xs" mb={6} clearable placeholder="A text of the entity (else written here)" data={texts.map(t => ({ value: `${short}/${t}`, label: t }))}
+        value={ref} onChange={v => onChange(v ? { ref: v } : undefined)} />
+      {!ref && (
+        <Group grow gap="xs">
+          {languages.map(culture => (
+            <TextInput key={`${culture}:${textOf(value, culture) ?? ''}`} size="xs" leftSection={<Text size="xs" c="dimmed">{culture || '–'}</Text>} leftSectionWidth={30}
+              defaultValue={textOf(value, culture) ?? ''}
+              onBlur={e => { const v = e.currentTarget.value; if (v !== (textOf(value, culture) ?? '')) onChange(withText(value, culture, v)); }} />
+          ))}
+        </Group>
+      )}
+    </div>
+  );
+}

@@ -152,7 +152,8 @@ function merge(below: Yaml | undefined, own: Yaml): Yaml {
   return result;
 }
 
-const plain = /^[A-Za-z_]([A-Za-z0-9_./\- ]*[A-Za-z0-9_./\-])?$/;
+// As the designer writes files: plain where YAML reads it as the same text (see YamlText.Scalar).
+const plain = /^[A-Za-z_(]([A-Za-z0-9_./\- =<>()!?&|+*%']*[A-Za-z0-9_./\-=<>()!?&|+*%'])?$/;
 const scalar = (v: Yaml): string => (typeof v === 'string' ? (plain.test(v) && !/^(true|false|null|yes|no|on|off)$/i.test(v) ? v : JSON.stringify(v)) : String(v));
 const key = (k: string) => (k === '' ? '""' : scalar(k));
 

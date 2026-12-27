@@ -60,8 +60,9 @@ public sealed partial class YamlText
 
     // ── Values ────────────────────────────────────────────────────────────────
 
-    // Letters, digits, _ . / - and spaces between them: no ':', '#', ',' or brackets that would end or open something.
-    [GeneratedRegex(@"^[A-Za-z_]([A-Za-z0-9_./\- ]*[A-Za-z0-9_./\-])?$")]
+    // A letter, _ or ( first, then also digits, spaces and what expressions use (. / - = < > ( ) ! ? & | + * % '), not a
+    // space last: no ':', '#', ',', '"' or brackets that would end a value or open one. "Active == false" stays plain.
+    [GeneratedRegex(@"^[A-Za-z_(]([A-Za-z0-9_./\- =<>()!?&|+*%']*[A-Za-z0-9_./\-=<>()!?&|+*%'])?$")]
     private static partial Regex Plain();
 
     private static readonly HashSet<string> Reserved = new(StringComparer.OrdinalIgnoreCase) { "true", "false", "null", "yes", "no", "on", "off", "y", "n" };
