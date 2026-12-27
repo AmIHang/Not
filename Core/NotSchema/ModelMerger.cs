@@ -214,7 +214,7 @@ public static class ModelMerger
                     $"Class '{c.Name}' already has a member '{r.Name}'.");
                 associations.Add(new ModelAssociation(i.Layer, r.Id,
                     new ModelAssociationEnd(c.FullName, r.Name, r.Required ? Multiplicity.One : Multiplicity.ZeroOrOne),
-                    new ModelAssociationEnd(i.ReferenceTargets[r.Name], "", Multiplicity.Many)));
+                    new ModelAssociationEnd(i.ReferenceTargets[r.Name], "", Multiplicity.Many), i.FullName));
             }
         }
     }

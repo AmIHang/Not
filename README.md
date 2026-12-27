@@ -122,3 +122,16 @@ cd .. && dotnet run --urls http://localhost:5180
 Mit `dotnet run -- --ui-files` liest der Host die UI-Dateien statt der kompilierten UI; `POST /ui/reload` zeigt
 Änderungen dann ohne Neustart. Für die Client-Entwicklung: Host starten, dann im `ClientApp`-Ordner `npm run dev`
 (leitet `/ui` an den Host weiter). Die wiederverwendbare Client-Bibliothek liegt in `Client/` (siehe `Client/README.md`).
+
+## Datenbank: Update-Skripte
+
+Eine Anwendung bringt ihre Datenbank mit SQL-Skripten auf den Stand des Modells: `SchemaUpdates/*.sql` neben der
+`.notproject`-Datei, in der Reihenfolge ihrer Namen, jedes einmal (`__NotSchemaVersion` hält fest, welche gelaufen
+sind). Der Build legt sie in die Modell-Assembly, `app.UpdateNotSchema()` führt beim Start die noch offenen in einer
+Transaktion aus.
+
+Die Skripte schreibt der Designer (Overview → Database): Er vergleicht das Modell mit `SchemaUpdates/schema.json`,
+dem Schema, zu dem die Skripte führen. Tabellen und Spalten erkennt er an ihren Ids im Modell (`cid`, Property- und
+Assoziations-`id`), eine Umbenennung behält also ihre Daten. Änderungen, die Daten verlieren können, sind markiert.
+Eigenes SQL (Daten umziehen, Korrekturen) kommt in ein Skript dazu oder in ein eigenes. Im Development warnt die
+Anwendung beim Start, wenn das Modell Änderungen hat, für die es noch kein Skript gibt.

@@ -18,7 +18,7 @@ namespace Not.Core.Tests;
 /// <summary>Generates C# from a two-layer model, compiles it and round-trips data through SQLite.</summary>
 public class GeneratorTests
 {
-    private const string BaseYaml = """
+    internal const string BaseYaml = """
         name: Base
         namespace: Demo.Base
         cidPrefix: 1
@@ -47,7 +47,7 @@ public class GeneratorTests
             target: { class: Contact, property: Orders, multiplicity: "*" }
         """;
 
-    private const string ProductYaml = """
+    internal const string ProductYaml = """
         name: Product
         namespace: Demo.Product
         cidPrefix: 2
@@ -93,13 +93,13 @@ public class GeneratorTests
             target: { class: Contact, property: VisitedStation, multiplicity: "0..1" }
         """;
 
-    private static readonly Lazy<Assembly> Compiled = new(() =>
+    internal static readonly Lazy<Assembly> Compiled = new(() =>
     {
         var model = ModelMerger.Merge([LayerLoader.Parse(BaseYaml), LayerLoader.Parse(ProductYaml)], "Product");
         return Compile(CSharpGenerator.Generate(model));
     });
 
-    private static Assembly Compile(string source)
+    internal static Assembly Compile(string source)
     {
         var references = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!).Split(Path.PathSeparator)
             .Concat(Directory.GetFiles(AppContext.BaseDirectory, "*.dll"))
@@ -166,7 +166,7 @@ public class GeneratorTests
 
     // ── Migrations ────────────────────────────────────────────────────────────
 
-    private static readonly Lazy<Assembly> BaseOnly = new(() =>
+    internal static readonly Lazy<Assembly> BaseOnly = new(() =>
         Compile(CSharpGenerator.Generate(ModelMerger.Merge([LayerLoader.Parse(BaseYaml)], "Base"))));
 
     private static IRelationalModel DesignModel(DbContext ctx)

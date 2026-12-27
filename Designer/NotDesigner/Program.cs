@@ -37,12 +37,22 @@ api.MapGet("/versions", (string git, bool? experimental) => Answer(() => Framewo
 
 api.MapGet("/project", (string path) => Answer(() => ProjectSummary.Open(path)));
 
-api.MapPost("/project", (NewProject project) => Answer(() =>
+api.MapPost("/project", (NewProject project, CancellationToken cancel) => AnswerAsync(async () =>
 {
     if (project.Framework.Git != null && project.Framework.Branch is { } branch && !FrameworkVersions.IsSupported(branch, oldest))
         throw new ArgumentException($"Version {branch[FrameworkVersions.ReleasePrefix.Length..]} is older than the oldest this designer supports ({oldest}).");
     var log = new List<string>();
     var file = ProjectScaffolder.Create(project, log.Add);
+    // An application's first update script, which creates its database (a template without the command has none).
+    if (project.Kind == ProjectKind.Application && SchemaDesign.WebProject(file) != null)
+        try
+        {
+            log.Add($"+ SchemaUpdates/{(await SchemaDesign.WriteAsync(file, "Init", cancel))["file"]}");
+        }
+        catch (InvalidOperationException e)
+        {
+            log.Add($"The first update script was not written ({e.Message.Split('\n')[0]}): create it in the Database panel.");
+        }
     return new { project = ProjectSummary.Open(file), log };
 }));
 
@@ -91,6 +101,10 @@ api.MapPost("/ui", (UiChange change) => Answer(() =>
     return new { ui, written };
 }));
 
+// The update scripts of an application: what a next one would change, and writing it (the project's web app does both).
+api.MapGet("/schema", (string path, CancellationToken cancel) => AnswerAsync(() => SchemaDesign.PendingAsync(ProjectFile(path), cancel)));
+api.MapPost("/schema", (ScriptChange change, CancellationToken cancel) => AnswerAsync(() => SchemaDesign.WriteAsync(ProjectFile(change.Path), change.Name, cancel)));
+
 app.MapFallbackToFile("index.html");
 app.Run();
 
@@ -115,6 +129,9 @@ internal sealed record SourceChange(string Path, string Name, string Url);
 
 /// <summary>A module to add to the project <see cref="Path"/>: its package id and version.</summary>
 internal sealed record ModuleChange(string Path, string Id, string Version);
+
+/// <summary>A next update script of the project <see cref="Path"/>, by its name (e.g. AddPhone).</summary>
+internal sealed record ScriptChange(string Path, string Name);
 
 /// <summary>The framework the designer is part of: the folder with not.notproject above it, and that repository's origin.</summary>
 internal static class Framework

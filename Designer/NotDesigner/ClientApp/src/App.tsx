@@ -7,6 +7,7 @@ import { useDebouncedValue } from '@mantine/hooks';
 import { ModelDesigner } from './Model';
 import { UiDesigner } from './Ui';
 import { LogicDesigner } from './Logic';
+import { DatabasePanel } from './Database';
 import { api, modules, type Defaults, type FrameworkVersion, type ModuleFound, type ModuleSource, type ProjectKind, type ProjectSummary } from './api';
 
 // ── Recent projects ───────────────────────────────────────────────────────────
@@ -291,6 +292,7 @@ function ProjectView({ project, log, created, onChanged }: {
                 </Table>
                 )}
               </Card>
+            {project.kind === 'application' && <DatabasePanel path={project.path} />}
             <Modal opened={adding} onClose={() => setAdding(false)} title="Add module" size="xl">
               <AddModule project={project} onAdded={(p, done) => { setAdding(false); onChanged(p, done); }} />
             </Modal>

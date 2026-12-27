@@ -52,7 +52,8 @@ public record ModelInterface(string Layer, int Cid, InterfaceDefinition Definiti
 /// </summary>
 public record ModelProperty(string Layer, string? Interface, PropertyDefinition Definition);
 
-public record ModelAssociation(string Layer, int Id, ModelAssociationEnd Source, ModelAssociationEnd Target);
+/// <summary>(Layer, Id) is its stable identity; for a reference of an interface (Interface, Id).</summary>
+public record ModelAssociation(string Layer, int Id, ModelAssociationEnd Source, ModelAssociationEnd Target, string? Interface = null);
 
 /// <summary>Class is the full name of the class. Property is "" on the target of an interface's reference: it has no collection.</summary>
 public record ModelAssociationEnd(string Class, string Property, Multiplicity Multiplicity);

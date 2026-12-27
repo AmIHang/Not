@@ -40,6 +40,8 @@ public sealed class DesignerTests : IDisposable
         Assert.Contains($@"../{framework}\Core\NotEFCore\NotEFCore.csproj", texts["Shop.Model/Shop.Model.csproj"]);
         Assert.Contains($"file:../../{framework}/Client", texts["Shop.Web/ClientApp/package.json"]);
         Assert.Contains("AddNotSQLite<Acme.Shop.ShopModel>", texts["Shop.Web/Program.cs"]);
+        Assert.Contains("app.UpdateNotSchema(", texts["Shop.Web/Program.cs"]);   // update scripts, no EnsureCreated
+        Assert.Equal(Path.Combine(root, "Shop.Web", "Shop.Web.csproj"), SchemaDesign.WebProject(file));   // the designer runs it for them
         Assert.Contains("dotnet build Shop.slnx", texts[".github/workflows/build.yml"]);
         Assert.Contains("-p:NotFromPackages=true", texts[".github/workflows/release.yml"]);
         Assert.Contains("/not-ui@~$version", texts[".github/workflows/release.yml"]);   // the client from its npm package

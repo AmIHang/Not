@@ -1,0 +1,549 @@
+{
+  "provider": "Microsoft.EntityFrameworkCore.Sqlite",
+  "tables": [
+    {
+      "id": "10001",
+      "name": "BaseContact",
+      "columns": [
+        {
+          "id": "10001:Product:3",
+          "name": "Active",
+          "type": "INTEGER",
+          "nullable": true
+        },
+        {
+          "id": "10001:Product:2",
+          "name": "Birthday",
+          "type": "TEXT",
+          "nullable": true
+        },
+        {
+          "id": "Product:A1",
+          "name": "HomeStationOID",
+          "type": "INTEGER",
+          "nullable": true
+        },
+        {
+          "id": "10001:1",
+          "name": "Name",
+          "type": "TEXT"
+        },
+        {
+          "id": "OID",
+          "name": "OID",
+          "type": "INTEGER"
+        },
+        {
+          "id": "10001:Product:1",
+          "name": "Phone",
+          "type": "TEXT",
+          "nullable": true
+        },
+        {
+          "id": "7D010009:R1",
+          "name": "TenantOID",
+          "type": "INTEGER",
+          "nullable": true
+        }
+      ],
+      "foreignKeys": [
+        {
+          "name": "FK_BaseContact_ProductStation_HomeStationOID",
+          "columns": [
+            "Product:A1"
+          ],
+          "principal": "20001",
+          "principalColumns": [
+            "OID"
+          ]
+        },
+        {
+          "name": "FK_BaseContact_SecurityTenant_TenantOID",
+          "columns": [
+            "7D010009:R1"
+          ],
+          "principal": "7D010003",
+          "principalColumns": [
+            "OID"
+          ]
+        }
+      ],
+      "indexes": [
+        {
+          "name": "IX_BaseContact_HomeStationOID",
+          "columns": [
+            "Product:A1"
+          ]
+        },
+        {
+          "name": "IX_BaseContact_TenantOID",
+          "columns": [
+            "7D010009:R1"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "20002",
+      "name": "ProductRegion",
+      "columns": [
+        {
+          "id": "20002:2",
+          "name": "Description",
+          "type": "TEXT",
+          "nullable": true
+        },
+        {
+          "id": "20002:2:de",
+          "name": "Description_de",
+          "type": "TEXT",
+          "nullable": true
+        },
+        {
+          "id": "20002:1",
+          "name": "Name",
+          "type": "TEXT"
+        },
+        {
+          "id": "OID",
+          "name": "OID",
+          "type": "INTEGER"
+        }
+      ],
+      "foreignKeys": [],
+      "indexes": []
+    },
+    {
+      "id": "20001",
+      "name": "ProductStation",
+      "columns": [
+        {
+          "id": "20001:1",
+          "name": "Code",
+          "type": "TEXT"
+        },
+        {
+          "id": "OID",
+          "name": "OID",
+          "type": "INTEGER"
+        },
+        {
+          "id": "Product:A2",
+          "name": "RegionOID",
+          "type": "INTEGER",
+          "nullable": true
+        }
+      ],
+      "foreignKeys": [
+        {
+          "name": "FK_ProductStation_ProductRegion_RegionOID",
+          "columns": [
+            "Product:A2"
+          ],
+          "principal": "20002",
+          "principalColumns": [
+            "OID"
+          ]
+        }
+      ],
+      "indexes": [
+        {
+          "name": "IX_ProductStation_RegionOID",
+          "columns": [
+            "Product:A2"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "7D010004",
+      "name": "SecurityPermission",
+      "columns": [
+        {
+          "id": "7D010004:3",
+          "name": "Description",
+          "type": "TEXT",
+          "nullable": true
+        },
+        {
+          "id": "7D010004:4",
+          "name": "IsCrossTenant",
+          "type": "INTEGER",
+          "nullable": true
+        },
+        {
+          "id": "7D010004:2",
+          "name": "Name",
+          "type": "TEXT",
+          "nullable": true
+        },
+        {
+          "id": "OID",
+          "name": "OID",
+          "type": "INTEGER"
+        },
+        {
+          "id": "7D010004:1",
+          "name": "ShortName",
+          "type": "TEXT"
+        }
+      ],
+      "foreignKeys": [],
+      "indexes": []
+    },
+    {
+      "id": "7D010005",
+      "name": "SecurityRole",
+      "columns": [
+        {
+          "id": "7D010005:5",
+          "name": "AllPermissions",
+          "type": "INTEGER",
+          "nullable": true
+        },
+        {
+          "id": "7D010005:2",
+          "name": "Description",
+          "type": "TEXT",
+          "nullable": true
+        },
+        {
+          "id": "7D010005:4",
+          "name": "IsSystem",
+          "type": "INTEGER",
+          "nullable": true
+        },
+        {
+          "id": "7D010005:1",
+          "name": "Name",
+          "type": "TEXT"
+        },
+        {
+          "id": "OID",
+          "name": "OID",
+          "type": "INTEGER"
+        },
+        {
+          "id": "7D010005:6",
+          "name": "ProviderGroups",
+          "type": "TEXT",
+          "nullable": true
+        },
+        {
+          "id": "7D010005:3",
+          "name": "ShortName",
+          "type": "TEXT",
+          "nullable": true
+        }
+      ],
+      "foreignKeys": [],
+      "indexes": []
+    },
+    {
+      "id": "7D010006",
+      "name": "SecurityRolePermission",
+      "columns": [
+        {
+          "id": "OID",
+          "name": "OID",
+          "type": "INTEGER"
+        },
+        {
+          "id": "Security:A5",
+          "name": "PermissionOID",
+          "type": "INTEGER"
+        },
+        {
+          "id": "Security:A4",
+          "name": "RoleOID",
+          "type": "INTEGER"
+        }
+      ],
+      "foreignKeys": [
+        {
+          "name": "FK_SecurityRolePermission_SecurityPermission_PermissionOID",
+          "columns": [
+            "Security:A5"
+          ],
+          "principal": "7D010004",
+          "principalColumns": [
+            "OID"
+          ]
+        },
+        {
+          "name": "FK_SecurityRolePermission_SecurityRole_RoleOID",
+          "columns": [
+            "Security:A4"
+          ],
+          "principal": "7D010005",
+          "principalColumns": [
+            "OID"
+          ]
+        }
+      ],
+      "indexes": [
+        {
+          "name": "IX_SecurityRolePermission_PermissionOID",
+          "columns": [
+            "Security:A5"
+          ]
+        },
+        {
+          "name": "IX_SecurityRolePermission_RoleOID",
+          "columns": [
+            "Security:A4"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "7D010003",
+      "name": "SecurityTenant",
+      "columns": [
+        {
+          "id": "7D010003:3",
+          "name": "Culture",
+          "type": "TEXT",
+          "nullable": true
+        },
+        {
+          "id": "7D010003:1",
+          "name": "Name",
+          "type": "TEXT"
+        },
+        {
+          "id": "OID",
+          "name": "OID",
+          "type": "INTEGER"
+        },
+        {
+          "id": "7D010003:2",
+          "name": "ShortName",
+          "type": "TEXT"
+        }
+      ],
+      "foreignKeys": [],
+      "indexes": []
+    },
+    {
+      "id": "7D010001",
+      "name": "SecurityUser",
+      "columns": [
+        {
+          "id": "7D010001:6",
+          "name": "Culture",
+          "type": "TEXT",
+          "nullable": true
+        },
+        {
+          "id": "7D010001:3",
+          "name": "Email",
+          "type": "TEXT",
+          "nullable": true
+        },
+        {
+          "id": "7D010001:4",
+          "name": "IsActive",
+          "type": "INTEGER",
+          "nullable": true
+        },
+        {
+          "id": "7D010001:5",
+          "name": "IsSystem",
+          "type": "INTEGER",
+          "nullable": true
+        },
+        {
+          "id": "7D010001:2",
+          "name": "Name",
+          "type": "TEXT",
+          "nullable": true
+        },
+        {
+          "id": "OID",
+          "name": "OID",
+          "type": "INTEGER"
+        },
+        {
+          "id": "7D010001:7",
+          "name": "PasswordHash",
+          "type": "TEXT",
+          "nullable": true
+        },
+        {
+          "id": "7D010001:1",
+          "name": "Username",
+          "type": "TEXT"
+        }
+      ],
+      "foreignKeys": [],
+      "indexes": []
+    },
+    {
+      "id": "7D010002",
+      "name": "SecurityUserLogin",
+      "columns": [
+        {
+          "id": "OID",
+          "name": "OID",
+          "type": "INTEGER"
+        },
+        {
+          "id": "7D010002:1",
+          "name": "Provider",
+          "type": "TEXT"
+        },
+        {
+          "id": "7D010002:2",
+          "name": "Subject",
+          "type": "TEXT"
+        },
+        {
+          "id": "Security:A1",
+          "name": "UserOID",
+          "type": "INTEGER"
+        }
+      ],
+      "foreignKeys": [
+        {
+          "name": "FK_SecurityUserLogin_SecurityUser_UserOID",
+          "columns": [
+            "Security:A1"
+          ],
+          "principal": "7D010001",
+          "principalColumns": [
+            "OID"
+          ]
+        }
+      ],
+      "indexes": [
+        {
+          "name": "IX_SecurityUserLogin_UserOID",
+          "columns": [
+            "Security:A1"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "7D010007",
+      "name": "SecurityUserRole",
+      "columns": [
+        {
+          "id": "7D010007:1",
+          "name": "FromProvider",
+          "type": "INTEGER",
+          "nullable": true
+        },
+        {
+          "id": "OID",
+          "name": "OID",
+          "type": "INTEGER"
+        },
+        {
+          "id": "Security:A3",
+          "name": "RoleOID",
+          "type": "INTEGER"
+        },
+        {
+          "id": "Security:A2",
+          "name": "UserOID",
+          "type": "INTEGER"
+        }
+      ],
+      "foreignKeys": [
+        {
+          "name": "FK_SecurityUserRole_SecurityRole_RoleOID",
+          "columns": [
+            "Security:A3"
+          ],
+          "principal": "7D010005",
+          "principalColumns": [
+            "OID"
+          ]
+        },
+        {
+          "name": "FK_SecurityUserRole_SecurityUser_UserOID",
+          "columns": [
+            "Security:A2"
+          ],
+          "principal": "7D010001",
+          "principalColumns": [
+            "OID"
+          ]
+        }
+      ],
+      "indexes": [
+        {
+          "name": "IX_SecurityUserRole_RoleOID",
+          "columns": [
+            "Security:A3"
+          ]
+        },
+        {
+          "name": "IX_SecurityUserRole_UserOID",
+          "columns": [
+            "Security:A2"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "7D010008",
+      "name": "SecurityUserRoleTenant",
+      "columns": [
+        {
+          "id": "OID",
+          "name": "OID",
+          "type": "INTEGER"
+        },
+        {
+          "id": "Security:A7",
+          "name": "TenantOID",
+          "type": "INTEGER"
+        },
+        {
+          "id": "Security:A6",
+          "name": "UserRoleOID",
+          "type": "INTEGER"
+        }
+      ],
+      "foreignKeys": [
+        {
+          "name": "FK_SecurityUserRoleTenant_SecurityTenant_TenantOID",
+          "columns": [
+            "Security:A7"
+          ],
+          "principal": "7D010003",
+          "principalColumns": [
+            "OID"
+          ]
+        },
+        {
+          "name": "FK_SecurityUserRoleTenant_SecurityUserRole_UserRoleOID",
+          "columns": [
+            "Security:A6"
+          ],
+          "principal": "7D010007",
+          "principalColumns": [
+            "OID"
+          ]
+        }
+      ],
+      "indexes": [
+        {
+          "name": "IX_SecurityUserRoleTenant_TenantOID",
+          "columns": [
+            "Security:A7"
+          ]
+        },
+        {
+          "name": "IX_SecurityUserRoleTenant_UserRoleOID",
+          "columns": [
+            "Security:A6"
+          ]
+        }
+      ]
+    }
+  ]
+}

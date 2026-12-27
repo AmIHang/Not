@@ -146,3 +146,16 @@ export const ui = {
   save: (path: string, version: string, layer: string, entities: Record<string, YamlObject | null>, kind: UiKind = 'ui') =>
     call<{ ui: UiView; written: string[] }>('POST', '/ui', { path, version, layer, entities, kind }),
 };
+
+// ── Update scripts ────────────────────────────────────────────────────────────
+
+/** A change a next update script makes; dataLoss: it may lose data (a dropped column, a narrower type). */
+export interface SchemaChange { table: string; text: string; dataLoss: boolean }
+/** What a next script would change, its SQL, the scripts there are; file: the script just written. */
+export interface SchemaState { file: string | null; provider: string; changes: SchemaChange[]; sql: string; scripts: string[] }
+
+export const schema = {
+  /** The project's web app compares (it is built first, which takes a while). */
+  pending: (path: string) => call<SchemaState>('GET', `/schema?path=${encodeURIComponent(path)}`),
+  write: (path: string, name: string) => call<SchemaState>('POST', '/schema', { path, name }),
+};

@@ -15,6 +15,12 @@ namespace Not.Core.Model.Metadata.Property
         /// <summary>The class this metadata belongs to.</summary>
         public Type ClassType { get => _propertyInfo.ReflectedType!; }
 
+        /// <summary>
+        /// The stable identity of the property in the model, which a rename keeps (e.g. "2A0001:3"); the schema updates
+        /// recognise its column by it. Null for metadata written by hand.
+        /// </summary>
+        public string? ModelId { get; init; }
+
         private string? _columnName = null;
         public string ColumnName
         {
