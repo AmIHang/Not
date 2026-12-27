@@ -45,7 +45,7 @@ public sealed class ToolTests : IDisposable
         Assert.Equal(@"C:\projects\Shop", options.Project);
         Assert.Equal(5300, options.Port);
         Assert.False(options.Browser);
-        Assert.Equal(["--urls", "http://localhost:5400", "--Logging:LogLevel:Default=Warning"], options.HostArgs);
+        Assert.Equal(["--urls", "http://localhost:5400", "--Logging:LogLevel:Default=Warning"], options.HostArgs!);
         Assert.True(DesignerOptions.Parse([]).Browser);
         Assert.Throws<ArgumentException>(() => DesignerOptions.Parse(["Shop", "Fleet"]));
     }
