@@ -24,6 +24,21 @@
 
 .not-tile { height: 100%; }
 
+// A localized text: its language tabs, with a dot for one not translated yet.
+.not-translations {
+  &__tab {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3rem;
+  }
+  &__missing {
+    width: 0.4rem;
+    height: 0.4rem;
+    border-radius: 50%;
+    background: var(--mantine-color-orange-6);
+  }
+}
+
 // An object to choose in a workflow's selection.
 .not-choice {
   padding: 0.35rem 0.6rem;

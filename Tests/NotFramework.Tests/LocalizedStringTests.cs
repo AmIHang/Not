@@ -45,6 +45,16 @@ public class LocalizedStringTests
     }
 
     [Fact]
+    public void Value_Get_FallsBackToInvariantWhenCultureIsEmpty()
+    {
+        var ls = new LocalizedString();
+        ls[""] = "Fallback";
+        ls["de"] = "";   // not translated yet
+
+        RunWithCulture("de", () => Assert.Equal("Fallback", ls.Value));
+    }
+
+    [Fact]
     public void Value_Get_ReturnsEmptyStringWhenNoValueAndNoFallback()
     {
         var ls = new LocalizedString();

@@ -23,14 +23,14 @@ namespace Not.Core.Model.Localization
 
         /// <summary>
         /// Gets or sets the value for the current thread's UI culture.
-        /// Falls back to the invariant culture value if no match is found.
+        /// Falls back to the invariant culture value if there is none, or it is empty (not translated yet).
         /// </summary>
         public string Value
         {
             get
             {
                 var code = CultureInfo.CurrentUICulture.TwoLetterISOLanguageName;
-                if (_values.TryGetValue(code, out var value))
+                if (_values.TryGetValue(code, out var value) && value != "")
                     return value;
                 // fallback: invariant (empty code)
                 return _values.TryGetValue("", out var invariant) ? invariant : "";

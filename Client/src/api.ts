@@ -21,7 +21,15 @@ export interface Field {
   computed?: boolean;
   /** A collection in a form: the list of its target, page by page (api.collection), and what the user may do with it. */
   collection?: Collection;
+  /**
+   * An editable localized text in a form, kept in more than one language: its value is a Translations, and the default
+   * (code "") is what every other language falls back to.
+   */
+  languages?: { code: string; title: string }[];
 }
+
+/** A localized text in every language, by code; "" is the default. */
+export type Translations = Record<string, string>;
 
 export interface Collection {
   list: string;
@@ -46,7 +54,9 @@ export interface Reference {
   text: string;
 }
 
-export type Value = string | number | boolean | Reference | null;
+export type Value = string | number | boolean | Reference | Translations | null;
+
+export const isReference = (v: Value | undefined): v is Reference => v !== null && typeof v === 'object' && 'oid' in v;
 
 export interface Row {
   entity: string;
@@ -181,6 +191,8 @@ let language = navigator.language.slice(0, 2);
 export function setLanguage(value: string) {
   language = value;
 }
+
+export const getLanguage = () => language;
 
 async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
   const response = await fetch(`/ui${path}`, {

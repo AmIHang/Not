@@ -894,6 +894,12 @@ public static partial class NotUi
             feature["kind"] = "feature";
             if (shown.Property is NavigationPropertyInfo collection)
                 feature["collection"] = CollectionOf(ui, model, item, collection, i, readOnly);
+            // An editable localized text in several languages: all of them, by code; read-only, the current one.
+            else if (UiLanguages.Many && (bool?)feature["readOnly"] != true && ModelAccess.Value(item, shown.Property!) is LocalizedString text)
+            {
+                feature["languages"] = UiLanguages.Describe(ui);
+                feature["value"] = UiLanguages.ToJson(text);
+            }
             else
                 feature["value"] = FieldValue(ui, model, item, shown);
             return [feature];
@@ -1213,8 +1219,20 @@ public static partial class NotUi
         if (p is NavigationPropertyInfo)
             return null;   // a collection is not edited in the form, and reading it would load it
         var value = ModelAccess.Value(item, p);
-        var text = value is LocalizedString localized ? localized.Value : value as string;
         var mandatory = (placement.Style.GetValueOrDefault(UiStyles.Mandatory) ?? ui.GetFeature(p).Style.GetValueOrDefault(UiStyles.Mandatory)) is true;
+        if (value is LocalizedString localized)
+        {
+            // Required: the default text, which every language falls back to; the most characters: in every language.
+            var many = UiLanguages.Many;
+            string In(string code, string message) => many ? $"{UiLanguages.Title(ui, code)}: {message}" : message;
+            if ((p.IsRequired || mandatory) && localized[""] == "")
+                return In("", ui.GetMessage(UiMessages.Required));
+            if (p is IMaxLengthProperty { MaxLength: > 0 } most
+                && UiLanguages.Codes.FirstOrDefault(c => localized[c].Length > most.MaxLength) is { } tooLong)
+                return In(tooLong, ui.GetMessage(UiMessages.MaxLength, most.MaxLength));
+            return null;
+        }
+        var text = value as string;
         if ((p.IsRequired || mandatory) && (value == null || text == ""))
             return ui.GetMessage(UiMessages.Required);
         if (p is IMaxLengthProperty { MaxLength: > 0 } limit && text?.Length > limit.MaxLength)

@@ -12,6 +12,8 @@ classes:
     name: Region
     properties:
       - { id: 1, name: Name, type: string, required: true }
+      # Kept in every language of the LocalizationConfig: the form edits them in tabs.
+      - { id: 2, name: Description, type: localizedString, maxLength: 200 }
 extensions:
   - class: Contact
     properties:

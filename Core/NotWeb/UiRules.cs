@@ -128,7 +128,7 @@ internal sealed class UiRules(UiRepository ui) : ICommitInterceptor
         return !AnyOf(model, scope, $"OID != @0 && {where}", [item.OID, .. values.Select(v => v is BusinessObject bo ? bo.OID : v)], filter);
     }
 
-    private static bool IsEmpty(object? value) => value is null or "" || value is LocalizedString { Value: null or "" };
+    private static bool IsEmpty(object? value) => value is null or "" || value is LocalizedString text && text[""] == "";   // the default text: what every language falls back to
 
     /// <summary>Whether an object of <paramref name="type"/> in the database matches; the tenant filter does not apply.</summary>
     private static bool AnyOf(ModelAccess model, Type type, string where, object?[] values, LambdaExpression? filter)
