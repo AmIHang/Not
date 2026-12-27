@@ -7,6 +7,7 @@ import '@xyflow/react/dist/style.css';
 import { ActionIcon, Alert, Badge, Button, Group, Modal, NavLink, ScrollArea, Text, TextInput, Tooltip } from '@mantine/core';
 import { model as modelApi, type AssociationDefinition, type ModelView, type Multiplicity, type Sheet, type Sheets } from './api';
 import { AssociationDialog, EntityDialog, ForeignDialog, InterfaceDialog, typeText, type EntityAssociation } from './ModelDialogs';
+import { OutdatedNotice, useFollowedView, useOutdated, useUnsaved } from './files';
 import {
   ASSOCIATIONS, AUTO, boxes, COUNT_TEXT, COUNT_WORDS, drafts, find, free, keyOf, type Count, nameFrom, nextAssociationId, nextCid, plural, removeBox, renameBox, resolveKey,
   type Box, type Drafts, type Kind,
@@ -44,15 +45,13 @@ function placesOn(place: Place, all: Box[], sheets: Sheets | undefined): { box: 
 
 /** The project's model as an ER diagram: tools on the left, a sheet in the middle, layers, packages, sheets and types on the right. */
 export function ModelDesigner({ path }: { path: string }) {
-  const [view, setView] = useState<ModelView | null>(null);
-  const [problem, setProblem] = useState<string | null>(null);
-  useEffect(() => { modelApi.load(path).then(setView).catch(e => setProblem((e as Error).message)); }, [path]);
+  const { view, latest, saved, problem } = useFollowedView(() => modelApi.load(path), [path]);
   if (problem && !view) return <Alert color="red">{problem}</Alert>;
   if (!view) return <Text c="dimmed">Loading the model…</Text>;
-  return <ReactFlowProvider><Designer key={view.version} path={path} view={view} onSaved={setView} /></ReactFlowProvider>;
+  return <ReactFlowProvider><Designer key={view.version} path={path} view={view} latest={latest} onSaved={saved} /></ReactFlowProvider>;
 }
 
-function Designer({ path, view, onSaved }: { path: string; view: ModelView; onSaved: (v: ModelView) => void }) {
+function Designer({ path, view, latest, onSaved }: { path: string; view: ModelView; latest: ModelView | null; onSaved: (v: ModelView) => void }) {
   const saved = useMemo(() => drafts(view), [view]);
   const [history, setHistory] = useState({ list: [saved], at: 0 });
   const current = history.list[history.at];
@@ -69,16 +68,16 @@ function Designer({ path, view, onSaved }: { path: string; view: ModelView; onSa
   const [dialog, setDialog] = useState<Dialog>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const outdated = useOutdated(view, latest, dirty, saving, onSaved);
   const [naming, setNaming] = useState<{ title: string; value: string; done: (name: string) => void } | null>(null);
   const editable = ownLayers.includes(place.layer);
 
+  useUnsaved(dirty);
   useEffect(() => {
-    const warn = (e: BeforeUnloadEvent) => { if (dirty) e.preventDefault(); };
     const escape = (e: KeyboardEvent) => { if (e.key === 'Escape') setTool('select'); };
-    window.addEventListener('beforeunload', warn);
     window.addEventListener('keydown', escape);
-    return () => { window.removeEventListener('beforeunload', warn); window.removeEventListener('keydown', escape); };
-  }, [dirty]);
+    return () => window.removeEventListener('keydown', escape);
+  }, []);
 
   /** Changes the drafts: a step undo goes back to. */
   const change = (step: (d: Drafts) => void) => {
@@ -327,6 +326,7 @@ function Designer({ path, view, onSaved }: { path: string; view: ModelView; onSa
             <Button size="xs" disabled={!dirty} loading={saving} onClick={() => void save()}>{dirty ? 'Save' : 'Saved'}</Button>
           </Group>
         </Group>
+        {outdated && latest && <OutdatedNotice onTake={() => onSaved(latest)} />}
         {problem && <Alert color="red" withCloseButton onClose={() => setProblem(null)} m="xs">{problem}</Alert>}
         <Canvas key={`${place.layer}/${place.pkg}/${place.sheet}`} nodes={nodes} edges={edges} onNodesChange={onNodesChange}
           tool={editable ? tool : 'select'} connecting={connecting}

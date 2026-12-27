@@ -1,0 +1,274 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Not model layer",
+  "type": "object",
+  "description": "One model layer as written in its YAML file. A layer sees everything from the layers it depends on and may add classes, add properties to lower classes and add associations (also to lower classes).",
+  "properties": {
+    "name": {
+      "type": "string"
+    },
+    "namespace": {
+      "type": "string"
+    },
+    "cidPrefix": {
+      "type": "integer",
+      "description": "Upper bits of every cid this layer declares, unique among all layers; required once the layer declares types. Pick a random one for a new layer so independently built layers do not collide."
+    },
+    "dependsOn": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "interfaces": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/InterfaceDefinition"
+      }
+    },
+    "classes": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/ClassDefinition"
+      }
+    },
+    "extensions": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/ExtensionDefinition"
+      }
+    },
+    "associations": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/AssociationDefinition"
+      }
+    }
+  },
+  "additionalProperties": false,
+  "definitions": {
+    "AssociationDefinition": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "integer",
+          "description": "Association id, unique within the declaring layer."
+        },
+        "source": {
+          "$ref": "#/definitions/AssociationEndDefinition"
+        },
+        "target": {
+          "$ref": "#/definitions/AssociationEndDefinition"
+        }
+      },
+      "additionalProperties": false
+    },
+    "AssociationEndDefinition": {
+      "type": "object",
+      "properties": {
+        "class": {
+          "type": "string"
+        },
+        "property": {
+          "type": "string",
+          "description": "Navigation property on this class; required on both ends."
+        },
+        "multiplicity": {
+          "type": "string",
+          "enum": [
+            "0..1",
+            "1",
+            "*"
+          ],
+          "description": "\u00220..1\u0022, \u00221\u0022 or \u0022*\u0022: how many of the other side this property holds."
+        }
+      },
+      "additionalProperties": false
+    },
+    "ClassDefinition": {
+      "type": "object",
+      "properties": {
+        "cid": {
+          "type": "integer",
+          "description": "Class id within the layer (1..65535); the full cid adds the layer\u0027s cidPrefix."
+        },
+        "name": {
+          "type": "string"
+        },
+        "namespace": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Defaults to the layer\u0027s namespace."
+        },
+        "base": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "mapping": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "\u0022TPT\u0022 (default) or \u0022TPH\u0022; only on root classes, derived classes use their root\u0027s mapping."
+        },
+        "table": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Table of the class; default: the last part of its namespace and its name (Not.Modules.Org.Person -\u003E OrgPerson)."
+        },
+        "interfaces": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "properties": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/PropertyDefinition"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "ExtensionDefinition": {
+      "type": "object",
+      "description": "Adds properties and interfaces to a class declared in a lower layer.",
+      "properties": {
+        "class": {
+          "type": "string"
+        },
+        "interfaces": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "properties": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/PropertyDefinition"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "InterfaceDefinition": {
+      "type": "object",
+      "description": "A set of properties any class can take on, also a class from a lower layer (via an extension).",
+      "properties": {
+        "cid": {
+          "type": "integer",
+          "description": "Shares the id space with classes, see Cid."
+        },
+        "name": {
+          "type": "string"
+        },
+        "namespace": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Defaults to the layer\u0027s namespace."
+        },
+        "external": {
+          "type": "boolean",
+          "description": "The interface exists in code (e.g. of the framework, as Not.Core.Model.IKnown): the generator does not write it, the classes only implement it; its properties here must match it."
+        },
+        "properties": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/PropertyDefinition"
+          }
+        },
+        "references": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/InterfaceReferenceDefinition"
+          },
+          "description": "References every implementing class gets; the target has no collection of them."
+        }
+      },
+      "additionalProperties": false
+    },
+    "InterfaceReferenceDefinition": {
+      "type": "object",
+      "description": "A reference of an interface, e.g. Tenant of ITenantObject.",
+      "properties": {
+        "id": {
+          "type": "integer",
+          "description": "Unique among the interface\u0027s references; with the layer and interface its stable identity."
+        },
+        "name": {
+          "type": "string"
+        },
+        "class": {
+          "type": "string",
+          "description": "The class it points to, as the interface\u0027s layer sees it."
+        },
+        "required": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "PropertyDefinition": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "integer",
+          "description": "Property id, unique per class within the declaring layer. Stays stable on rename."
+        },
+        "name": {
+          "type": "string"
+        },
+        "type": {
+          "type": "string",
+          "enum": [
+            "string",
+            "localizedString",
+            "bool",
+            "byte",
+            "char",
+            "short",
+            "int",
+            "long",
+            "float",
+            "double",
+            "decimal",
+            "dateTime",
+            "guid"
+          ]
+        },
+        "required": {
+          "type": "boolean"
+        },
+        "maxLength": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "precision": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "scale": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

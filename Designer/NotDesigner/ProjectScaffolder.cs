@@ -87,6 +87,7 @@ public static partial class ProjectScaffolder
             ["__CidPrefix__"] = Random.Shared.Next(1000, 32000).ToString(System.Globalization.CultureInfo.InvariantCulture),
             ["__Port__"] = Random.Shared.Next(5200, 5900).ToString(System.Globalization.CultureInfo.InvariantCulture),
             ["__Reference__"] = reference,
+            ["__Not__"] = framework,
             ["__NotFromSub__"] = rooted ? framework : "../" + framework,
             ["__NotFromClient__"] = rooted ? framework : "../../" + framework,
             ["__NotVersion__"] = version.ToString(),

@@ -36,12 +36,28 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
   return json as T;
 }
 
+/** A project opened before, as the start page lists it: its name and version, its path on hover. */
+export interface Recent { path: string; name: string; version: string | null; kind?: ProjectKind | null }
+
 export const api = {
   defaults: () => call<Defaults>('GET', '/defaults'),
+  /** The projects opened last, newest first: the user's, shared by every designer (also those running at the same time). */
+  recent: () => call<Recent[]>('GET', '/recent'),
+  remember: (project: Recent) => call<Recent[]>('POST', '/recent', project),
+  forget: (path: string) => call<Recent[]>('DELETE', `/recent?path=${encodeURIComponent(path)}`),
   versions: (git: string, experimental: boolean) =>
     call<FrameworkVersion[]>('GET', `/versions?git=${encodeURIComponent(git)}&experimental=${experimental}`),
   open: (path: string) => call<ProjectSummary>('GET', `/project?path=${encodeURIComponent(path)}`),
   create: (project: NewProject) => call<{ project: ProjectSummary; log: string[] }>('POST', '/project', project),
+  /**
+   * Hears of changes of the project's files (by an editor, an AI agent, git or another designer): onChange with the
+   * files changed. Gives the function that stops listening.
+   */
+  watch: (path: string, onChange: (files: string[]) => void) => {
+    const source = new EventSource(`/api/watch?path=${encodeURIComponent(path)}`);
+    source.addEventListener('changed', e => onChange((e as MessageEvent<string>).data.split('\n')));
+    return () => source.close();
+  },
 };
 
 /** A package source of a project; inProject: in its nuget.config (the designer changes only those). */

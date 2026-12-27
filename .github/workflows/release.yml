@@ -3,7 +3,7 @@
 # commit v<version>. The packages: the libraries NotFramework.<name>, the build package NotFramework.Build (the
 # generator and its targets), the framework's layers as a NotModule package (id: the id of not.notproject) and the
 # client as the npm package @<owner>/not-ui. A version released already is built and tested again, not published or
-# tagged again.
+# tagged again. Then the not tool (tool.yml) is published too, with its installer on the GitHub release of the tag.
 name: release
 on:
   push:
@@ -14,6 +14,8 @@ permissions:
 jobs:
   release:
     runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -75,3 +77,9 @@ jobs:
             git tag "$tag"
             git push origin "$tag"
           fi
+  # The not tool (designer, validate, MCP server) of the release: its package and its installer on the release of the tag.
+  tool:
+    needs: release
+    uses: ./.github/workflows/tool.yml
+    with:
+      version: ${{ needs.release.outputs.version }}

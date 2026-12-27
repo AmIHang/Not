@@ -348,6 +348,9 @@ public static class ModelDesign
 
     private static void Sheets(ResolvedProject project, ResolvedLayer layer, SheetsDefinition sheets, Dictionary<string, string> files)
     {
+        // No sheets yet, and none drawn (e.g. a change by an AI agent): no file for them.
+        if (layer.Files.Sheets.Count == 0 && sheets.Packages.Values.All(p => p.Sheets.Count == 0))
+            return;
         var file = layer.Files.Sheets.FirstOrDefault() ?? NewLayerFile(project, layer, "sheets", ".sheets.yaml", ["code"], files);
         var old = File.Exists(file) ? File.ReadAllText(file) : null;
         var header = old == null

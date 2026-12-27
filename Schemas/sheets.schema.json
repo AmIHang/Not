@@ -1,0 +1,57 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Not designer sheets",
+  "type": "object",
+  "description": "Where the designer draws a layer\u0027s classes: per package (namespace) its sheets, each with the classes on it and their places. A class belongs to one package but may be on several sheets, also on sheets of other packages and layers, to show its references. Only the designer reads and writes these files.",
+  "properties": {
+    "packages": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/definitions/SheetsPackage"
+      }
+    }
+  },
+  "additionalProperties": false,
+  "definitions": {
+    "SheetDefinition": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "classes": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/definitions/SheetPlace"
+          },
+          "description": "The classes on the sheet, by name: plain for those of the package, else full; the place of each."
+        }
+      },
+      "additionalProperties": false
+    },
+    "SheetPlace": {
+      "type": "object",
+      "properties": {
+        "x": {
+          "type": "integer"
+        },
+        "y": {
+          "type": "integer"
+        }
+      },
+      "additionalProperties": false
+    },
+    "SheetsPackage": {
+      "type": "object",
+      "properties": {
+        "sheets": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/SheetDefinition"
+          }
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

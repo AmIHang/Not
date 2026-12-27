@@ -1,0 +1,5 @@
+{
+  "servers": {
+    "not": { "type": "stdio", "command": "not", "args": ["mcp"] }
+  }
+}

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import {
   ActionIcon, Alert, Anchor, Badge, Button, Checkbox, Group, Modal, MultiSelect, NavLink, NumberInput, ScrollArea, Select, Stack, Table,
   TagsInput, Tabs, Text, TextInput, Title, Tooltip,
@@ -10,6 +10,7 @@ import { ui as uiApi, type UiEntity, type UiKind, type UiMember, type UiView, ty
 import { RulesEditor } from './RulesEditor';
 import { WorkflowsEditor } from './WorkflowsEditor';
 import { EventsEditor } from './EventsEditor';
+import { OutdatedNotice, useFollowedView, useOutdated, useUnsaved } from './files';
 import {
   ACCENTS, column, columnOf, CONTROLS, diffLines, unitValue, effective, get, isObject, overridesOf, resultOf, set, textOf, toYaml, unitsOf, withText,
 } from './uiState';
@@ -27,21 +28,19 @@ const ownOf = (view: UiView): Drafts => Object.fromEntries(view.entities.map(e =
 export function UiDesigner({ path, kind = 'ui', chosen: outerChosen, setChosen: outerSetChosen }: {
   path: string; kind?: UiKind; chosen?: string | null; setChosen?: (fullName: string) => void;
 }) {
-  const [view, setView] = useState<UiView | null>(null);
-  const [problem, setProblem] = useState<string | null>(null);
+  const { view, latest, saved: setView, problem } = useFollowedView(() => uiApi.load(path, kind), [path, kind]);
   // The chosen entity stays chosen when a save loads the UI again.
   const [ownChosen, setOwnChosen] = useState<string | null>(null);
   const chosen = outerSetChosen ? outerChosen ?? null : ownChosen;
   const setChosen = outerSetChosen ?? setOwnChosen;
-  useEffect(() => { uiApi.load(path, kind).then(setView).catch(e => setProblem((e as Error).message)); }, [path, kind]);
   if (problem && !view) return <Alert color="red">{problem}</Alert>;
   if (!view) return <Text c="dimmed">Loading…</Text>;
-  return <Editor key={view.version} path={path} view={view} onSaved={setView}
+  return <Editor key={view.version} path={path} view={view} latest={latest} onSaved={setView}
     chosen={chosen ?? view.entities.find(e => e.layer === view.layer)?.fullName ?? null} setChosen={setChosen} />;
 }
 
-function Editor({ path, view, onSaved, chosen, setChosen }: {
-  path: string; view: UiView; onSaved: (v: UiView) => void; chosen: string | null; setChosen: (fullName: string) => void;
+function Editor({ path, view, latest, onSaved, chosen, setChosen }: {
+  path: string; view: UiView; latest: UiView | null; onSaved: (v: UiView) => void; chosen: string | null; setChosen: (fullName: string) => void;
 }) {
   const saved = useMemo(() => ownOf(view), [view]);
   const [history, setHistory] = useState({ list: [saved], at: 0 });
@@ -50,13 +49,10 @@ function Editor({ path, view, onSaved, chosen, setChosen }: {
   const [problem, setProblem] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [diff, setDiff] = useState<string | null>(null);
+  const outdated = useOutdated(view, latest, changed.length > 0, saving, onSaved);
   const entity = view.entities.find(e => e.fullName === chosen);
 
-  useEffect(() => {
-    const warn = (e: BeforeUnloadEvent) => { if (changed.length) e.preventDefault(); };
-    window.addEventListener('beforeunload', warn);
-    return () => window.removeEventListener('beforeunload', warn);
-  }, [changed.length]);
+  useUnsaved(changed.length > 0);
 
   /** Changes what the file sets for an entity: a step undo goes back to. */
   const change = (fullName: string, step: (own: YamlObject) => void) => {
@@ -95,6 +91,7 @@ function Editor({ path, view, onSaved, chosen, setChosen }: {
             <Button size="xs" disabled={!changed.length} loading={saving} onClick={() => void save()}>{changed.length ? 'Save' : 'Saved'}</Button>
           </Group>
         </Group>
+        {outdated && latest && <OutdatedNotice onTake={() => onSaved(latest)} />}
         {problem && <Alert color="red" withCloseButton onClose={() => setProblem(null)} m="xs">{problem}</Alert>}
         <ScrollArea className="ui-content">
           {entity

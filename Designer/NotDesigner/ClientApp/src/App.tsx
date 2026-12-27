@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Accordion, ActionIcon, Alert, AppShell, Badge, Button, Card, Checkbox, Code, Group, Modal, SegmentedControl, Select, Stack, Table, Tabs, Text,
   TextInput, Title, Tooltip, UnstyledButton,
@@ -8,21 +8,13 @@ import { ModelDesigner } from './Model';
 import { UiDesigner } from './Ui';
 import { LogicDesigner } from './Logic';
 import { DatabasePanel } from './Database';
-import { api, modules, type Defaults, type FrameworkVersion, type ModuleFound, type ModuleSource, type ProjectKind, type ProjectSummary } from './api';
+import { FilesRevision, useLeave } from './files';
+import { api, modules, type Defaults, type FrameworkVersion, type ModuleFound, type ModuleSource, type ProjectSummary, type Recent } from './api';
 
 // ── Recent projects ───────────────────────────────────────────────────────────
 
-/** A project opened before, as the start page lists it: its name and version, its path on hover. */
-interface Recent { path: string; name: string; version: string | null; kind?: ProjectKind }
-
-const RECENT = 'not-designer.recent';
-const MAX_RECENT = 10;
-
-function loadRecent(): Recent[] {
-  const stored: unknown[] = JSON.parse(localStorage.getItem(RECENT) ?? '[]');
-  // Earlier designers kept only the paths.
-  return stored.map(r => typeof r === 'string' ? { path: r, name: folderOf(r), version: null } : r as Recent);
-}
+/** Where the browser kept the list before the designer kept it for the user (a browser keeps one per address, i.e. port). */
+const OLD_RECENT = 'not-designer.recent';
 
 /** The folder a project file is in (its project's folder), e.g. Shop for C:\projects\Shop\shop.notproject. */
 function folderOf(path: string) {
@@ -30,23 +22,98 @@ function folderOf(path: string) {
   return (parts.at(-1)?.endsWith('.notproject') ? parts.at(-2) : parts.at(-1)) ?? path;
 }
 
-function saveRecent(list: Recent[]) {
-  localStorage.setItem(RECENT, JSON.stringify(list.slice(0, MAX_RECENT)));
+/** The user's list; one this browser kept before goes into it once. */
+async function loadRecent(): Promise<Recent[]> {
+  const old = localStorage.getItem(OLD_RECENT);
+  if (old) {
+    localStorage.removeItem(OLD_RECENT);
+    try {
+      const stored: unknown[] = JSON.parse(old);
+      // Earlier designers kept only the paths. The oldest first, so the newest ends up first.
+      for (const r of stored.map(r => typeof r === 'string' ? { path: r, name: folderOf(r), version: null } : r as Recent).reverse())
+        await api.remember(r);
+    } catch {
+      // a broken list is dropped
+    }
+  }
+  return api.recent();
 }
+
+// ── The page's address ────────────────────────────────────────────────────────
+// It names the project shown (?project=C:\projects\Shop\shop.notproject), so every browser tab can show one of its own,
+// reloading keeps it, and a project opens in a new tab like any link.
+
+const PARAM = 'project';
+
+function projectInAddress() {
+  return new URL(location.href).searchParams.get(PARAM);
+}
+
+/** The address of a project's page; null: the start page. */
+function addressOf(path: string | null) {
+  const url = new URL(location.href);
+  url.search = '';
+  if (path) url.searchParams.set(PARAM, path);
+  return url.pathname + url.search;
+}
+
+/** A click that opens a link elsewhere (new tab or window) instead of here. */
+const elsewhere = (e: React.MouseEvent) => e.ctrlKey || e.metaKey || e.shiftKey || e.button !== 0;
 
 /** The designer: create a project or open one, then see its layers and classes. */
 export function App() {
   const [project, setProject] = useState<ProjectSummary | null>(null);
+  const [opening, setOpening] = useState<string | null>(projectInAddress);
+  const [revision, setRevision] = useState(0);
   const [log, setLog] = useState<string[]>([]);
   const [created, setCreated] = useState(false);
   const [defaults, setDefaults] = useState<Defaults | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   useEffect(() => { api.defaults().then(setDefaults).catch(e => setProblem((e as Error).message)); }, []);
   const show = (p: ProjectSummary, created: string[] = []) => {
-    saveRecent([{ path: p.path, name: p.name, version: p.version, kind: p.kind }, ...loadRecent().filter(r => r.path !== p.path)]);
+    void api.remember({ path: p.path, name: p.name, version: p.version, kind: p.kind }).catch(() => { /* the list is only a help */ });
+    if (projectInAddress() !== p.path) history.pushState(null, '', addressOf(p.path));
     setProject(p); setLog(created); setCreated(created.length > 0);
   };
   const changed = (p: ProjectSummary, done: string[]) => { setProject(p); setLog(done); setCreated(false); };
+  const leave = useLeave();
+  const close = () => leave(() => { history.pushState(null, '', addressOf(null)); setProject(null); });
+  const shown = useRef<string | null>(null);
+  shown.current = project?.path ?? null;
+
+  // The project the address names: when the page loads, and when the browser goes back or forth (from a project with
+  // unsaved changes only once the user agrees to drop them; else the address names the project again).
+  useEffect(() => {
+    const follow = () => {
+      const path = projectInAddress();
+      if (!path) { setProject(null); return; }
+      setOpening(path);
+      api.open(path).then(p => show(p))
+        .catch(e => { setProblem(`${folderOf(path)}: ${(e as Error).message}`); setProject(null); history.replaceState(null, '', addressOf(null)); })
+        .finally(() => setOpening(null));
+    };
+    follow();
+    const moved = () => {
+      const left = shown.current;
+      if (projectInAddress() === left) follow();
+      else leave(follow, () => history.pushState(null, '', addressOf(left)));
+    };
+    window.addEventListener('popstate', moved);
+    return () => window.removeEventListener('popstate', moved);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once: follow reads the address itself
+  }, []);
+
+  useEffect(() => { document.title = project ? `${project.name} · NotDesigner` : 'NotDesigner'; }, [project]);
+
+  // Changes of the project's files outside this page: the designers load them again, the overview too.
+  const path = project?.path;
+  useEffect(() => {
+    if (!path) return;
+    return api.watch(path, () => {
+      setRevision(r => r + 1);
+      api.open(path).then(p => setProject(current => current?.path === path ? p : current)).catch(() => { /* the designers say what is wrong */ });
+    });
+  }, [path]);
 
   return (
     <AppShell header={{ height: 56 }} padding="md">
@@ -56,11 +123,16 @@ export function App() {
             <Title order={4}>NotDesigner</Title>
             {defaults?.version && <Badge variant="light" color="gray" tt="none" title="Framework version">{defaults.version}</Badge>}
           </Group>
-          {project && <Button size="xs" variant="subtle" onClick={() => setProject(null)}>Projects</Button>}
+          {project && <Button size="xs" variant="subtle" component="a" href={addressOf(null)}
+            onClick={(e: React.MouseEvent) => { if (!elsewhere(e)) { e.preventDefault(); close(); } }}>Projects</Button>}
         </Group>
       </AppShell.Header>
       <AppShell.Main>
-        {project ? <ProjectView project={project} log={log} created={created} onChanged={changed} /> : <Start defaults={defaults} problem={problem} setProblem={setProblem} onOpen={show} />}
+        <FilesRevision.Provider value={revision}>
+          {project ? <ProjectView project={project} log={log} created={created} onChanged={changed} />
+            : opening ? <Text c="dimmed">Opening {folderOf(opening)}…</Text>
+            : <Start defaults={defaults} problem={problem} setProblem={setProblem} onOpen={show} />}
+        </FilesRevision.Provider>
       </AppShell.Main>
     </AppShell>
   );
@@ -68,16 +140,17 @@ export function App() {
 
 // ── Start page ────────────────────────────────────────────────────────────────
 
-/** New and Open at the top, the projects opened last below. */
+/** New and Open at the top, the projects opened last below (each a link: Ctrl+click opens it in a new tab). */
 function Start({ defaults, problem, setProblem, onOpen }: {
   defaults: Defaults | null; problem: string | null; setProblem: (problem: string | null) => void;
   onOpen: (p: ProjectSummary, log?: string[]) => void;
 }) {
   const [dialog, setDialog] = useState<'new' | 'open' | null>(null);
-  const [recent, setRecent] = useState(loadRecent);
+  const [recent, setRecent] = useState<Recent[] | null>(null);
+  useEffect(() => { loadRecent().then(setRecent).catch(e => { setRecent([]); setProblem((e as Error).message); }); }, [setProblem]);
 
   const open = (r: Recent) => api.open(r.path).then(onOpen).catch(e => setProblem(`${r.name}: ${(e as Error).message}`));
-  const forget = (r: Recent) => { const rest = recent.filter(x => x.path !== r.path); saveRecent(rest); setRecent(rest); };
+  const forget = (r: Recent) => api.forget(r.path).then(setRecent).catch(e => setProblem((e as Error).message));
 
   return (
     <Stack maw={720} mx="auto">
@@ -90,12 +163,13 @@ function Start({ defaults, problem, setProblem, onOpen }: {
       </Group>
       {problem && <Alert color="red" withCloseButton onClose={() => setProblem(null)}>{problem}</Alert>}
       <Card withBorder p={0}>
-        {recent.length === 0 ? (
+        {recent === null ? null : recent.length === 0 ? (
           <Text c="dimmed" size="sm" p="md">No projects yet: create a new one, or open one that is there.</Text>
         ) : recent.map(r => (
           <Group key={r.path} className="designer-recent" justify="space-between" wrap="nowrap" px="md" py="sm">
             <Tooltip label={r.path} openDelay={300} position="bottom-start">
-              <UnstyledButton onClick={() => void open(r)} style={{ flex: 1 }}>
+              <UnstyledButton component="a" href={addressOf(r.path)} style={{ flex: 1 }}
+                onClick={(e: React.MouseEvent) => { if (!elsewhere(e)) { e.preventDefault(); void open(r); } }}>
                 <Group gap="sm">
                   <Text fw={500}>{r.name}</Text>
                   {r.version && <Badge variant="light" size="sm">{r.version}</Badge>}
@@ -103,7 +177,7 @@ function Start({ defaults, problem, setProblem, onOpen }: {
                 </Group>
               </UnstyledButton>
             </Tooltip>
-            <ActionIcon variant="subtle" color="gray" title="Remove from the list" onClick={() => forget(r)}>✕</ActionIcon>
+            <ActionIcon variant="subtle" color="gray" title="Remove from the list" onClick={() => void forget(r)}>✕</ActionIcon>
           </Group>
         ))}
       </Card>
@@ -242,6 +316,7 @@ function ProjectView({ project, log, created, onChanged }: {
 }) {
   const [adding, setAdding] = useState(false);
   const [tab, setTab] = useState<string | null>('overview');
+  const leave = useLeave();
   return (
     <Stack gap="sm">
       <div>
@@ -252,7 +327,7 @@ function ProjectView({ project, log, created, onChanged }: {
         </Group>
         <Text c="dimmed" size="sm">{project.path}</Text>
       </div>
-      <Tabs value={tab} onChange={setTab} keepMounted={false}>
+      <Tabs value={tab} onChange={t => t !== tab && leave(() => setTab(t))} keepMounted={false}>
         <Tabs.List>
           <Tabs.Tab value="overview">Overview</Tabs.Tab>
           <Tabs.Tab value="model">Model</Tabs.Tab>

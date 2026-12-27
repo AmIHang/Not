@@ -135,3 +135,25 @@ dem Schema, zu dem die Skripte führen. Tabellen und Spalten erkennt er an ihren
 Assoziations-`id`), eine Umbenennung behält also ihre Daten. Änderungen, die Daten verlieren können, sind markiert.
 Eigenes SQL (Daten umziehen, Korrekturen) kommt in ein Skript dazu oder in ein eigenes. Im Development warnt die
 Anwendung beim Start, wenn das Modell Änderungen hat, für die es noch kein Skript gibt.
+
+## Das Werkzeug `not` (Designer, Prüfung, KI-Agenten)
+
+Der Designer ist ein .NET-Tool (`NotFramework.Tool`, Projekt `Designer/NotDesigner`). Der Workflow `tool` baut bei
+jedem Push auf `main` und jedem Pull Request das Artefakt `not-tool-<version>`, bei einem Release zusätzlich
+`not-tool-<version>.zip` am GitHub-Release. Entpacken, dann `install.cmd` (Windows) oder `bash install.sh` (macOS,
+Linux). Voraussetzung: .NET SDK 10 und git.
+
+```
+not designer [projekt]   # Designer im Browser (installierbar als App); jeder Aufruf eine eigene Instanz, ein Projekt pro Tab
+not validate [projekt]   # prüft das Projekt wie der Build
+not mcp                  # MCP-Server für KI-Agenten (Claude Code, Copilot, ...)
+not schemas [ordner]     # JSON-Schemas der Projektdateien (im Repo: Schemas/)
+```
+
+Mehrere Designer laufen nebeneinander: Der erste nimmt Port 5190, jeder weitere einen freien. Ein Designer zeigt
+mehrere Projekte gleichzeitig, eines pro Browser-Tab (das Projekt steht in der Adresse). Ändert ein Editor, ein
+KI-Agent oder git die Dateien, lädt der Designer sie neu. Hat er selbst ungespeicherte Änderungen, weist er darauf
+hin. Neue Projekte bringen `AGENTS.md`, die MCP-Konfiguration (`.mcp.json`, `.vscode/mcp.json`) und die
+Schema-Zuordnung für VS Code mit. Während der Entwicklung am Framework: `dotnet run --project Designer/NotDesigner`
+(Client vorher in `ClientApp` mit `npm install` und `npm run build`). Nach einer Änderung an den Definitionen in
+`Core/NotSchema` die Schemas neu schreiben: `dotnet run --project Designer/NotDesigner -- schemas`.
