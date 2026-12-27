@@ -53,6 +53,8 @@
       also those with a path (a submodule or folder while developing).
     -->
     <NotFromPackagesArgument Condition="'$(NotFromPackages)' == 'true'"> --from-packages</NotFromPackagesArgument>
+    <!-- An application's update scripts: SQL files in SchemaUpdates next to its project file, run at its start. -->
+    <NotSchemaUpdates Condition="'$(NotProject)' != ''">$([System.IO.Path]::GetDirectoryName('$(NotProjectFile)'))\SchemaUpdates</NotSchemaUpdates>
   </PropertyGroup>
 
   <!-- A project that gets this file from the package NotFramework.Build imports the packages file itself, for its first restore. -->
@@ -64,6 +66,8 @@
     <Compile Include="$(NotGeneratedFile)" />
     <!-- Shown in the IDE; the generator finds the files through the project file. -->
     <None Include="$(NotProject)" Condition="'$(NotProject)' != ''" />
+    <!-- The update scripts go into the model assembly (SchemaUpdates.ScriptsOf reads them there). -->
+    <EmbeddedResource Include="$(NotSchemaUpdates)\*.sql" LogicalName="Not.SchemaUpdates.%(Filename)%(Extension)" Condition="'$(NotSchemaUpdates)' != ''" />
   </ItemGroup>
 
   <Target Name="NotResolveGenerator">

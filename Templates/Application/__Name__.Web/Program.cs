@@ -1,4 +1,3 @@
-using Not.Core.Persistence;
 using Not.Modules.Security;
 using Not.Web;
 using __DbNamespace__;
@@ -24,9 +23,12 @@ builder.Services.AddNotSecurity(o =>
 });
 
 var app = builder.Build();
-// shortcut: creates the database once; there are no migrations yet.
-using (var scope = app.Services.CreateScope())
-    scope.ServiceProvider.GetRequiredService<DatabaseContext>().Database.EnsureCreated();
+// The designer runs the app with a command for the update scripts (what a next one would change, writing it): no start then.
+if (app.RunNotSchemaCommand(args, __Name__Ui.ProjectFile))
+    return;
+// The database runs the update scripts (SchemaUpdates, built into the model) it has not run yet; while developing the
+// app also warns about changes of the model no script covers yet.
+app.UpdateNotSchema(app.Environment.IsDevelopment() ? __Name__Ui.ProjectFile : null);
 
 app.UseRequestLocalization(o => o.AddSupportedUICultures("en", "de").SetDefaultCulture("en"));
 app.UseNotSecurity();

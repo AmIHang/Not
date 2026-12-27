@@ -38,8 +38,11 @@ builder.Services.AddNotSecurity(o =>
 builder.Services.AddKnownObjects(typeof(SampleKnown));
 
 var app = builder.Build();
-if (CreateDatabase(app.Services, database))
-    app.Lifetime.ApplicationStarted.Register(() => Seed(app.Services));   // after the known objects (the tenants) exist
+// The designer's commands for the update scripts; then the database runs those it has not run yet.
+if (app.RunNotSchemaCommand(args, ProductUi.ProjectFile))
+    return;
+app.UpdateNotSchema(ProductUi.ProjectFile);
+app.Lifetime.ApplicationStarted.Register(() => Seed(app.Services));   // after the known objects (the tenants) exist
 
 app.UseRequestLocalization(o => o.AddSupportedUICultures("en", "de").SetDefaultCulture("en"));
 app.UseNotSecurity();
@@ -49,30 +52,12 @@ app.MapNotUi();
 app.MapFallbackToFile("index.html");
 app.Run();
 
-/// <summary>
-/// Creates the database; true if it is new. There are no migrations: a database of an older model
-/// (its create script, kept in sample.db.schema, differs) is kept as sample.db.&lt;time&gt;.old and a new one is created.
-/// </summary>
-static bool CreateDatabase(IServiceProvider services, string database)
-{
-    using var scope = services.CreateScope();
-    var db = scope.ServiceProvider.GetRequiredService<DatabaseContext>();
-    var (schema, script) = (database + ".schema", db.Database.GenerateCreateScript());
-    if (File.Exists(database) && (!File.Exists(schema) || File.ReadAllText(schema) != script))
-    {
-        var old = $"{database}.{DateTime.Now:yyyyMMddHHmmss}.old";
-        foreach (var suffix in new[] { "", "-wal", "-shm" }.Where(s => File.Exists(database + s)))
-            File.Move(database + suffix, old + suffix);
-    }
-    var created = db.Database.EnsureCreated();
-    File.WriteAllText(schema, script);
-    return created;
-}
-
-/// <summary>A few objects for a new database.</summary>
+/// <summary>A few objects for a new database (one without regions).</summary>
 static void Seed(IServiceProvider services)
 {
     using var session = services.GetRequiredService<ISessionFactory>().Create();
+    if (session.Query<Region>().Any())
+        return;
     var north = session.Broker.Create<Region>();
     north.Name = "North";
     var south = session.Broker.Create<Region>();
