@@ -2,7 +2,10 @@ using System.Collections.Concurrent;
 using System.Linq.Expressions;
 using System.Reflection;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Hosting;
 using Not.Core.Model;
+using Not.Core.Service;
 
 namespace Not.Core.Persistence
 {
@@ -13,7 +16,9 @@ namespace Not.Core.Persistence
     /// <c>public static readonly Known&lt;Role&gt; Dispatcher = new("Sample.Dispatcher", r =&gt; r.Name = "Dispatcher");</c>
     /// <c>new Known&lt;RolePermission&gt;(s =&gt; new { Role = Dispatcher.Get(s), Permission = Manage.Get(s) });</c>
     /// A new object gets the key's values, then <c>create</c> fills in the rest; what users change later (e.g. a
-    /// role's name) stays. Declared in code, as static fields, and registered with AddKnownObjects.
+    /// role's name) stays; an object is never updated. Declared in code, as static fields, and registered by their
+    /// layer (NotLayerBuilder.Known) or with AddKnownObjects. Two of the same key are the same object: the one
+    /// registered first (the lower layer's) creates it, and either finds it.
     /// </summary>
     public class Known
     {
@@ -177,7 +182,7 @@ namespace Not.Core.Persistence
         {
             if (_all.Count == 0)
                 return;
-            using var session = sessions.Create();
+            using var session = sessions.CreateSystem();
             Known.EnsureAll(session, _all);
         }
     }
@@ -191,6 +196,7 @@ namespace Not.Core.Persistence
             if (registry == null)
                 services.AddSingleton(registry = new KnownObjects());
             registry.Add(known);
+            services.TryAddEnumerable(ServiceDescriptor.Singleton<IHostedService, NotStartup>());
             return services;
         }
 

@@ -5,7 +5,6 @@ using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Hosting;
 using Not.Core.Model;
 using Not.Core.Persistence;
 using ISession = Not.Core.Persistence.ISession;
@@ -32,7 +31,8 @@ public sealed record NotSecurityUser(string Username, string Password, params st
 
 /// <summary>
 /// The known objects of the framework's security: permissions it asks for and the system administrator role,
-/// which has every permission. The classes are those of the Security layer (Core/Modules/Security/security.yaml).
+/// which has every permission. The classes are those of the Security layer (Core/Modules/Security/security.yaml),
+/// which creates these objects (Core/Modules/Security/Logic/SecurityLayer.cs).
 /// </summary>
 public static class SecurityKnown
 {
@@ -50,15 +50,6 @@ public static class SecurityKnown
     /// <summary>The role with every permission.</summary>
     public const string SystemAdministrator = "Not.SystemAdministrator";
 
-    internal static Known[] All =>
-    [
-        Permission(Manage, "Manage users, roles and tenants"),
-        Permission(ReloadUi, "Reload the UI files"),
-        new(RoleClass, SystemAdministrator, (role, _) => Set(role, ("Name", "System administrator"), ("IsSystem", true), ("AllPermissions", true))),
-    ];
-
-    private static Known Permission(string shortName, string name) => new(PermissionClass, shortName, (p, _) => Set(p, ("Name", name)));
-
     internal static void Set(object item, params (string Property, object? Value)[] values)
     {
         foreach (var (property, value) in values)
@@ -72,7 +63,8 @@ public static partial class NotSecurityExtensions
 
     /// <summary>
     /// Requires users to sign in to the UI endpoints and gives sessions of a request the signed-in user
-    /// (<c>session.Auth</c>). The model must contain the Security layer. Call UseNotSecurity on the app.
+    /// (<c>session.Auth</c>). The model must contain the Security layer, whose roles and permissions come with the
+    /// layers (AddNotLayers); the configured users are created here. Call UseNotSecurity on the app.
     /// </summary>
     public static IServiceCollection AddNotSecurity(this IServiceCollection services, Action<NotSecurityOptions>? configure = null)
     {
@@ -90,7 +82,6 @@ public static partial class NotSecurityExtensions
             cookie.Events.OnRedirectToAccessDenied = c => { c.Response.StatusCode = 403; return Task.CompletedTask; };
         });
         AddProviders(auth, options);
-        services.AddKnownObjects(SecurityKnown.All);
         foreach (var user in options.Users)
             services.AddKnownObjects(UserKnowns(user));
         return services;
@@ -111,19 +102,6 @@ public static partial class NotSecurityExtensions
     internal static int? UserOidOf(ClaimsPrincipal user) => int.TryParse(user.FindFirstValue(ClaimTypes.NameIdentifier), out var oid) ? oid : null;
 
     internal static int? TenantOidOf(ClaimsPrincipal user) => int.TryParse(user.FindFirstValue(TenantClaim), out var oid) ? oid : null;
-}
-
-/// <summary>Creates the known objects that are missing when the server starts.</summary>
-internal sealed class KnownObjectsAtStartup(IServiceProvider services) : IHostedService
-{
-    public Task StartAsync(CancellationToken cancellationToken)
-    {
-        if (services.GetService<KnownObjects>() is { } known)
-            known.Ensure(services.GetRequiredService<ISessionFactory>());
-        return Task.CompletedTask;
-    }
-
-    public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 }
 
 /// <summary>Passwords as salted PBKDF2 hashes: "pbkdf2$iterations$salt$hash".</summary>

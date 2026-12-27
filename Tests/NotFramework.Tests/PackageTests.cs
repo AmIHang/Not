@@ -27,14 +27,16 @@ public sealed class PackageTests : IDisposable
     {
         Write($"{folder}/Lib/lib.yaml", "name: Lib\nnamespace: Lib\ncidPrefix: 30\nclasses: [{ cid: 1, name: Thing }]\n");
         Write($"{folder}/Lib/Logic/Thing.Logic.cs", "namespace Lib; public partial class Thing { }\n");
+        Write($"{folder}/Lib/lib.settings.yaml", "Mail:\n  Sender: lib@example.com\n  Retries: 2\n");
         return Write($"{folder}/lib.notproject",
-            $"id: {LibId}\nname: Lib\nkind: module\nversion: 1.2.3\nlayers: [{{ model: [Lib/lib.yaml], code: ['Lib/Logic/**/*.cs'] }}]\n");
+            $"id: {LibId}\nname: Lib\nkind: module\nversion: 1.2.3\nlayers: [{{ model: [Lib/lib.yaml], settings: [Lib/lib.settings.yaml], code: ['Lib/Logic/**/*.cs'] }}]\n");
     }
 
     private string App(string reference)
     {
         Write("app.yaml", "name: App\ndependsOn: [Lib]\n");
-        return Write("app.notproject", $"id: {AppId}\nname: App\nreferences: [{reference}]\nlayers: [{{ model: [app.yaml] }}]\n");
+        Write("app.settings.yaml", "Mail:\n  Sender: app@example.com\n");
+        return Write("app.notproject", $"id: {AppId}\nname: App\nreferences: [{reference}]\nlayers: [{{ model: [app.yaml], settings: [app.settings.yaml] }}]\n");
     }
 
     [Fact]
@@ -47,6 +49,9 @@ public sealed class PackageTests : IDisposable
 
         Assert.Equal(["Lib", "App"], project.Layers.Select(l => l.Name));
         Assert.Equal([Path.Combine(_dir.FullName, "packages", "lib", "1.2.3", "not", "Lib", "Logic", "Thing.Logic.cs")], project.ReferencedCodeFiles);
+        // The settings in layer order: the module's, then the application's over them.
+        var settings = LayerSettings.Merge(project.SettingsFiles);
+        Assert.Equal(("app@example.com", "2"), (settings["Mail:Sender"], settings["Mail:Retries"]));
         Assert.Contains("which is no restored package: restore the packages", Assert.Throws<ModelDefinitionException>(() => NotProjectLoader.Resolve(app)).Message);
     }
 
@@ -82,6 +87,7 @@ public sealed class PackageTests : IDisposable
         Assert.Equal($"{AppId}.0.4.0.nupkg", Path.GetFileName(file));
         using var zip = ZipFile.OpenRead(file);
         Assert.Contains(zip.Entries, e => e.FullName == "not/app.yaml");
+        Assert.Contains(zip.Entries, e => e.FullName == "not/app.settings.yaml");
         Assert.Contains(zip.Entries, e => e.FullName == $"buildTransitive/{AppId}.props");
         var nuspec = Read(zip, $"{AppId}.nuspec");
         Assert.Contains("<packageType name=\"NotModule\" version=\"1.0\" />", nuspec);
@@ -89,6 +95,7 @@ public sealed class PackageTests : IDisposable
         Assert.Contains("<title>App</title>", nuspec);
         var packaged = NotProjectLoader.Parse(Read(zip, "not/app.notproject"));
         Assert.Equal((LibId, "1.2.1", null), (packaged.References[0].Id.ToString(), packaged.References[0].Version, packaged.References[0].Path));
+        Assert.Equal(["app.settings.yaml"], packaged.Layers[0].Settings);
         Assert.Contains("not\\app.notproject", Read(zip, $"buildTransitive/{AppId}.props"));
     }
 

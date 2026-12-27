@@ -17,7 +17,7 @@ public sealed record ProjectSummary(string Name, string Kind, string? Version, s
         return new ProjectSummary(project.Definition.Name, project.Definition.Kind!, project.Definition.Version, project.Path, project.Top,
             [.. project.Definition.References.Select(r => new ReferenceSummary(r.Id, r.Name, r.Version, r.Path, r.Git, r.Branch))],
             [.. project.Layers.Select(l => new LayerSummary(l.Name, l.Definitions.Select(d => d.Namespace).FirstOrDefault(n => n != "") ?? "", l.Own,
-                [.. l.Files.Model.Concat(l.Files.Ui).Concat(l.Files.Workflows).Concat(l.Files.Rules).Concat(l.Files.Events).Select(Relative)],
+                [.. l.Files.Model.Concat(l.Files.Ui).Concat(l.Files.Workflows).Concat(l.Files.Rules).Concat(l.Files.Events).Concat(l.Files.Settings).Select(Relative)],
                 [.. l.Definitions.SelectMany(d => d.DependsOn).Distinct()],
                 [.. model.Classes.Where(c => c.Layer == l.Name).Select(c => new ClassSummary(c.Name, c.FullName, c.Base, c.Properties.Count, c.Interfaces))],
                 [.. model.Classes.SelectMany(c => c.Properties.Where(p => p.Layer == l.Name && p.Interface == null && c.Layer != l.Name).Select(_ => c.FullName)).Distinct()]))]);

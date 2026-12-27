@@ -10,3 +10,4 @@ layers:
   - model: [Core/Modules/Security/security.yaml]
     ui: [Core/Modules/Security/security.ui.yaml]
     rules: [Core/Modules/Security/security.rules.yaml]
+    code: [Core/Modules/Security/Logic/*.cs]

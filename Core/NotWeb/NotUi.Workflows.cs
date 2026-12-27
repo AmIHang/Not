@@ -7,6 +7,7 @@ using Microsoft.EntityFrameworkCore;
 using Not.Core.Model;
 using Not.Core.Model.Localization;
 using Not.Core.Persistence;
+using Not.Core.Service;
 using Not.Schema;
 using Compiled = System.Func<object?, Not.Core.Persistence.ISession?, object?[], object?>;
 
@@ -23,7 +24,7 @@ public static partial class NotUi
             name => model.FindClass(name)?.Type, ui.WorkflowSteps);
 
     /// <summary>Prepares every workflow, which compiles and checks it (see <see cref="UiWorkflows.Program"/>).</summary>
-    private static void CheckWorkflows(UiDefinition definition, ModelAccess model, UiWorkflowSteps steps)
+    private static void CheckWorkflows(UiDefinition definition, ModelAccess model, WorkflowSteps steps)
     {
         foreach (var owner in definition.AllEntities())
         {

@@ -157,3 +157,57 @@ hin. Neue Projekte bringen `AGENTS.md`, die MCP-Konfiguration (`.mcp.json`, `.vs
 Schema-Zuordnung für VS Code mit. Während der Entwicklung am Framework: `dotnet run --project Designer/NotDesigner`
 (Client vorher in `ClientApp` mit `npm install` und `npm run build`). Nach einer Änderung an den Definitionen in
 `Core/NotSchema` die Schemas neu schreiben: `dotnet run --project Designer/NotDesigner -- schemas`.
+
+## Was ein Layer mitbringt: Module Services
+
+Jeder Layer registriert in seinem Code, was er mitbringt: Module Services, Known Objects, Lookup-Filter und
+Workflow-Steps. Der Generator legt dafür pro Layer die Klasse `<Layer>Layer` im Namespace des Layers an; der Layer
+implementiert ihre partielle Methode `Register` (die Templates legen sie unter `Logic/` an):
+
+```csharp
+static partial class ShopLayer
+{
+    static partial void Register(NotLayerBuilder layer) => layer
+        .Known(typeof(ShopKnown))
+        .Service<IMailService, SmtpMailService>()
+        .LookupFilter<Customer>("Active", q => q.Where(c => c.IsActive))
+        .WorkflowStep("countOrders", c => c.Session.Query<Order>().Count());
+}
+```
+
+Der Host nimmt alles mit einer Zeile, ohne die Module einzeln zu kennen: `builder.Services.AddNotLayers<ShopLayers>()`
+(die Klasse erzeugt der Generator für den obersten Layer). Jede Anwendung hat damit alles aus den Layern darunter, so
+wie diese es festlegen:
+
+- Ein Service ist an seinem Typ zu erkennen. Registriert ein höherer Layer denselben Service noch einmal (die Klasse,
+  eine Ableitung davon über beliebig viele Ebenen oder eine andere Implementierung der Schnittstelle, unter der er
+  zuerst registriert wurde), ruft der Start `Merge(lower)` des höheren Services auf. Dessen Antwort entscheidet:
+  `Replace` (der höhere tritt an die Stelle des unteren, auch in der Startreihenfolge; der Default), `Merge` (der
+  höhere hat seinen Inhalt in den unteren gegeben, der bleibt) oder `Parallel` (beide laufen; nach dem Typ gefragt
+  kommt der höhere, `GetServices` gibt beide). Derselbe Service zweimal im selben Layer ist ein Fehler.
+- Ein Lookup-Filter oder Workflow-Step mit demselben Namen in einem höheren Layer tritt an die Stelle des unteren.
+- Known Objects werden nur angelegt, wenn sie fehlen, und nie geändert. Zwei mit demselben Schlüssel sind dasselbe
+  Objekt: Der untere Layer legt es an, beide finden es.
+
+Ein Module Service erbt von `ModuleService`, mit Einstellungen von `ModuleService<TSettings>`. Er ist einmal pro
+Anwendung da und wird wie jeder Service geholt (`session.GetService<IMailService>()` oder im Konstruktor). Beim Start
+laufen erst die Update-Skripte, dann werden die fehlenden Known Objects angelegt, dann starten die Services in
+Layer-Reihenfolge (`StartAsync`, mit einer System-Session); beim Beenden stoppen sie in umgekehrter Reihenfolge. Das
+alles ist fertig, bevor der Server Anfragen annimmt. Für eigene Arbeit eines Services gibt
+`ISessionFactory.CreateSystem()` eine Session mit allen Rechten, auch mitten in einem Request.
+
+Die Einstellungen eines Services setzen sich in dieser Reihenfolge zusammen, das Spätere gewinnt:
+
+1. die Defaults der Settings-Klasse,
+2. die `settings:`-Dateien der Layer, in Layer-Reihenfolge, Wert für Wert (eine Liste als Ganzes):
+   ```yaml
+   Shop.Mail.IMailService:
+     Sender: no-reply@example.com
+   ```
+3. die Konfiguration des Hosts unter `Not:Services:<voller Name>` (appsettings, Umgebungsvariablen, User Secrets),
+   für alles, was davon abhängt, wo die Anwendung läuft.
+
+Die Einstellungen stehen unter dem vollen Namen (mit Namespace) des Typs, unter dem der Service zuerst registriert
+wurde; das gilt für alle Layer, die den Service noch einmal registrieren.
+
+Eine Einstellung, die zu keinem Service oder zu keiner Property passt, stoppt den Start.

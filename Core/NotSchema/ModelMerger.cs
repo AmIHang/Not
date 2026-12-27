@@ -110,6 +110,7 @@ public static class ModelMerger
         return new MergedModel
         {
             Layers = order.Select(l => l.Name).ToList(),
+            LayerNamespaces = order.ToDictionary(l => l.Name, l => l.Namespace),
             Namespace = order[^1].Namespace,
             Interfaces = interfaces.Values.ToList(),
             Classes = classList,

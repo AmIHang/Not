@@ -9,3 +9,4 @@ references:
 layers:
   - model: [__Name__.Model/__name__.yaml]
     ui: [__Name__.Model/__name__.ui.yaml]
+    code: [__Name__.Model/Logic/**/*.cs]

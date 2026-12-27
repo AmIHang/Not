@@ -18,6 +18,7 @@
         <NotWorkflow Include="product.workflows.yaml" />           workflow files in load order, after the UI files
         <NotRules Include="product.rules.yaml" />                  rule files in load order, after the workflow files
         <NotEvents Include="product.events.yaml" />                event files in load order, after the rule files
+        <NotSettings Include="product.settings.yaml" />            settings of module services, in layer order
       </ItemGroup>
 
     and then:
@@ -99,7 +100,7 @@
 
   <Target Name="NotGenerateModel" BeforeTargets="CoreCompile" DependsOnTargets="ResolveProjectReferences;NotResolveGenerator"
           Condition="'$(NotProject)' == ''"
-          Inputs="@(NotLayer);@(NotUi);@(NotWorkflow);@(NotRules);@(NotEvents);$(NotGeneratorPath)" Outputs="$(NotGeneratedFile)">
-    <Exec Command="dotnet &quot;$(NotGeneratorPath)&quot; $(NotTopLayer) &quot;$(NotGeneratedFile)&quot; @(NotLayer->'&quot;%(FullPath)&quot;', ' ') --ui @(NotUi->'&quot;%(FullPath)&quot;', ' ') --workflows @(NotWorkflow->'&quot;%(FullPath)&quot;', ' ') --rules @(NotRules->'&quot;%(FullPath)&quot;', ' ') --events @(NotEvents->'&quot;%(FullPath)&quot;', ' ')" />
+          Inputs="@(NotLayer);@(NotUi);@(NotWorkflow);@(NotRules);@(NotEvents);@(NotSettings);$(NotGeneratorPath)" Outputs="$(NotGeneratedFile)">
+    <Exec Command="dotnet &quot;$(NotGeneratorPath)&quot; $(NotTopLayer) &quot;$(NotGeneratedFile)&quot; @(NotLayer->'&quot;%(FullPath)&quot;', ' ') --ui @(NotUi->'&quot;%(FullPath)&quot;', ' ') --workflows @(NotWorkflow->'&quot;%(FullPath)&quot;', ' ') --rules @(NotRules->'&quot;%(FullPath)&quot;', ' ') --events @(NotEvents->'&quot;%(FullPath)&quot;', ' ') --settings @(NotSettings->'&quot;%(FullPath)&quot;', ' ')" />
   </Target>
 </Project>

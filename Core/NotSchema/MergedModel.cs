@@ -4,6 +4,8 @@ namespace Not.Schema;
 public class MergedModel
 {
     public required IReadOnlyList<string> Layers { get; init; }
+    /// <summary>Namespace of each layer, by name (the generated &lt;Layer&gt;Layer class is in it).</summary>
+    public required IReadOnlyDictionary<string, string> LayerNamespaces { get; init; }
     /// <summary>Namespace of the top layer.</summary>
     public required string Namespace { get; init; }
     public required IReadOnlyList<ModelInterface> Interfaces { get; init; }

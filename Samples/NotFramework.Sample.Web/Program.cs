@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using Not.Core.EF;
 using Not.Core.Persistence;
+using Not.Core.Service;
 using Not.Sqlite;
 using Not.Web;
 using Sample.Base;
@@ -11,14 +12,14 @@ using Sample.Product;
 var builder = WebApplication.CreateBuilder(args);
 var database = Path.Combine(builder.Environment.ContentRootPath, "sample.db");
 builder.Services.AddNotSQLite<ProductModel>($"Data Source={database}");
+// What the layers bring along: module services, known objects, lookup filters and workflow steps.
+builder.Services.AddNotLayers<ProductLayers>();
 
 // --ui-files: serve the UI from the YAML files, so POST /ui/reload shows changes without a restart.
 var ui = args.Contains("--ui-files")
     ? UiSource.FromProject(Path.Combine(builder.Environment.ContentRootPath, "..", "..", "Tests", "NotFramework.Sample.Model", "sample.notproject"))
     : UiSource.FromJson(ProductUi.Json);
-builder.Services.AddNotUi(ui)
-    .AddLookupFilter<Station>("WithRegion", stations => stations.Where(s => s.Region != null))
-    .AddWorkflowStep("countContacts", c => c.Session.Query<Contact>().Count());
+builder.Services.AddNotUi(ui);
 
 // Signing in with a password, for development: admin may do everything, anna dispatches (SampleKnown).
 // Sign-in providers come from the configuration (secrets e.g. with dotnet user-secrets), each with the callback
@@ -35,7 +36,6 @@ builder.Services.AddNotSecurity(o =>
     o.Users.Add(new NotSecurityUser("admin", "admin", SecurityKnown.SystemAdministrator));
     o.Users.Add(new NotSecurityUser("anna", "anna", SampleKnown.Dispatcher.ShortName!));
 });
-builder.Services.AddKnownObjects(typeof(SampleKnown));
 
 var app = builder.Build();
 // The designer's commands for the update scripts; then the database runs those it has not run yet.

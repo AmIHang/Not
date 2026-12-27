@@ -1,3 +1,4 @@
+using Not.Core.Service;
 using Not.Modules.Security;
 using Not.Web;
 using __DbNamespace__;
@@ -6,6 +7,9 @@ using __Namespace__;
 // The __Name__ application: the UI endpoints under /ui and the client (built into wwwroot) at /.
 var builder = WebApplication.CreateBuilder(args);
 builder.Services.__DbSetup__;
+// What the layers bring along (this project's and those it builds on): module services, known objects, lookup
+// filters and workflow steps.
+builder.Services.AddNotLayers<__Name__Layers>();
 // While developing, the UI comes from its files and is read again when they change (e.g. when the designer saves);
 // a release uses the UI compiled into the model.
 builder.Services.AddNotUi(builder.Environment.IsDevelopment()

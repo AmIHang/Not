@@ -10,7 +10,7 @@ namespace Not.Generator;
 /// <summary>
 /// Writes a Not project as a NuGet package of type NotModule, so other projects can build on it from a package
 /// source. Its id is the project's id, its title the project's name. It holds, under not/, the project's own layer files
-/// (model, UI, workflows, rules, events, code) and a project file that refers to the projects it builds on by id and
+/// (model, UI, workflows, rules, events, settings, code) and a project file that refers to the projects it builds on by id and
 /// version only; buildTransitive/&lt;id&gt;.props hands that file to the build of every project that uses the package
 /// (a NotModule item). The projects it builds on become package dependencies: [1.2.3, 1.3.0) for one that needs 1.2.3,
 /// so NuGet takes a later fix but never another feature version.
@@ -55,7 +55,7 @@ public static class NotPackager
             packaged.Layers.Add(new NotProjectLayer
             {
                 Model = [.. layer.Files.Model.Select(Add)], Ui = [.. layer.Files.Ui.Select(Add)], Workflows = [.. layer.Files.Workflows.Select(Add)],
-                Rules = [.. layer.Files.Rules.Select(Add)], Events = [.. layer.Files.Events.Select(Add)], Sheets = [.. layer.Files.Sheets.Select(Add)], Code = [.. layer.Files.Code.Select(Add)],
+                Rules = [.. layer.Files.Rules.Select(Add)], Events = [.. layer.Files.Events.Select(Add)], Settings = [.. layer.Files.Settings.Select(Add)], Sheets = [.. layer.Files.Sheets.Select(Add)], Code = [.. layer.Files.Code.Select(Add)],
             });
 
         var dependencies = new List<PackageDependency>();

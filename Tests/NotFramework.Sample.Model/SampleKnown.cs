@@ -4,7 +4,7 @@ using Not.Modules.Security;
 namespace Sample.Product;
 
 /// <summary>
-/// Known objects of the sample: the server creates them when it starts if they are missing (AddKnownObjects).
+/// Known objects of the sample: the server creates them when it starts if they are missing (registered by ProductLayer).
 /// A permission the UI asks for, a dispatcher role that has it, and two tenants.
 /// </summary>
 public static class SampleKnown

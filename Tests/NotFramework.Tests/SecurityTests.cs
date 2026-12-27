@@ -12,6 +12,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Not.Core.EF;
 using Not.Core.Persistence;
+using Not.Core.Service;
 using Not.Modules.Security;
 using Not.Sqlite.Persistence;
 using Not.Web;
@@ -40,11 +41,9 @@ public sealed class SecurityTests : IAsyncLifetime
             o.Providers["test"] = new() { Type = "scheme", Title = "Test", CreateUsers = true };
             o.Providers["closed"] = new() { Type = "scheme", Title = "Closed" };
         });
-        builder.Services.AddKnownObjects(typeof(SampleKnown));
+        builder.Services.AddNotLayers<ProductLayers>();   // the roles and permissions of Security, the sample's known objects
         builder.Services.AddAuthentication().AddScheme<AuthenticationSchemeOptions, FakeProvider>("test", null).AddScheme<AuthenticationSchemeOptions, FakeProvider>("closed", null);
-        builder.Services.AddNotUi(UiSource.FromJson(ProductUi.Json))
-            .AddLookupFilter<Station>("WithRegion", stations => stations.Where(s => s.Region != null))
-            .AddWorkflowStep("countContacts", c => c.Session.Query<Sample.Base.Contact>().Count());
+        builder.Services.AddNotUi(UiSource.FromJson(ProductUi.Json));
         _app = builder.Build();
         using (var scope = _app.Services.CreateScope())
             scope.ServiceProvider.GetRequiredService<DatabaseContext>().Database.EnsureCreated();

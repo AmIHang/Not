@@ -24,13 +24,17 @@ namespace Not.Core.Persistence
 
         private IAuthorization? _auth;
 
-        /// <summary>From the registered IAuthorizationSource (e.g. the signed-in user of the request), else the system.</summary>
+        /// <summary>
+        /// As the session was created with (a system session), else from the registered IAuthorizationSource (e.g. the
+        /// signed-in user of the request), else the system.
+        /// </summary>
         public IAuthorization Auth
             => _auth ??= _scope.ServiceProvider.GetService<IAuthorizationSource>()?.For(this) ?? Authorization.System;
 
-        internal Session(IServiceScope scope)
+        internal Session(IServiceScope scope, IAuthorization? auth = null)
         {
             _scope = scope;
+            _auth = auth;
             _dbc = _scope.ServiceProvider.GetRequiredService<DatabaseContext>();
             _broker = new EntityBroker(_dbc);
             _dbc.TenantSource = () => Auth.TenantOid;

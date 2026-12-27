@@ -5,7 +5,7 @@ if (args.Length < 3)
 {
     Console.Error.WriteLine("usage: NotGenerator --project <.notproject file> <output .cs file> [--modules <file>] [--code <file>] [--packages <.props file>] [--from-packages]");
     Console.Error.WriteLine("       NotGenerator --pack <.notproject file> <output folder> [--modules <file>] [--from-packages]");
-    Console.Error.WriteLine("       NotGenerator <top layer> <output .cs file> <layer .yaml file>... [--ui <ui .yaml file>...] [--workflows <workflow .yaml file>...] [--rules <rule .yaml file>...] [--events <event .yaml file>...]");
+    Console.Error.WriteLine("       NotGenerator <top layer> <output .cs file> <layer .yaml file>... [--ui <ui .yaml file>...] [--workflows <workflow .yaml file>...] [--rules <rule .yaml file>...] [--events <event .yaml file>...] [--settings <settings .yaml file>...]");
     Console.Error.WriteLine("--modules: a file with the project files of the restored packages, one per line (NotModule items).");
     Console.Error.WriteLine("--code: where to write the C# files of the layers of other projects, one per line, for the build to compile.");
     Console.Error.WriteLine("--packages: the .props file with the package references the project file names; written anew when it is not up to date.");
@@ -35,6 +35,7 @@ try
     }
 
     MergedModel model;
+    IReadOnlyDictionary<string, string?> settings;
     string target;
     string? projectFile = null;
     if (args[0] == "--project")
@@ -50,6 +51,7 @@ try
         if (Option("--code") is { } code)
             Write(code, string.Join('\n', project.ReferencedCodeFiles));
         model = project.Merge();
+        settings = LayerSettings.Merge(project.SettingsFiles);
         target = args[2];
         projectFile = Path.GetFullPath(args[1]);
     }
@@ -61,9 +63,10 @@ try
         var ui = After("--ui").Select(LayerLoader.LoadUi).Concat(After("--workflows").Select(LayerLoader.LoadWorkflows))
             .Concat(After("--rules").Select(LayerLoader.LoadRules)).Concat(After("--events").Select(LayerLoader.LoadEvents));
         model = ModelMerger.Merge(layers.Select(LayerLoader.Load), args[0], ui);
+        settings = LayerSettings.Merge(After("--settings"));
         target = args[1];
     }
-    Write(target, CSharpGenerator.Generate(model, projectFile, modules));
+    Write(target, CSharpGenerator.Generate(model, projectFile, modules, settings));
     return 0;
 }
 catch (Exception e) when (e is ModelDefinitionException or YamlDotNet.Core.YamlException or IOException)

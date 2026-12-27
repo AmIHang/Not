@@ -18,8 +18,10 @@ public static class CSharpGenerator
     /// <summary>
     /// The model's code. With <paramref name="projectFile"/> its UI class also names the project file and the module
     /// packages' project files it came from, so a host can read the UI from them again while developing.
+    /// <paramref name="settings"/>: the layers' merged settings (LayerSettings), for the class of the layers.
     /// </summary>
-    public static string Generate(MergedModel model, string? projectFile = null, IReadOnlyList<string>? modules = null)
+    public static string Generate(MergedModel model, string? projectFile = null, IReadOnlyList<string>? modules = null,
+        IReadOnlyDictionary<string, string?>? settings = null)
     {
         var classes = model.Classes.ToDictionary(c => c.FullName);
         var members = classes.Keys.ToDictionary(k => k, _ => new ClassMembers());
@@ -87,12 +89,57 @@ public static class CSharpGenerator
             sb.Append("        /// <summary>The project files of the module packages the build used.</summary>\n");
             sb.Append($"        public static readonly string[] Modules = [{string.Join(", ", (modules ?? []).Select(Verbatim))}];\n");
         }
-        sb.Append("    }\n}\n");
+        sb.Append("    }\n");
+        AppendLayers(sb, model, settings ?? new Dictionary<string, string?>());
+        sb.Append("}\n");
+
+        foreach (var layer in model.Layers)
+            AppendLayer(sb, layer, model.LayerNamespaces[layer]);
 
         return sb.ToString();
     }
 
     public static string UiName(string topLayer) => topLayer + "Ui";
+
+    /// <summary>The class a host registers the layers with (AddNotLayers): for the top layer Product, ProductLayers.</summary>
+    public static string LayersName(string topLayer) => topLayer + "Layers";
+
+    /// <summary>The class of a layer that registers what it brings along, in its code: for the layer Base, BaseLayer.</summary>
+    public static string LayerName(string layer) => layer + "Layer";
+
+    private const string Builder = "global::Not.Core.Service.NotLayerBuilder";
+
+    private static void AppendLayers(StringBuilder sb, MergedModel model, IReadOnlyDictionary<string, string?> settings)
+    {
+        static string Literal(string? s) => s == null ? "null" : $"@\"{s.Replace("\"", "\"\"")}\"";
+        string Layer(string name) => model.LayerNamespaces[name] is "" ? LayerName(name) : $"global::{model.LayerNamespaces[name]}.{LayerName(name)}";
+        sb.Append("\n    /// <summary>The layers of the model, the lowest first: services.AddNotLayers&lt;" + LayersName(model.Layers[^1]) + "&gt;().</summary>\n");
+        sb.Append($"    public sealed class {LayersName(model.Layers[^1])} : global::Not.Core.Service.INotLayers\n    {{\n");
+        sb.Append($"        private {LayersName(model.Layers[^1])}() {{ }}\n\n");
+        sb.Append($"        public static void Register({Builder} layers)\n        {{\n");
+        foreach (var layer in model.Layers)
+            sb.Append($"            {Layer(layer)}.RegisterLayer(layers);\n");
+        sb.Append("        }\n\n");
+        sb.Append("        public static global::System.Collections.Generic.IReadOnlyDictionary<string, string?> Settings { get; } =\n");
+        sb.Append("            new global::System.Collections.Generic.Dictionary<string, string?>(global::System.StringComparer.OrdinalIgnoreCase)\n            {\n");
+        foreach (var (key, value) in settings)
+            sb.Append($"                [{Literal(key)}] = {Literal(value)},\n");
+        sb.Append("            };\n    }\n");
+    }
+
+    private static void AppendLayer(StringBuilder sb, string layer, string ns)
+    {
+        var indent = ns == "" ? "" : "    ";
+        if (ns != "")
+            sb.Append($"\nnamespace {ns}\n{{\n");
+        sb.Append($"{indent}/// <summary>\n{indent}/// The layer {layer}: what it brings along (module services, known objects, lookup filters, workflow steps) it registers\n");
+        sb.Append($"{indent}/// in its code, in <c>static partial void Register(NotLayerBuilder layer)</c> of this class.\n{indent}/// </summary>\n");
+        sb.Append($"{indent}public static partial class {LayerName(layer)}\n{indent}{{\n");
+        sb.Append($"{indent}    static partial void Register({Builder} layer);\n\n");
+        sb.Append($"{indent}    internal static void RegisterLayer({Builder} layers) => Register(layers.Begin(\"{layer}\"));\n{indent}}}\n");
+        if (ns != "")
+            sb.Append("}\n");
+    }
 
     private sealed class ClassMembers
     {

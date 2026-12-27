@@ -11,6 +11,7 @@ using Not.Core.Model;
 using Not.Core.Model.Localization;
 using Not.Core.Model.Metadata.Property;
 using Not.Core.Persistence;
+using Not.Core.Service;
 using Not.Schema;
 using MetaProperty = Not.Core.Model.Metadata.Property.PropertyInfo;
 
@@ -42,13 +43,13 @@ public static partial class NotUi
     /// <summary>
     /// Registers the UI to serve and the <see cref="UiRepository"/> for C# code, e.g.
     /// <c>AddNotUi(UiSource.FromJson(ProductUi.Json))</c> or <c>AddNotUi(UiSource.FromFiles(...))</c> for reloading.
+    /// The lookup filters and workflow steps the UI names come from the layers (AddNotLayers), before or after this.
     /// </summary>
     public static NotUiBuilder AddNotUi(this IServiceCollection services, UiSource source)
     {
-        var (filters, steps) = (new UiLookupFilters(), new UiWorkflowSteps());
-        services.AddSingleton(source).AddSingleton(filters).AddSingleton(steps).AddSingleton<UiWorkflowRuns>().AddSingleton<UiRepository>()
+        var (filters, steps) = (services.Instance<LookupFilters>(), services.Instance<WorkflowSteps>());
+        services.AddSingleton(source).AddSingleton<UiWorkflowRuns>().AddSingleton<UiRepository>()
             .AddSingleton<ICommitInterceptor, UiEvents>().AddSingleton<ICommitInterceptor, UiRules>();   // events first, then rules check the result
-        services.AddHostedService<KnownObjectsAtStartup>();
         if (source.Watched)
             services.AddHostedService<UiWatcher>();
         return new NotUiBuilder(services, filters, steps);
@@ -132,7 +133,7 @@ public static partial class NotUi
         CheckWorkflows(ui, model, repository.WorkflowSteps);
     }
 
-    private static void CheckModelEntity(UiEntityDefinition view, Type type, ModelAccess model, UiLookupFilters filters,
+    private static void CheckModelEntity(UiEntityDefinition view, Type type, ModelAccess model, LookupFilters filters,
         Func<Type, IReadOnlyDictionary<string, UiCustomFeature>?> customFeaturesOf, string where)
     {
         var properties = model.PropertiesOf(type).ToDictionary(p => p.PropertyName);
@@ -159,18 +160,18 @@ public static partial class NotUi
             if (feature.Lookup is not { } lookup || ModelAccess.ReferenceTarget(properties[name]) is not { } target)
                 continue;
             if (lookup.Filter != null && filters.Find(target, lookup.Filter) == null)
-                throw new ModelDefinitionException($"{where}, feature '{name}': no lookup filter '{lookup.Filter}' is registered (AddLookupFilter).");
+                throw new ModelDefinitionException($"{where}, feature '{name}': no lookup filter '{lookup.Filter}' is registered (a layer's LookupFilter, or AddLookupFilter).");
             foreach (var f in LookupFeatures(lookup).Where(f => customFeaturesOf(target)?.ContainsKey(f) != true))
                 if (model.PropertiesOf(target).All(p => p.PropertyName != f))
                     throw new ModelDefinitionException($"{where}, feature '{name}': the compiled model has no member '{f}'.");
         }
         foreach (var (name, lookup) in view.Lookups.Where(l => l.Value.Filter != null))
             if (filters.Find(type, lookup.Filter!) == null)
-                throw new ModelDefinitionException($"{where}, lookup '{name}': no filter '{lookup.Filter}' is registered (AddLookupFilter).");
+                throw new ModelDefinitionException($"{where}, lookup '{name}': no filter '{lookup.Filter}' is registered (a layer's LookupFilter, or AddLookupFilter).");
         foreach (var (name, lookup) in view.Lookups)
             foreach (var filter in (lookup.FilterFeatures ?? []).Where(f => f.Lookup?.Filter != null))
                 if (ModelAccess.ReferenceTarget(properties[filter.Name]) is { } target && filters.Find(target, filter.Lookup!.Filter!) == null)
-                    throw new ModelDefinitionException($"{where}, lookup '{name}', filter feature '{filter.Name}': no lookup filter '{filter.Lookup.Filter}' is registered (AddLookupFilter).");
+                    throw new ModelDefinitionException($"{where}, lookup '{name}', filter feature '{filter.Name}': no lookup filter '{filter.Lookup.Filter}' is registered (a layer's LookupFilter, or AddLookupFilter).");
     }
 
     /// <summary>

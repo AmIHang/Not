@@ -1,9 +1,4 @@
 ﻿using Microsoft.Extensions.DependencyInjection;
-using System;
-using System.Collections.Generic;
-using System.Linq;
-using System.Text;
-using System.Threading.Tasks;
 
 namespace Not.Core.Persistence
 {
@@ -17,5 +12,8 @@ namespace Not.Core.Persistence
 
         public ISession Create()
             => new Session(_factory.CreateScope());
+
+        public ISession CreateSystem()
+            => new Session(_factory.CreateScope(), Authorization.System);
     }
 }

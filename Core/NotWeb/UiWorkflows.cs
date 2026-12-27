@@ -5,23 +5,14 @@ using System.Runtime.CompilerServices;
 using Not.Core.Model;
 using Not.Core.Model.Localization;
 using Not.Core.Persistence;
+using Not.Core.Service;
 using Not.Schema;
 using Compiled = System.Func<object?, Not.Core.Persistence.ISession?, object?[], object?>;
 
 namespace Not.Web;
 
-/// <summary>Steps of workflows written in code, run by name (<c>run: { name: ... }</c> in a workflow file).</summary>
-public sealed class UiWorkflowSteps
-{
-    private readonly Dictionary<string, Func<UiWorkflowContext, Task<object?>>> _steps = [];
-
-    public void Add(string name, Func<UiWorkflowContext, Task<object?>> step) => _steps[name] = step;
-
-    public Func<UiWorkflowContext, Task<object?>>? Find(string name) => _steps.GetValueOrDefault(name);
-}
-
 /// <summary>What a step written in code gets of the running workflow: its context object, its session and its variables.</summary>
-public sealed class UiWorkflowContext
+internal sealed class UiWorkflowContext : IWorkflowStepContext
 {
     private readonly WorkflowRun _run;
 
@@ -58,7 +49,7 @@ internal sealed record MessageOp(object? Text, Compiled[] Args, string Severity)
 internal sealed record QuestionOp(object? Text, Compiled[] Args, int? Variable) : Op;
 internal sealed record SelectOp(Type Type, string Entity, string? Lookup, string? List, object? Title, int Variable) : Op;
 internal sealed record ShowFormOp(Compiled? Target, string? Form) : Op;
-internal sealed record RunOp(string Name, Func<UiWorkflowContext, Task<object?>> Step, int? Variable) : Op;
+internal sealed record RunOp(string Name, Func<IWorkflowStepContext, Task<object?>> Step, int? Variable) : Op;
 
 internal sealed class WorkflowProgram(string name, Type type, Compiled? condition, List<Op> ops, List<(string Name, Type Type)> variables)
 {
@@ -142,12 +133,12 @@ internal static class UiWorkflows
 
     /// <summary>An event's steps as a program (a workflow of the entity that asks nothing); its condition is the event's.</summary>
     public static WorkflowProgram Program(UiDefinition definition, UiEntityDefinition owner, UiEvent e, Func<string, Type?> typeOf,
-        Func<string, Type?> classOf, UiWorkflowSteps steps)
+        Func<string, Type?> classOf, WorkflowSteps steps)
         => Program(definition, owner, new UiWorkflow { Name = $"event:{e.Name}", Condition = e.Condition, Steps = e.Steps }, typeOf, classOf, steps);
 
     /// <summary>The prepared workflow; prepared once per loaded UI, which also checks it (see <see cref="Prepare"/>).</summary>
     public static WorkflowProgram Program(UiDefinition definition, UiEntityDefinition owner, UiWorkflow workflow, Func<string, Type?> typeOf,
-        Func<string, Type?> classOf, UiWorkflowSteps steps)
+        Func<string, Type?> classOf, WorkflowSteps steps)
         => Prepared.GetValue(definition, static _ => new())
             .GetOrAdd((owner.FullName, workflow.Name), _ => Prepare(owner, workflow, typeOf, classOf, steps));
 
@@ -156,7 +147,7 @@ internal static class UiWorkflows
     /// and checks what the UI files alone cannot: features to set, entities to create, steps registered in code.
     /// </summary>
     private static WorkflowProgram Prepare(UiEntityDefinition owner, UiWorkflow workflow, Func<string, Type?> typeOf, Func<string, Type?> classOf,
-        UiWorkflowSteps steps)
+        WorkflowSteps steps)
     {
         var where = $"Workflow '{workflow.Name}' of '{owner.FullName}'";
         var type = typeOf(owner.FullName) ?? throw new ModelDefinitionException($"{where}: there is no type '{owner.FullName}'.");
@@ -266,7 +257,7 @@ internal static class UiWorkflows
                         ops.Add(new ShowFormOp(Target(show.Object, here, out _), show.Form));
                         break;
                     case { Run: { } run }:
-                        var code = steps.Find(run.Name) ?? throw new ModelDefinitionException($"{here}: no step '{run.Name}' is registered (AddWorkflowStep).");
+                        var code = steps.Find(run.Name) ?? throw new ModelDefinitionException($"{here}: no step '{run.Name}' is registered (a layer's WorkflowStep, or AddWorkflowStep).");
                         ops.Add(new RunOp(run.Name, code, run.Variable == null ? null : Declare(run.Variable, typeof(object), here)));
                         break;
                 }

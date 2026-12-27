@@ -8,6 +8,7 @@ using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Not.Core.EF;
 using Not.Core.Persistence;
+using Not.Core.Service;
 using Not.Sqlite.Persistence;
 using Not.Web;
 using Sample.Base;
@@ -40,12 +41,14 @@ public sealed class UiTests : IAsyncLifetime
         var builder = WebApplication.CreateBuilder();
         builder.WebHost.UseTestServer();
         builder.Services.AddNotFramework<ProductModel>(o => _db.Configure(o));
-        builder.Services.AddNotUi(source ?? UiSource.FromJson(ProductUi.Json))
-            .AddLookupFilter<Station>("WithRegion", stations => stations.Where(s => s.Region != null))
-            .AddWorkflowStep("countContacts", c => c.Session.Query<Contact>().Count());
+        builder.Services.AddNotLayers<ProductLayers>();
+        builder.Services.AddNotUi(source ?? UiSource.FromJson(ProductUi.Json));
         var app = builder.Build();
         app.UseRequestLocalization(o => o.AddSupportedUICultures("en", "de").SetDefaultCulture("en"));
         app.MapNotUi();
+        if (_apps.Count == 0)
+            using (var scope = app.Services.CreateScope())
+                scope.ServiceProvider.GetRequiredService<DatabaseContext>().Database.EnsureCreated();   // before the known objects
         await app.StartAsync();
         _apps.Add(app);
 
@@ -59,7 +62,6 @@ public sealed class UiTests : IAsyncLifetime
     private void Seed(WebApplication app)
     {
         using var session = app.Services.GetRequiredService<ISessionFactory>().Create();
-        ((Session)session)._dbc.Database.EnsureCreated();
         var region = session.Broker.Create<Region>();
         region.Name = "North";
         var station = session.Broker.Create<Station>();
@@ -330,7 +332,7 @@ public sealed class UiTests : IAsyncLifetime
 
     [Fact]
     public void Messages_HaveEnglishDefaultsWithoutAUi()
-        => Assert.Equal("At most 5 characters.", new UiRepository(UiSource.FromJson("{}"), new UiLookupFilters(), new UiWorkflowSteps()).GetMessage(UiMessages.MaxLength, 5));
+        => Assert.Equal("At most 5 characters.", new UiRepository(UiSource.FromJson("{}"), new LookupFilters(), new WorkflowSteps()).GetMessage(UiMessages.MaxLength, 5));
 
     [Fact]
     public async Task Save_RefusesReferencesOutsideTheFeaturesLookupFilter()
