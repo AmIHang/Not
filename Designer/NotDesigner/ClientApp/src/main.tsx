@@ -4,11 +4,12 @@ import { MantineProvider } from '@mantine/core';
 import '@mantine/core/styles.css';
 import './designer.less';
 import { App } from './App';
+import { UnsavedGuard } from './files';
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <MantineProvider>
-      <App />
+      <UnsavedGuard><App /></UnsavedGuard>
     </MantineProvider>
   </StrictMode>,
 );

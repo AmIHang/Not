@@ -7,7 +7,7 @@ import '@xyflow/react/dist/style.css';
 import { ActionIcon, Alert, Badge, Button, Group, Modal, NavLink, ScrollArea, Text, TextInput, Tooltip } from '@mantine/core';
 import { model as modelApi, type AssociationDefinition, type ModelView, type Multiplicity, type Sheet, type Sheets } from './api';
 import { AssociationDialog, EntityDialog, ForeignDialog, InterfaceDialog, typeText, type EntityAssociation } from './ModelDialogs';
-import { OutdatedNotice, useFollowedView, useOutdated } from './files';
+import { OutdatedNotice, useFollowedView, useOutdated, useUnsaved } from './files';
 import {
   ASSOCIATIONS, AUTO, boxes, COUNT_TEXT, COUNT_WORDS, drafts, find, free, keyOf, type Count, nameFrom, nextAssociationId, nextCid, plural, removeBox, renameBox, resolveKey,
   type Box, type Drafts, type Kind,
@@ -72,13 +72,12 @@ function Designer({ path, view, latest, onSaved }: { path: string; view: ModelVi
   const [naming, setNaming] = useState<{ title: string; value: string; done: (name: string) => void } | null>(null);
   const editable = ownLayers.includes(place.layer);
 
+  useUnsaved(dirty);
   useEffect(() => {
-    const warn = (e: BeforeUnloadEvent) => { if (dirty) e.preventDefault(); };
     const escape = (e: KeyboardEvent) => { if (e.key === 'Escape') setTool('select'); };
-    window.addEventListener('beforeunload', warn);
     window.addEventListener('keydown', escape);
-    return () => { window.removeEventListener('beforeunload', warn); window.removeEventListener('keydown', escape); };
-  }, [dirty]);
+    return () => window.removeEventListener('keydown', escape);
+  }, []);
 
   /** Changes the drafts: a step undo goes back to. */
   const change = (step: (d: Drafts) => void) => {

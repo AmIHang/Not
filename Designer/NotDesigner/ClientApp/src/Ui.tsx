@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import {
   ActionIcon, Alert, Anchor, Badge, Button, Checkbox, Group, Modal, MultiSelect, NavLink, NumberInput, ScrollArea, Select, Stack, Table,
   TagsInput, Tabs, Text, TextInput, Title, Tooltip,
@@ -10,7 +10,7 @@ import { ui as uiApi, type UiEntity, type UiKind, type UiMember, type UiView, ty
 import { RulesEditor } from './RulesEditor';
 import { WorkflowsEditor } from './WorkflowsEditor';
 import { EventsEditor } from './EventsEditor';
-import { OutdatedNotice, useFollowedView, useOutdated } from './files';
+import { OutdatedNotice, useFollowedView, useOutdated, useUnsaved } from './files';
 import {
   ACCENTS, column, columnOf, CONTROLS, diffLines, unitValue, effective, get, isObject, overridesOf, resultOf, set, textOf, toYaml, unitsOf, withText,
 } from './uiState';
@@ -52,11 +52,7 @@ function Editor({ path, view, latest, onSaved, chosen, setChosen }: {
   const outdated = useOutdated(view, latest, changed.length > 0, saving, onSaved);
   const entity = view.entities.find(e => e.fullName === chosen);
 
-  useEffect(() => {
-    const warn = (e: BeforeUnloadEvent) => { if (changed.length) e.preventDefault(); };
-    window.addEventListener('beforeunload', warn);
-    return () => window.removeEventListener('beforeunload', warn);
-  }, [changed.length]);
+  useUnsaved(changed.length > 0);
 
   /** Changes what the file sets for an entity: a step undo goes back to. */
   const change = (fullName: string, step: (own: YamlObject) => void) => {

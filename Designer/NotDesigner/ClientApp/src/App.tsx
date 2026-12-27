@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Accordion, ActionIcon, Alert, AppShell, Badge, Button, Card, Checkbox, Code, Group, Modal, SegmentedControl, Select, Stack, Table, Tabs, Text,
   TextInput, Title, Tooltip, UnstyledButton,
@@ -7,7 +7,7 @@ import { useDebouncedValue } from '@mantine/hooks';
 import { ModelDesigner } from './Model';
 import { UiDesigner } from './Ui';
 import { LogicDesigner } from './Logic';
-import { FilesRevision } from './files';
+import { FilesRevision, useLeave } from './files';
 import { api, modules, type Defaults, type FrameworkVersion, type ModuleFound, type ModuleSource, type ProjectSummary, type Recent } from './api';
 
 // ── Recent projects ───────────────────────────────────────────────────────────
@@ -75,9 +75,13 @@ export function App() {
     setProject(p); setLog(created); setCreated(created.length > 0);
   };
   const changed = (p: ProjectSummary, done: string[]) => { setProject(p); setLog(done); setCreated(false); };
-  const close = () => { history.pushState(null, '', addressOf(null)); setProject(null); };
+  const leave = useLeave();
+  const close = () => leave(() => { history.pushState(null, '', addressOf(null)); setProject(null); });
+  const shown = useRef<string | null>(null);
+  shown.current = project?.path ?? null;
 
-  // The project the address names: when the page loads, and when the browser goes back or forth.
+  // The project the address names: when the page loads, and when the browser goes back or forth (from a project with
+  // unsaved changes only once the user agrees to drop them; else the address names the project again).
   useEffect(() => {
     const follow = () => {
       const path = projectInAddress();
@@ -88,8 +92,13 @@ export function App() {
         .finally(() => setOpening(null));
     };
     follow();
-    window.addEventListener('popstate', follow);
-    return () => window.removeEventListener('popstate', follow);
+    const moved = () => {
+      const left = shown.current;
+      if (projectInAddress() === left) follow();
+      else leave(follow, () => history.pushState(null, '', addressOf(left)));
+    };
+    window.addEventListener('popstate', moved);
+    return () => window.removeEventListener('popstate', moved);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once: follow reads the address itself
   }, []);
 
@@ -306,6 +315,7 @@ function ProjectView({ project, log, created, onChanged }: {
 }) {
   const [adding, setAdding] = useState(false);
   const [tab, setTab] = useState<string | null>('overview');
+  const leave = useLeave();
   return (
     <Stack gap="sm">
       <div>
@@ -316,7 +326,7 @@ function ProjectView({ project, log, created, onChanged }: {
         </Group>
         <Text c="dimmed" size="sm">{project.path}</Text>
       </div>
-      <Tabs value={tab} onChange={setTab} keepMounted={false}>
+      <Tabs value={tab} onChange={t => t !== tab && leave(() => setTab(t))} keepMounted={false}>
         <Tabs.List>
           <Tabs.Tab value="overview">Overview</Tabs.Tab>
           <Tabs.Tab value="model">Model</Tabs.Tab>

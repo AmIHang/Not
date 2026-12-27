@@ -2,12 +2,15 @@
 import { useState } from 'react';
 import { Tabs } from '@mantine/core';
 import { UiDesigner } from './Ui';
+import { useLeave } from './files';
 
 export function LogicDesigner({ path }: { path: string }) {
   // One entity stays chosen across the kinds.
   const [chosen, setChosen] = useState<string | null>(null);
+  const [kind, setKind] = useState<string | null>('workflows');
+  const leave = useLeave();
   return (
-    <Tabs defaultValue="workflows" keepMounted={false} variant="pills">
+    <Tabs value={kind} onChange={k => k !== kind && leave(() => setKind(k))} keepMounted={false} variant="pills">
       <Tabs.List mb="xs">
         <Tabs.Tab value="workflows">Workflows</Tabs.Tab>
         <Tabs.Tab value="rules">Rules</Tabs.Tab>

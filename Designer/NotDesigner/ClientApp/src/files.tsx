@@ -1,5 +1,5 @@
-import { createContext, useContext, useEffect, useRef, useState } from 'react';
-import { Alert, Button, Group, Text } from '@mantine/core';
+import { createContext, useContext, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Alert, Button, Group, Modal, Text } from '@mantine/core';
 
 /**
  * How often the open project's files changed since it was opened (by an editor, an AI agent, git or another designer):
@@ -59,3 +59,66 @@ export function OutdatedNotice({ onTake }: { onTake: () => void }) {
     </Alert>
   );
 }
+
+/** What the editors on the page have not saved, and how to leave them: see UnsavedGuard. */
+type Leave = (go: () => void, stay?: () => void) => void;
+const Unsaved = createContext<{ report: (id: string, dirty: boolean) => void; leave: Leave }>({
+  report: () => { /* no guard: nothing asks */ },
+  leave: go => go(),
+});
+
+/**
+ * Keeps unsaved changes from being lost unasked: the editors report theirs (useUnsaved), and whatever takes an editor
+ * away (another tab, another project, closing the page) goes through leave (useLeave), which asks first when there are.
+ */
+export function UnsavedGuard({ children }: { children: ReactNode }) {
+  const dirty = useRef(new Set<string>());
+  const [asking, setAsking] = useState<{ go: () => void; stay?: () => void } | null>(null);
+  const value = useMemo(() => ({
+    report: (id: string, d: boolean) => { if (d) dirty.current.add(id); else dirty.current.delete(id); },
+    leave: ((go, stay) => { if (unsaved(dirty.current)) setAsking({ go, stay }); else go(); }) as Leave,
+  }), []);
+  useEffect(() => {
+    const warn = (e: BeforeUnloadEvent) => { if (unsaved(dirty.current)) e.preventDefault(); };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, []);
+  const drop = () => { const go = asking!.go; setAsking(null); go(); };
+  const stay = () => { const back = asking?.stay; setAsking(null); back?.(); };
+  return (
+    <Unsaved.Provider value={value}>
+      {children}
+      <Modal opened={asking != null} onClose={stay} title="Unsaved changes" centered>
+        <Text size="sm">You changed things here that are not saved yet. If you go on, the changes are lost.</Text>
+        <Group justify="flex-end" mt="md">
+          <Button variant="default" onClick={stay} data-autofocus>Stay here</Button>
+          <Button color="red" onClick={drop}>Drop my changes</Button>
+        </Group>
+      </Modal>
+    </Unsaved.Provider>
+  );
+}
+
+/**
+ * Whether an editor has unsaved changes, or the field being typed in has text it takes only when left (its value is
+ * not the one it was shown with).
+ */
+function unsaved(dirty: Set<string>) {
+  const field = document.activeElement;
+  const typing = (field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement) && !field.readOnly
+    && field.value !== field.defaultValue;
+  return dirty.size > 0 || typing;
+}
+
+/** Tells the guard whether this editor has unsaved changes (none once it is gone). */
+export function useUnsaved(dirty: boolean) {
+  const { report } = useContext(Unsaved);
+  const id = useId();
+  useEffect(() => {
+    report(id, dirty);
+    return () => report(id, false);
+  }, [report, id, dirty]);
+}
+
+/** Does go when no editor has unsaved changes, else once the user agrees to drop them (stay when they do not). */
+export const useLeave = () => useContext(Unsaved).leave;
