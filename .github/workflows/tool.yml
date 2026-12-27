@@ -1,0 +1,73 @@
+# Builds the not tool (the package NotFramework.Tool: the designer with its client, validate, the MCP server for AI
+# agents, the schemas) and what installs it: not-tool-<version> with the package and the install scripts (install.cmd
+# or install.ps1 on Windows, install.sh on macOS and Linux; they install it with dotnet tool install, from the package
+# next to them). Every push to main and every pull request keeps it as an artifact of the run (version: that of
+# not.notproject, -ci.<run>); a release (release.yml calls this with its version) also publishes the package to the
+# owner's GitHub Packages and adds not-tool-<version>.zip to the release of its tag.
+name: tool
+on:
+  push:
+    branches: ['main']
+  pull_request:
+    branches: ['main']
+  workflow_call:
+    inputs:
+      version:
+        description: The release's version, e.g. 1.2.0; its tag v<version> exists.
+        type: string
+        required: true
+permissions:
+  contents: read
+jobs:
+  tool:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Version
+        id: version
+        run: |
+          if [ -n "${{ inputs.version }}" ]; then
+            version="${{ inputs.version }}"
+          else
+            # The version, without quotes or a carriage return; a build between releases is a prerelease of it.
+            version="$(sed -n 's/^version: *//p' not.notproject | tr -d "\"'\r")-ci.${{ github.run_number }}"
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Build the client
+        working-directory: Designer/NotDesigner/ClientApp
+        run: |
+          npm ci
+          npm run build
+      - name: Pack
+        run: dotnet pack Designer/NotDesigner -c Release -p:Version=${{ steps.version.outputs.version }} -o packages
+      - name: Installer
+        run: |
+          folder="not-tool-${{ steps.version.outputs.version }}"
+          mkdir -p "dist/$folder"
+          cp packages/NotFramework.Tool.*.nupkg Designer/NotDesigner/install/install.* "dist/$folder/"
+          chmod +x "dist/$folder/install.sh"
+          (cd dist && zip -r "$folder.zip" "$folder")
+      - uses: actions/upload-artifact@v4
+        with:
+          name: not-tool-${{ steps.version.outputs.version }}
+          path: dist/not-tool-${{ steps.version.outputs.version }}
+      - name: Publish
+        if: inputs.version != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          dotnet nuget push "packages/NotFramework.Tool.*.nupkg" --skip-duplicate \
+            --source "https://nuget.pkg.github.com/${{ github.repository_owner }}/index.json" --api-key "${{ secrets.GITHUB_TOKEN }}"
+          tag=v${{ steps.version.outputs.version }}
+          gh release view "$tag" >/dev/null 2>&1 || gh release create "$tag" --verify-tag --title "$tag" \
+            --notes "The not tool: download not-tool-${{ steps.version.outputs.version }}.zip, unpack it and run install.cmd (Windows) or bash install.sh (macOS, Linux). Needs the .NET SDK 10 or newer and git."
+          gh release upload "$tag" "dist/not-tool-${{ steps.version.outputs.version }}.zip" --clobber
