@@ -80,6 +80,13 @@
             "type": "string"
           }
         },
+        "settings": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Settings of module services (see LayerSettings): over those of lower layers, under the configuration\u0027s."
+        },
         "sheets": {
           "type": "array",
           "items": {
@@ -92,7 +99,7 @@
           "items": {
             "type": "string"
           },
-          "description": "C# files of the layer, e.g. Logic/**/*.cs with partial classes of its model classes: they are compiled into the model assembly of every project that builds on the layer (wildcards * and ** allowed)."
+          "description": "C# files of the layer, e.g. Logic/**/*.cs with partial classes of its model classes and its \u003CLayer\u003ELayer class, which registers what the layer brings along (NotLayerBuilder): they are compiled into the model assembly of every project that builds on the layer (wildcards * and ** allowed)."
         }
       },
       "additionalProperties": false
