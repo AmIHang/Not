@@ -1,0 +1,146 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Not project",
+  "type": "object",
+  "description": "A Not project (a .notproject file): its layers and the projects it builds on. The designer creates and edits it; the build reads it (NotProject in the model project). Paths are relative to the file.",
+  "properties": {
+    "id": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "pattern": "^[0-9a-fA-F]{8}-?[0-9a-fA-F]{4}-?[0-9a-fA-F]{4}-?[0-9a-fA-F]{4}-?[0-9a-fA-F]{12}$",
+      "description": "What the project is known by, wherever it comes from: a GUID the designer gives it once. Two projects of the same name are different projects when their ids differ. Without, its name."
+    },
+    "name": {
+      "type": "string"
+    },
+    "kind": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "\u0022application\u0022 (the default): hosted on its own, with any number of modules below it, and itself one that other projects may build on. \u0022module\u0022: only built on by other projects (like Security), never hosted."
+    },
+    "version": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "The project\u0027s own version, e.g. 1.2.0; the framework\u0027s version is the branch of its reference."
+    },
+    "references": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/NotProjectReference"
+      },
+      "description": "Projects whose layers this one may build on, e.g. the framework."
+    },
+    "layers": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/NotProjectLayer"
+      },
+      "description": "The project\u0027s own layers, the lowest first; the last one is its top layer."
+    }
+  },
+  "additionalProperties": false,
+  "definitions": {
+    "NotProjectLayer": {
+      "type": "object",
+      "description": "The files of one layer; its name, namespace and the layers it depends on are in its model file.",
+      "properties": {
+        "model": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "ui": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "workflows": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "rules": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "events": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "sheets": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Where the designer draws the layer\u0027s classes (sheets of its packages); the build does not read them."
+        },
+        "code": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "C# files of the layer, e.g. Logic/**/*.cs with partial classes of its model classes: they are compiled into the model assembly of every project that builds on the layer (wildcards * and ** allowed)."
+        }
+      },
+      "additionalProperties": false
+    },
+    "NotProjectReference": {
+      "type": "object",
+      "description": "Another project. From a package (no Path): the restored package of id Id (see NotGenerator --pack). From a folder: Path is its .notproject file, or a folder with only that one (a repository may hold several projects, e.g. modules, each referred to by its file); with Git the folder is (in) a git submodule of that repository on Branch, e.g. a release branch. A project\u0027s .user file may put a folder in place of any of them while developing (see NotProjectOverrides).",
+      "properties": {
+        "id": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[0-9a-fA-F]{8}-?[0-9a-fA-F]{4}-?[0-9a-fA-F]{4}-?[0-9a-fA-F]{4}-?[0-9a-fA-F]{12}$",
+          "description": "The id of the project referred to; the project found must have it. A package is found by it alone."
+        },
+        "name": {
+          "type": "string",
+          "description": "The project\u0027s name, for people reading the file; without an id, also what it is known by."
+        },
+        "version": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The lowest version of the project this one needs (see NotVersion): 1.2.3 takes 1.2.3 up to any 1.2 fix, never 1.3. Every project that builds on this one needs it then, too: in a version that satisfies all of them. Without, any version."
+        },
+        "path": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Where the project is; none: from its package."
+        },
+        "git": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "branch": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

@@ -1,0 +1,12 @@
+{
+  "yaml.schemas": {
+    "__Not__/Schemas/notproject.schema.json": ["*.notproject"],
+    "__Not__/Schemas/model.schema.json": ["__Name__.Model/__name__.yaml"],
+    "__Not__/Schemas/sheets.schema.json": ["*.sheets.yaml"],
+    "__Not__/Schemas/ui.schema.json": ["*.ui.yaml"],
+    "__Not__/Schemas/workflows.schema.json": ["*.workflows.yaml"],
+    "__Not__/Schemas/rules.schema.json": ["*.rules.yaml"],
+    "__Not__/Schemas/events.schema.json": ["*.events.yaml"]
+  },
+  "files.associations": { "*.notproject": "yaml" }
+}

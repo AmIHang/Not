@@ -1,0 +1,408 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Not events",
+  "type": "object",
+  "description": "A UI file: per package (namespace), or by full name under entities, how entities look in lists, forms, lookups and menus. Global things, such as the main menu, belong to the entity System.Object, which every entity derives from. Layering: UI files are loaded in the configured order, and each overlays what the files before it declared. Styles and texts are overlaid key by key (texts per culture), features feature by feature. Lists and forms are replaced as a whole by a declaration with the same name; lookups too, unless they set overlay: true. Menus are merged by name unless they set merge: false. A derived entity starts from its base entity\u0027s features, lists, forms, lookups and menus. Texts (style keys such as title and description, and texts) are a plain text, a map from culture to text (\u0022\u0022 being the fallback), or a reference { ref: ... }: \u0022Feature\u0022 (title of a feature of the same entity), \u0022Entity.Feature\u0022 or \u0022Entity/Text\u0022 (a named text), the entity optionally with its namespace. Every element has a style: well-known keys the server reads (see UiStyles) and any other keys, passed to the client unchanged, so controls (also custom ones) can read their own settings.",
+  "properties": {
+    "packages": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/definitions/UiPackageDefinition"
+      },
+      "description": "Entities by namespace."
+    },
+    "entities": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/definitions/UiEntityDefinition"
+      },
+      "description": "Entities by full name (e.g. System.DateTime), a shorter way than a package of their own; merged into Packages."
+    }
+  },
+  "additionalProperties": false,
+  "definitions": {
+    "UiCreateStep": {
+      "type": "object",
+      "description": "Creates a new object of Entity (full name) as Variable.",
+      "properties": {
+        "entity": {
+          "type": "string"
+        },
+        "variable": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "UiDeleteStep": {
+      "type": "object",
+      "description": "Deletes Object (an expression; default: the context).",
+      "properties": {
+        "object": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "UiEntityDefinition": {
+      "type": "object",
+      "properties": {
+        "events": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/UiEvent"
+          },
+          "description": "Events of the entity, declared in event files; they hold for derived entities too, which may replace or switch them off by name."
+        }
+      },
+      "additionalProperties": false
+    },
+    "UiEvent": {
+      "type": "object",
+      "description": "Steps the server runs when an object of the entity is created, saved or deleted, in the session that does it: the steps of workflows that ask nothing and save nothing (script, set, create, delete, if, run). A later event file replaces an event of the same name; one with only a name and enabled switches it on or off.",
+      "properties": {
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Required, except for cascadeDelete (\u0022cascadeDelete:Children\u0022)."
+        },
+        "enabled": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "on": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "\u0022created\u0022 (the object comes into the session, before the user fills it in), \u0022saving\u0022 (a commit saves a new or changed object) or \u0022deleting\u0022 (a commit deletes it; the default of cascadeDelete)."
+        },
+        "properties": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          },
+          "description": "Saving: only when one of these changed (always for a new object)."
+        },
+        "condition": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "An expression on the object: the event runs only while it is true."
+        },
+        "steps": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/UiWorkflowStep"
+          }
+        },
+        "cascadeDelete": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Deleting: deletes the objects of this collection too (their events and rules run as well)."
+        }
+      },
+      "additionalProperties": false
+    },
+    "UiIfStep": {
+      "type": "object",
+      "properties": {
+        "test": {
+          "type": "string"
+        },
+        "then": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/UiWorkflowStep"
+          }
+        },
+        "else": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/definitions/UiWorkflowStep"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "UiMessageStep": {
+      "type": "object",
+      "description": "Shows a text and waits until the user confirms it. The text may hold placeholders {0}, {1}, ... for the values of Args.",
+      "properties": {
+        "text": {},
+        "args": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "severity": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "\u0022info\u0022 (default), \u0022warning\u0022 or \u0022error\u0022."
+        }
+      },
+      "additionalProperties": false
+    },
+    "UiPackageDefinition": {
+      "type": "object",
+      "properties": {
+        "entities": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/definitions/UiEntityDefinition"
+          },
+          "description": "Entities by class name; the class must live in the package\u0027s namespace."
+        }
+      },
+      "additionalProperties": false
+    },
+    "UiQuestionStep": {
+      "type": "object",
+      "description": "Asks yes or no and waits. With Variable the answer is kept there (true or false); without, \u0022no\u0022 ends the workflow (a confirmation).",
+      "properties": {
+        "text": {},
+        "args": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "variable": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "UiRunStep": {
+      "type": "object",
+      "description": "Runs the step registered in code as Name (AddWorkflowStep); what it returns goes to Variable.",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "variable": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "UiSaveStep": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    },
+    "UiSelectObjectStep": {
+      "type": "object",
+      "description": "Lets the user choose an object of Entity with one of its lookups and waits; cancelling ends the workflow.",
+      "properties": {
+        "entity": {
+          "type": "string"
+        },
+        "variable": {
+          "type": "string"
+        },
+        "lookup": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "list": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "title": {}
+      },
+      "additionalProperties": false
+    },
+    "UiSetStep": {
+      "type": "object",
+      "description": "Sets Feature of Object (default: the context), or Variable, to Value.",
+      "properties": {
+        "feature": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "object": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "variable": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "value": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "UiShowFormStep": {
+      "type": "object",
+      "description": "Opens a form of Object (default: the context) once the workflow is done; the object must be saved.",
+      "properties": {
+        "object": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "form": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "UiWorkflowStep": {
+      "type": "object",
+      "description": "One step; exactly one of its kinds is set.",
+      "properties": {
+        "script": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "An expression evaluated for what it does, e.g. a method of the object: context.Approve()."
+        },
+        "set": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/UiSetStep"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "create": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/UiCreateStep"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "save": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/UiSaveStep"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Saves what the workflow changed so far (commits its session)."
+        },
+        "delete": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/UiDeleteStep"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "if": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/UiIfStep"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "message": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/UiMessageStep"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "question": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/UiQuestionStep"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "selectObject": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/UiSelectObjectStep"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "showForm": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/UiShowFormStep"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "run": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/UiRunStep"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

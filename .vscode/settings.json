@@ -1,0 +1,12 @@
+{
+  "yaml.schemas": {
+    "Schemas/notproject.schema.json": ["*.notproject"],
+    "Schemas/model.schema.json": ["Core/Modules/System/system.yaml", "Core/Modules/Security/security.yaml", "Tests/NotFramework.Sample.Model/base.yaml", "Tests/NotFramework.Sample.Model/product.yaml"],
+    "Schemas/sheets.schema.json": ["*.sheets.yaml"],
+    "Schemas/ui.schema.json": ["*.ui.yaml"],
+    "Schemas/workflows.schema.json": ["*.workflows.yaml"],
+    "Schemas/rules.schema.json": ["*.rules.yaml"],
+    "Schemas/events.schema.json": ["*.events.yaml"]
+  },
+  "files.associations": { "*.notproject": "yaml" }
+}

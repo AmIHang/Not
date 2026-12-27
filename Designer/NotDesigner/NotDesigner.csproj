@@ -1,16 +1,27 @@
 <Project Sdk="Microsoft.NET.Sdk.Web">
 
   <!--
-    The designer: a web app to create and open Not projects; for now it runs on this machine (it writes project files
-    and runs git). Its client (ClientApp, React and Mantine like @not/ui) builds into wwwroot: npm install, then
-    npm run build. New projects come from the templates of the framework version they are made for (Templates/Project).
+    The not tool: the designer, a web app to create and open Not projects that runs on this machine (it writes project
+    files and runs git), checking projects (not validate), a server for AI agents (not mcp) and the JSON schemas of the
+    project files (not schemas). Its client (ClientApp, React and Mantine like @not/ui) builds into wwwroot: npm install,
+    then npm run build. New projects come from the templates of the framework version they are made for (Templates/Project).
+    It is a .NET tool: dotnet pack (after the client's build) gives the package NotFramework.Tool; the install scripts
+    in install/ install it from there (dotnet tool install -g).
   -->
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <RootNamespace>Not.Designer</RootNamespace>
-    <IsPackable>false</IsPackable>
+    <IsPackable>true</IsPackable>
+    <PackAsTool>true</PackAsTool>
+    <ToolCommandName>not</ToolCommandName>
+    <PackageId>NotFramework.Tool</PackageId>
+    <Authors>NotFramework</Authors>
+    <Description>NotFramework: the not tool (designer, validate, MCP server for AI agents, schemas).</Description>
+    <RepositoryUrl>https://github.com/AmIHang/Not</RepositoryUrl>
+    <!-- A newer .NET than the one it is built for runs it, too. -->
+    <RollForward>Major</RollForward>
   </PropertyGroup>
 
   <ItemGroup>
@@ -19,6 +30,8 @@
     <PackageReference Include="NuGet.Protocol" Version="8.0.1" />
     <!-- NuGet brings an older one with known vulnerabilities. -->
     <PackageReference Include="System.Security.Cryptography.Pkcs" Version="10.0.16" />
+    <!-- The server for AI agents (not mcp). -->
+    <PackageReference Include="ModelContextProtocol" Version="2.5.0" />
   </ItemGroup>
 
   <ItemGroup>
@@ -47,12 +60,26 @@
   </Target>
 
   <Target Name="NotVersionAttribute" AfterTargets="NotVersion" BeforeTargets="GetAssemblyAttributes">
+    <!-- The framework's repository: where new projects take the framework from when the tool runs outside of it. -->
+    <Exec Command="git remote get-url origin" ConsoleToMSBuild="true" StandardOutputImportance="low" IgnoreExitCode="true" ContinueOnError="true"
+          Condition="'$(NotRepository)' == ''">
+      <Output TaskParameter="ConsoleOutput" PropertyName="NotRepository" />
+    </Exec>
     <ItemGroup>
       <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute">
         <_Parameter1>NotVersion</_Parameter1>
         <_Parameter2>$(NotVersion)</_Parameter2>
       </AssemblyAttribute>
+      <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute" Condition="$(NotRepository.Contains('://')) or $(NotRepository.Contains('@'))">
+        <_Parameter1>NotRepository</_Parameter1>
+        <_Parameter2>$(NotRepository)</_Parameter2>
+      </AssemblyAttribute>
     </ItemGroup>
+  </Target>
+
+  <!-- A package without the client would start a designer that shows nothing. -->
+  <Target Name="RequireClient" BeforeTargets="GenerateNuspec">
+    <Error Condition="!Exists('wwwroot/index.html')" Text="The designer's client is not built: in ClientApp, npm install, then npm run build." />
   </Target>
 
 </Project>

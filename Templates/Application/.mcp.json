@@ -1,0 +1,5 @@
+{
+  "mcpServers": {
+    "not": { "command": "not", "args": ["mcp"] }
+  }
+}
