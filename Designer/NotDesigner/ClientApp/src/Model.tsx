@@ -4,8 +4,8 @@ import {
   useInternalNode, useNodesState, useReactFlow, useViewport, type Edge, type EdgeProps, type InternalNode, type Node, type NodeProps, type Viewport,
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
-import { ActionIcon, Alert, Badge, Button, Group, Menu, Modal, NavLink, ScrollArea, Text, TextInput, Tooltip } from '@mantine/core';
-import { model as modelApi, type AssociationDefinition, type ModelView, type Multiplicity, type Sheet, type SheetAssociation, type SheetEnd, type Sheets } from './api';
+import { ActionIcon, Alert, Badge, Button, Group, Menu, Modal, NavLink, ScrollArea, Text, Textarea, TextInput, Tooltip } from '@mantine/core';
+import { model as modelApi, type AssociationDefinition, type ModelView, type Multiplicity, type Sheet, type SheetAssociation, type SheetComment, type SheetEnd, type Sheets } from './api';
 import { AssociationDialog, EntityDialog, ForeignDialog, InterfaceDialog, typeText, type EntityAssociation } from './ModelDialogs';
 import { OutdatedNotice, useFollowedView, useOutdated, useUnsaved } from './files';
 import {
@@ -19,10 +19,12 @@ const DRAG_TYPE = 'application/x-not-type';
 /** A sheet: its layer and package; sheet null: the package's classes in a grid, until something on it changes. */
 interface Place { layer: string; pkg: string; sheet: string | null }
 
-/** What a drag on the sheet does: select and move, draw a new entity or interface, or connect two boxes. */
+/** What a drag on the sheet does: select and move, draw a new entity, interface or comment, or connect two boxes. */
 /** An association "L : R": dragged from the entity on the L side to the one on the R side (1 : n from Customer to Order). */
 type AssociationTool = `association ${Count} ${Count}`;
-type Tool = 'select' | 'entity' | 'interface' | AssociationTool | 'inherit' | 'implement';
+/** What is drawn on the sheet: a new box, or a comment. */
+type Drawable = Kind | 'comment';
+type Tool = 'select' | Drawable | AssociationTool | 'inherit' | 'implement';
 const isAssociation = (tool: Tool): tool is AssociationTool => tool.startsWith('association ');
 const countsOf = (tool: AssociationTool) => tool.split(' ').slice(1) as [Count, Count];
 const connects = (tool: Tool) => isAssociation(tool) || tool === 'inherit' || tool === 'implement';
@@ -33,6 +35,12 @@ interface Shown { place: Place | null; viewports: Map<string, Viewport> }
 const sheetKey = (p: Place) => `${p.layer}/${p.pkg}/${p.sheet ?? AUTO}`;
 
 type Dialog = { box: string } | { layer: string; association: number } | null;
+
+/** The comment whose text is being written: its index on the sheet, null for a new one. */
+interface Commenting extends SheetComment { index: number | null }
+/** A comment's node on the sheet: by its index. */
+const commentNode = (index: number) => `c:${index}`;
+const commentIndex = (id: string) => (id.startsWith('c:') ? Number(id.slice(2)) : null);
 
 /** The classes on a sheet and their places; a package without sheets shows its boxes in a grid. */
 function placesOn(place: Place, all: Box[], sheets: Sheets | undefined): { box: Box; x: number; y: number }[] {
@@ -88,6 +96,7 @@ function Designer({ path, view, latest, onSaved, shown }: {
   const [saving, setSaving] = useState(false);
   const outdated = useOutdated(view, latest, dirty, saving, onSaved);
   const [naming, setNaming] = useState<{ title: string; value: string; taken: string[]; done: (name: string) => void } | null>(null);
+  const [commenting, setCommenting] = useState<Commenting | null>(null);
   const editable = ownLayers.includes(place.layer);
 
   useUnsaved(dirty);
@@ -109,7 +118,7 @@ function Designer({ path, view, latest, onSaved, shown }: {
     const sheets = (d[place.layer].sheets.packages[place.pkg] ??= { sheets: [] }).sheets;
     let sheet = place.sheet ? sheets.find(s => s.name === place.sheet) : undefined;
     if (!sheet) {
-      sheet = { name: AUTO, classes: Object.fromEntries(placesOn(place, all, undefined).map(p => [keyOf(place.pkg, p.box), { x: p.x, y: p.y }])), associations: {} };
+      sheet = { name: AUTO, classes: Object.fromEntries(placesOn(place, all, undefined).map(p => [keyOf(place.pkg, p.box), { x: p.x, y: p.y }])), associations: {}, comments: [] };
       sheets.push(sheet);
       setPlace({ ...place, sheet: AUTO });
     }
@@ -137,11 +146,17 @@ function Designer({ path, view, latest, onSaved, shown }: {
   };
 
   const onSheet = useMemo(() => placesOn(place, all, current[place.layer]?.sheets ?? view.sheets[place.layer]), [place, all, current, view]);
+  const comments = useMemo(() => (current[place.layer]?.sheets ?? view.sheets[place.layer])?.packages[place.pkg]?.sheets.find(s => s.name === place.sheet)?.comments ?? [],
+    [place, current, view]);
   const snap = (v: number) => Math.round(v / GRID) * GRID;
 
   // ── Making things ──
-  /** A new entity or interface where it was drawn; its dialog opens to name it. */
-  const create = (kind: Kind, x: number, y: number) => {
+  /** A new entity or interface where it was drawn; its dialog opens to name it. A comment is there once it has a text. */
+  const create = (kind: Drawable, x: number, y: number) => {
+    if (kind === 'comment') {
+      setTool('select');
+      return setCommenting({ index: null, x: snap(x), y: snap(y), text: '' });
+    }
     const cid = nextCid(view, current, place.layer);
     const name = free(kind === 'entity' ? 'NewEntity' : 'INewInterface', all.filter(b => b.namespace === place.pkg).map(b => b.name));
     const namespace = place.pkg === layerNs[place.layer] ? null : place.pkg;
@@ -227,10 +242,13 @@ function Designer({ path, view, latest, onSaved, shown }: {
 
   // ── Drawing ──
   const connecting = editable && connects(tool);
-  const computed = useMemo<Node<BoxData>[]>(() => onSheet.map(({ box, x, y }) => ({
-    id: box.id, type: 'box', position: { x, y }, draggable: editable && tool === 'select',
-    data: { box, connecting },
-  })), [onSheet, editable, tool, connecting]);
+  const computed = useMemo<SheetItem[]>(() => {
+    const draggable = editable && tool === 'select';
+    return [
+      ...comments.map(({ x, y, text }, i): SheetItem => ({ id: commentNode(i), type: 'comment', position: { x, y }, draggable, connectable: false, data: { text } })),
+      ...onSheet.map(({ box, x, y }): SheetItem => ({ id: box.id, type: 'box', position: { x, y }, draggable, data: { box, connecting } })),
+    ];
+  }, [onSheet, comments, editable, tool, connecting]);
   const [nodes, setNodes, onNodesChange] = useNodesState(computed);
   useEffect(() => setNodes(computed), [computed, setNodes]);
 
@@ -288,6 +306,27 @@ function Designer({ path, view, latest, onSaved, shown }: {
     for (const key of Object.keys(sheet.classes)) if (resolveKey(place.pkg, key) === box.fullName) delete sheet.classes[key];
   });
 
+  const openItem = (id: string) => {
+    const index = commentIndex(id);
+    if (index === null) setDialog({ box: id });
+    else if (editable) setCommenting({ index, ...comments[index] });
+  };
+  const moveItem = (id: string, x: number, y: number) => change(d => {
+    const to = { x: Math.round(x), y: Math.round(y) }, index = commentIndex(id);
+    if (index === null) sheetIn(d).classes[keyOf(place.pkg, all.find(b => b.id === id)!)] = to;
+    else Object.assign(sheetIn(d).comments[index], to);
+  });
+  const writeComment = ({ index, x, y }: Commenting, text: string) => {
+    if (index === null || text !== comments[index].text)
+      change(d => {
+        const list = sheetIn(d).comments;
+        if (index === null) list.push({ x, y, text });
+        else list[index].text = text;
+      });
+    setCommenting(null);
+  };
+  const removeComment = (index: number) => { change(d => { sheetIn(d).comments.splice(index, 1); }); setCommenting(null); };
+
   const dialogBox = dialog && 'box' in dialog ? all.find(b => b.id === dialog.box) : undefined;
   const dialogAssociation = dialog && 'association' in dialog ? current[dialog.layer]?.associations.find(a => a.id === dialog.association) : undefined;
   const boxActions = (box: Box) => ({
@@ -329,8 +368,8 @@ function Designer({ path, view, latest, onSaved, shown }: {
       title: `New sheet in ${pkg}`, value: '', taken: grid.length ? [AUTO] : sheetNames(layer, pkg), done: name => {
         change(d => {
           const { sheets } = d[layer].sheets.packages[pkg] ??= { sheets: [] };
-          if (grid.length) sheets.push({ name: AUTO, classes: Object.fromEntries(grid.map(p => [keyOf(pkg, p.box), { x: p.x, y: p.y }])), associations: {} });
-          sheets.push({ name, classes: {}, associations: {} });
+          if (grid.length) sheets.push({ name: AUTO, classes: Object.fromEntries(grid.map(p => [keyOf(pkg, p.box), { x: p.x, y: p.y }])), associations: {}, comments: [] });
+          sheets.push({ name, classes: {}, associations: {}, comments: [] });
         });
         setPlace({ layer, pkg, sheet: name });
       },
@@ -371,9 +410,9 @@ function Designer({ path, view, latest, onSaved, shown }: {
           <Canvas key={sheetKey(place)} viewport={shown.viewports.get(sheetKey(place))} onViewport={v => { shown.viewports.set(sheetKey(place), v); }} nodes={nodes} edges={edges} onNodesChange={onNodesChange}
             tool={editable ? tool : 'select'} connecting={connecting}
             onCreate={create} onConnect={connect} onDrop={drop}
-            onOpen={id => setDialog({ box: id })}
+            onOpen={openItem}
             onOpenEdge={id => { const [kind, layer, a] = id.split(':'); if (kind === 'a') setDialog({ layer, association: Number(a) }); }}
-            onMoved={(id, x, y) => change(d => { sheetIn(d).classes[keyOf(place.pkg, all.find(b => b.id === id)!)] = { x: Math.round(x), y: Math.round(y) }; })} />
+            onMoved={moveItem} />
         </MoveEndContext>
       </div>
 
@@ -413,6 +452,11 @@ function Designer({ path, view, latest, onSaved, shown }: {
         {naming && <NameForm value={naming.value} taken={naming.taken}
           onDone={name => { naming.done(name); setNaming(null); }} />}
       </Modal>
+
+      <Modal opened={commenting != null} onClose={() => setCommenting(null)} title={commenting?.index === null ? 'New comment' : 'Comment'}>
+        {commenting && <CommentForm value={commenting.text} onDone={text => writeComment(commenting, text)}
+          onRemove={commenting.index === null ? undefined : () => removeComment(commenting.index!)} />}
+      </Modal>
     </div>
   );
 }
@@ -424,6 +468,7 @@ function hint(tool: Tool) {
   }
   return {
     select: '', entity: 'Draw on the sheet where the new entity goes', interface: 'Draw on the sheet where the new interface goes',
+    comment: 'Draw on the sheet where the new comment goes',
     inherit: 'Drag from the entity to its base entity', implement: 'Drag from the entity to its interface',
   }[tool];
 }
@@ -434,6 +479,7 @@ const TOOLS: { tool: Tool; label: string; icon: ReactNode }[] = [
   { tool: 'select', label: 'Select and move', icon: <path d="M5 3l12 8-5 1 3 6-2 1-3-6-4 4z" fill="currentColor" /> },
   { tool: 'entity', label: 'Entity: draw a new one', icon: <><rect x="3" y="5" width="16" height="13" rx="1.5" fill="none" stroke="currentColor" strokeWidth="1.6" /><path d="M3 9h16" stroke="currentColor" strokeWidth="1.6" /></> },
   { tool: 'interface', label: 'Interface: draw a new one', icon: <><rect x="3" y="5" width="16" height="13" rx="1.5" fill="none" stroke="currentColor" strokeWidth="1.6" strokeDasharray="3 2" /><text x="11" y="15.5" textAnchor="middle" fontSize="7" fill="currentColor">I</text></> },
+  { tool: 'comment', label: 'Comment: a text on the sheet', icon: <><rect x="3" y="5" width="16" height="13" rx="1.5" fill="none" stroke="currentColor" strokeWidth="1.6" /><path d="M6 9.5h10M6 13.5h6" stroke="currentColor" strokeWidth="1.4" /></> },
   ...ASSOCIATIONS.map(([left, right]) => ({
     tool: `association ${left} ${right}` as Tool, label: `Association ${COUNT_TEXT[left]} : ${COUNT_TEXT[right]}`,
     icon: <><path d="M3 11h16" stroke="currentColor" strokeWidth="1.4" />{end(left, 'left')}{end(right, 'right')}</>,
@@ -457,7 +503,7 @@ function Toolbox({ tool, setTool, editable }: { tool: Tool; setTool: (t: Tool) =
     <div className="er-toolbox">
       {TOOLS.map((t, i) => (
         <Tooltip key={t.tool} label={t.label} position="right">
-          <ActionIcon size="lg" variant={tool === t.tool ? 'filled' : 'subtle'} color={t.tool === 'interface' ? 'green' : 'blue'}
+          <ActionIcon size="lg" variant={tool === t.tool ? 'filled' : 'subtle'} color={t.tool === 'interface' ? 'green' : t.tool === 'comment' ? 'orange' : 'blue'}
             disabled={!editable && t.tool !== 'select'} aria-label={t.label} onClick={() => setTool(t.tool)}
             // A gap between drawing, associations and the other connections.
             mt={i > 0 && connects(t.tool) !== connects(TOOLS[i - 1].tool) || (t.tool === 'inherit') ? 'sm' : undefined}>
@@ -472,20 +518,23 @@ function Toolbox({ tool, setTool, editable }: { tool: Tool; setTool: (t: Tool) =
 // ── The sheet ─────────────────────────────────────────────────────────────────
 
 interface BoxData extends Record<string, unknown> { box: Box; connecting: boolean }
+interface CommentData extends Record<string, unknown> { text: string }
+/** What is on a sheet: boxes and comments. */
+type SheetItem = Node<BoxData, 'box'> | Node<CommentData, 'comment'>;
 
 function Canvas({ viewport, onViewport, nodes, edges, onNodesChange, tool, connecting, onCreate, onConnect, onDrop, onOpen, onOpenEdge, onMoved }: {
   /** The part in view when the sheet was shown last; none: all of it is fitted in, once. */
   viewport: Viewport | undefined; onViewport: (v: Viewport) => void;
-  nodes: Node<BoxData>[]; edges: Edge[]; onNodesChange: Parameters<typeof ReactFlow<Node<BoxData>>>[0]['onNodesChange'];
+  nodes: SheetItem[]; edges: Edge[]; onNodesChange: Parameters<typeof ReactFlow<SheetItem>>[0]['onNodesChange'];
   tool: Tool; connecting: boolean;
-  onCreate: (kind: Kind, x: number, y: number) => void; onConnect: (from: string, to: string) => void; onDrop: (id: string, x: number, y: number) => void;
+  onCreate: (kind: Drawable, x: number, y: number) => void; onConnect: (from: string, to: string) => void; onDrop: (id: string, x: number, y: number) => void;
   onOpen: (id: string) => void; onOpenEdge: (id: string) => void; onMoved: (id: string, x: number, y: number) => void;
 }) {
   const flow = useReactFlow();
   const [start] = useState(viewport);
   const [drawn, setDrawn] = useState<{ x0: number; y0: number; x1: number; y1: number } | null>(null);
   const area = useRef<HTMLDivElement>(null);
-  const drawing = tool === 'entity' || tool === 'interface';
+  const drawing = tool === 'entity' || tool === 'interface' || tool === 'comment';
   const local = (e: React.PointerEvent) => { const r = area.current!.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
 
   return (
@@ -521,7 +570,7 @@ function Canvas({ viewport, onViewport, nodes, edges, onNodesChange, tool, conne
             onCreate(tool, p.x, p.y);
             e.stopPropagation();
           }}>
-          {drawn && <div className={`er-drawn${tool === 'interface' ? ' er-drawn-interface' : ''}`} style={{
+          {drawn && <div className={`er-drawn er-drawn-${tool}`} style={{
             left: Math.min(drawn.x0, drawn.x1), top: Math.min(drawn.y0, drawn.y1), width: Math.abs(drawn.x1 - drawn.x0), height: Math.abs(drawn.y1 - drawn.y0),
           }} />}
         </div>
@@ -557,7 +606,7 @@ function Markers() {
 }
 
 /** A box: the interfaces it has above its name, then a row per property (required ●, name, type). */
-function BoxNode({ data, selected }: NodeProps<Node<BoxData>>) {
+function BoxNode({ data, selected }: NodeProps<Node<BoxData, 'box'>>) {
   const { box, connecting } = data;
   const short = (n: string) => n.split('.').pop();
   return (
@@ -596,7 +645,12 @@ function BoxNode({ data, selected }: NodeProps<Node<BoxData>>) {
   );
 }
 
-const nodeTypes = { box: BoxNode };
+/** A comment: nothing but its text. */
+function CommentNode({ data, selected }: NodeProps<Node<CommentData, 'comment'>>) {
+  return <div className={`er-comment${selected ? ' er-selected' : ''}`}>{data.text}</div>;
+}
+
+const nodeTypes = { box: BoxNode, comment: CommentNode };
 
 /** An association's label: the names of its two ends, one below the other, so it fits between boxes next to each other. */
 const names = (source: string, target: string) => <><div>{source} /</div><div>{target}</div></>;
@@ -846,3 +900,16 @@ function NameForm({ value, taken, onDone }: { value: string; taken: string[]; on
   );
 }
 
+/** A comment's text; onRemove: only for one that is there already. */
+function CommentForm({ value, onDone, onRemove }: { value: string; onDone: (text: string) => void; onRemove?: () => void }) {
+  const [text, setText] = useState(value);
+  return (
+    <form onSubmit={e => { e.preventDefault(); if (text.trim()) onDone(text.trim()); }}>
+      <Textarea label="Text" value={text} onChange={e => setText(e.currentTarget.value)} autosize minRows={4} maxRows={16} data-autofocus required />
+      <Group justify="space-between" mt="md">
+        {onRemove ? <Button variant="subtle" color="red" onClick={onRemove}>Delete</Button> : <span />}
+        <Button type="submit" disabled={!text.trim()}>OK</Button>
+      </Group>
+    </form>
+  );
+}

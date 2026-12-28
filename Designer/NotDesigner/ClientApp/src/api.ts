@@ -123,8 +123,10 @@ export interface SheetPlace { x: number; y: number }
 export interface SheetEnd { side: 'Left' | 'Right' | 'Top' | 'Bottom'; at: number }
 /** The ends of an association that were moved; the others are placed by the designer. */
 export interface SheetAssociation { source: SheetEnd | null; target: SheetEnd | null }
+/** A text on a sheet, for its readers only. */
+export interface SheetComment { x: number; y: number; text: string }
 /** classes: by name, plain for those of the package, else full; associations: by id, plain for those of the sheet's layer, else after the layer's name. */
-export interface Sheet { name: string; classes: Record<string, SheetPlace>; associations: Record<string, SheetAssociation> }
+export interface Sheet { name: string; classes: Record<string, SheetPlace>; associations: Record<string, SheetAssociation>; comments: SheetComment[] }
 export interface Sheets { packages: Record<string, { sheets: Sheet[] }> }
 
 /** version: of the files a save changes; sheets: by layer. */

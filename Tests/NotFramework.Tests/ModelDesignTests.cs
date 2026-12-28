@@ -222,6 +222,23 @@ public sealed class ModelDesignTests : IDisposable
     }
 
     [Fact]
+    public void Sheets_KeepComments()
+    {
+        var model = Create();
+        // Lines that look like a place, quotes and other letters: the text comes back as it was.
+        string[] texts = ["Only paid orders.", "Größe: \"klein\" \\ 😀\n\nOrder:\n  x: 1\n  y: 2", "true"];
+        var sheet = new SheetDefinition { Name = "Orders", Comments = [.. texts.Select((t, i) => new SheetComment { X = 40 * i, Y = -20, Text = t })] };
+        var store = new Store();
+
+        var (saved, _) = ModelDesign.Save(Change(model, sheets: new SheetsDefinition { Packages = { ["Acme.Shop"] = new SheetsPackage { Sheets = [sheet] } } }), store);
+
+        Assert.Contains("- { x: 0, y: -20, text: \"Only paid orders.\" }\n", store.Written[Path.ChangeExtension(ModelFile, ".sheets.yaml")]);
+        var read = saved.Sheets["Shop"].Packages["Acme.Shop"].Sheets[0].Comments;
+        Assert.Equal(texts, read.Select(c => c.Text));
+        Assert.Equal([(0, -20), (40, -20), (80, -20)], read.Select(c => (c.X, c.Y)));
+    }
+
+    [Fact]
     public void Sheets_NeedClassesOfTheModel()
     {
         var model = Create();
