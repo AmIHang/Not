@@ -45,3 +45,7 @@ packages:
           RuleBroken: { de: "{0} verletzt die Regel {1}." }
           GoOnAnyway: { de: Trotzdem fortfahren? }
           DefaultLanguage: { de: Standard }
+          Search: { de: Suchen }
+          Filter: { de: Filter }
+          RemoveFilter: { de: "Filter {0} entfernen" }
+          ClearSearch: { de: Suche und Filter zurücksetzen }

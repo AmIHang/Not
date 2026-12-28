@@ -9,7 +9,7 @@ import './not-ui.less';
 import './controls/builtIn';
 import { api, setLanguage, type Me, type MenuView } from './api';
 import { LoginView } from './views/LoginView';
-import { useRoute } from './route';
+import { useNavigation } from './route';
 import { withAccent } from './theme';
 import { MenuNav } from './views/MenuNav';
 import { useWorkflows } from './views/Workflow';
@@ -38,7 +38,7 @@ export function NotApp({ title = 'NotFramework', menu = 'main', languages = ['en
   const [changingPassword, setChangingPassword] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [opened, { toggle }] = useDisclosure();
-  const route = useRoute();
+  const { route, visit } = useNavigation();
   const workflows = useWorkflows();
   // Who is signed in (with security on the server); the views follow the user and their tenant.
   const [me, setMe] = useState<Me | null>(null);
@@ -63,8 +63,9 @@ export function NotApp({ title = 'NotFramework', menu = 'main', languages = ['en
   if (!signedIn)
     return <MantineProvider theme={theme} defaultColorScheme={colorScheme}><LoginView me={me} title={title} onSignedIn={setMe} /></MantineProvider>;
 
-  // A new language, user or tenant renders every view again, so texts and data come for them.
-  const view = route.view === 'list' ? <ListView key={language + who + route.entity + route.list + route.lookup} {...route} />
+  // A new language, user or tenant renders every view again, so texts and data come for them; a list also starts again
+  // when it is navigated to, with the search and filters of the URL.
+  const view = route.view === 'list' ? <ListView key={`${language}${who}/${visit}`} {...route} />
     : route.view === 'form' ? <FormView key={`${language}${who}${route.entity}${route.oid}${route.form}`} {...route} />
     : null;
   const user = me.user;
