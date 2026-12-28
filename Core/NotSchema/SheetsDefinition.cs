@@ -1,3 +1,4 @@
+using YamlDotNet.Core;
 using YamlDotNet.Serialization;
 using YamlDotNet.Serialization.NamingConventions;
 
@@ -6,8 +7,8 @@ namespace Not.Schema;
 /// <summary>
 /// Where the designer draws a layer's classes: per package (namespace) its sheets, each with the classes on it and
 /// their places. A class belongs to one package but may be on several sheets, also on sheets of other packages and
-/// layers, to show its references. Where an association's line meets a class can be set, too. Only the designer reads
-/// and writes these files.
+/// layers, to show its references. Where an association's line meets a class can be set, too, and a sheet may have
+/// comments. Only the designer reads and writes these files.
 /// </summary>
 public class SheetsDefinition
 {
@@ -22,7 +23,7 @@ public class SheetsDefinition
 
     public static SheetsDefinition Parse(string yaml) => Deserializer.Deserialize<SheetsDefinition?>(yaml) ?? new SheetsDefinition();
 
-    /// <summary>The file's text: the comment lines it starts with, then the sheets (places as { x, y }, an association's ends on one line).</summary>
+    /// <summary>The file's text: the comment lines it starts with, then the sheets (places as { x, y }, an association's ends and a comment on one line).</summary>
     public static string Write(SheetsDefinition sheets, string? header)
     {
         var text = Serializer.Serialize(sheets).ReplaceLineEndings("\n");
@@ -34,6 +35,9 @@ public class SheetsDefinition
             System.Text.RegularExpressions.RegexOptions.Multiline);
         text = System.Text.RegularExpressions.Regex.Replace(text, @"^( +)(\S[^\n]*):\n +((?:source|target): \{[^\n]*\})(?:\n +(target: \{[^\n]*\}))?$",
             m => $"{m.Groups[1]}{m.Groups[2]}: {{ {m.Groups[3]}{(m.Groups[4].Success ? $", {m.Groups[4]}" : "")} }}",
+            System.Text.RegularExpressions.RegexOptions.Multiline);
+        // One line per comment: its text is always in quotes, line breaks escaped.
+        text = System.Text.RegularExpressions.Regex.Replace(text, @"^( +)- x: (-?\d+)\n +y: (-?\d+)\n +text: ("".*"")$", "$1- { x: $2, y: $3, text: $4 }",
             System.Text.RegularExpressions.RegexOptions.Multiline);
         return (header ?? "") + text;
     }
@@ -51,6 +55,17 @@ public class SheetDefinition
     public Dictionary<string, SheetPlace> Classes { get; set; } = [];
     /// <summary>The associations whose ends were moved, by id: plain for those of the sheet's layer, else after the layer's name (Base.3).</summary>
     public Dictionary<string, SheetAssociation> Associations { get; set; } = [];
+    /// <summary>The comments on the sheet: text for its readers, without a meaning for the model.</summary>
+    public List<SheetComment> Comments { get; set; } = [];
+}
+
+/// <summary>A text on a sheet, and its place.</summary>
+public class SheetComment
+{
+    public int X { get; set; }
+    public int Y { get; set; }
+    [YamlMember(ScalarStyle = ScalarStyle.DoubleQuoted)]
+    public string Text { get; set; } = "";
 }
 
 /// <summary>Where an association's line meets its two classes; an end not given is placed by the designer.</summary>

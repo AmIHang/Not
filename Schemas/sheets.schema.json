@@ -2,7 +2,7 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "title": "Not designer sheets",
   "type": "object",
-  "description": "Where the designer draws a layer\u0027s classes: per package (namespace) its sheets, each with the classes on it and their places. A class belongs to one package but may be on several sheets, also on sheets of other packages and layers, to show its references. Where an association\u0027s line meets a class can be set, too. Only the designer reads and writes these files.",
+  "description": "Where the designer draws a layer\u0027s classes: per package (namespace) its sheets, each with the classes on it and their places. A class belongs to one package but may be on several sheets, also on sheets of other packages and layers, to show its references. Where an association\u0027s line meets a class can be set, too, and a sheet may have comments. Only the designer reads and writes these files.",
   "properties": {
     "packages": {
       "type": "object",
@@ -40,6 +40,22 @@
       },
       "additionalProperties": false
     },
+    "SheetComment": {
+      "type": "object",
+      "description": "A text on a sheet, and its place.",
+      "properties": {
+        "x": {
+          "type": "integer"
+        },
+        "y": {
+          "type": "integer"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
     "SheetDefinition": {
       "type": "object",
       "properties": {
@@ -59,6 +75,13 @@
             "$ref": "#/definitions/SheetAssociation"
           },
           "description": "The associations whose ends were moved, by id: plain for those of the sheet\u0027s layer, else after the layer\u0027s name (Base.3)."
+        },
+        "comments": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/SheetComment"
+          },
+          "description": "The comments on the sheet: text for its readers, without a meaning for the model."
         }
       },
       "additionalProperties": false
