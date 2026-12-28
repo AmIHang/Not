@@ -6,7 +6,8 @@ is in `__Not__` (do not change it here).
 ## Files
 
 - `__name__.notproject`: the project. It lists its layers (the lowest first) with their files, and the projects it
-  builds on (the framework, modules).
+  builds on (the framework, modules). `languages: [en, de]` are the application's languages: the first is the
+  invariant one (texts without a language, `""`, are in it), the others follow in the order they are shown in.
 - `__Name__.Model/__name__.yaml`: the model of the `__Name__` layer. Classes with properties, interfaces and
   associations.
 - `__Name__.Model/__name__.ui.yaml`: how the classes show (features, lists, forms, lookups, menus; `main` is the

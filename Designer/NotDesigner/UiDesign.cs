@@ -117,11 +117,13 @@ public static partial class UiDesign
             return new UiEntityView(e.FullName, classes.GetValueOrDefault(e.FullName)?.Layer, Members(model, e, classes), json, own.GetValueOrDefault(e.FullName),
                 origins.GetValueOrDefault(e.FullName) ?? []);
         }).ToList();
-        var languages = new SortedSet<string>(StringComparer.Ordinal) { "" };
+        var used = new SortedSet<string>(StringComparer.Ordinal);
         foreach (var e in entities)
-            Cultures(e.Below, languages);
+            Cultures(e.Below, used);
         foreach (var o in own.Values)
-            Cultures(o, languages);
+            Cultures(o, used);
+        // The invariant texts, the project's other languages in its order, then those only the texts have.
+        var languages = project.Definition.Languages.Skip(1).Prepend("").Union(used);
         var folder = System.IO.Path.GetDirectoryName(project.Path)!;
         return new UiView(Version(project, layer, kind), layer.Name, edited == null ? null : System.IO.Path.GetRelativePath(folder, edited).Replace('\\', '/'),
             [.. languages], entities, AppUrl(folder), kind.Key,
@@ -462,7 +464,7 @@ public static partial class UiDesign
             yaml.WrapItem(At(e.Entity), e.Section, IndexOf(e), $"BEGIN Override of {e.Layer}", $"END Override of {e.Layer}");
     }
 
-    private static (string Ns, string Name) Split(string full)
+    internal static (string Ns, string Name) Split(string full)
     {
         var dot = full.LastIndexOf('.');
         if (dot <= 0)
@@ -471,7 +473,7 @@ public static partial class UiDesign
     }
 
     /// <summary>An entity's part of the file as given, or none.</summary>
-    private static void Put(YamlText yaml, string full, JsonObject? entity)
+    internal static void Put(YamlText yaml, string full, JsonObject? entity)
     {
         var (ns, name) = Split(full);
         static YamlMappingNode? Map(YamlNode? node) => node as YamlMappingNode;

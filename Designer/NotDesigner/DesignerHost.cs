@@ -1,9 +1,11 @@
 using System.ComponentModel;
 using System.Diagnostics;
+using System.Globalization;
 using System.Net;
 using System.Net.Sockets;
 using System.Reflection;
 using System.Text.Json.Serialization;
+using System.Text.RegularExpressions;
 using Not.Schema;
 
 namespace Not.Designer;
@@ -160,17 +162,19 @@ public static class DesignerHost
             if (project.Kind == ProjectKind.Application && SchemaDesign.WebProject(file) != null)
                 try
                 {
-                    log.Add($"+ SchemaUpdates/{(await SchemaDesign.WriteAsync(file, "Init", cancel))["file"]}");
+                    log.Add($"+ SchemaUpdates/{await SchemaDesign.InitAsync(file, cancel)}");
                 }
                 catch (InvalidOperationException e)
                 {
-                    log.Add($"The first update script was not written ({e.Message.Split('\n')[0]}): create it in the Database panel.");
+                    log.Add($"The first update script was not written ({e.Message.Split('\n')[0]}): write it in the designer's Model tab (Update schema).");
                 }
             return new { project = ProjectSummary.Open(file), log };
         }));
 
-        // The project's name, version, description and accent colour.
+        // The project's name, version, description, accent colour and languages.
         api.MapPut("/project", (ProjectChange change) => Answer(() => ProjectDetails.Save(change, store)));
+        // The languages a project may name.
+        api.MapGet("/languages", () => Languages.Value);
 
         // The projects opened last, shared by every designer of the user (also those running at the same time).
         api.MapGet("/recent", () => Answer(recent.List));
@@ -220,6 +224,13 @@ public static class DesignerHost
             var log = await ModuleCatalog.AddAsync(file, change.Id, change.Version, cancel);
             return new { project = ProjectSummary.Open(file), log };
         }));
+        // Once begun it is carried through, also when the page is closed meanwhile.
+        api.MapDelete("/modules", (string path, string id) => AnswerAsync(async () =>
+        {
+            var file = ProjectFile(path);
+            var log = await ModuleCatalog.RemoveAsync(file, id, store, lifetime.ApplicationStopping);
+            return new { project = ProjectSummary.Open(file), log };
+        }));
 
         // The model as the designer draws it, and saving a layer's classes and sheets.
         api.MapGet("/model", (string path) => Answer(() => ModelDesign.Load(path)));
@@ -237,12 +248,17 @@ public static class DesignerHost
             return new { ui, written };
         }));
 
-        // The update scripts of an application: what a next one would change, and writing it (the project's web app does both).
-        api.MapGet("/schema", (string path, CancellationToken cancel) => AnswerAsync(() => SchemaDesign.PendingAsync(ProjectFile(path), cancel)));
-        api.MapPost("/schema", (ScriptChange change, CancellationToken cancel) => AnswerAsync(() => SchemaDesign.WriteAsync(ProjectFile(change.Path), change.Name, cancel)));
+        // After a change of the model or the modules: the application's next update script, if the schema changed. The change is
+        // saved by then, so the script is written also when the page is closed meanwhile.
+        api.MapPost("/schema", (ScriptUpdate update) => AnswerAsync(() => SchemaDesign.UpdateAsync(ProjectFile(update.Path), update.Asked, lifetime.ApplicationStopping)));
     }
 
     // What the user can fix (a name, a path, a file) comes back as a problem with its message.
+    /// <summary>The languages a project may name (see <see cref="NotProjectDefinition.Languages"/>), by their English name.</summary>
+    private static readonly Lazy<IReadOnlyList<LanguageName>> Languages = new(() =>
+        [.. CultureInfo.GetCultures(CultureTypes.NeutralCultures).Where(c => Regex.IsMatch(c.Name, NotProjectLoader.LanguagePattern))
+            .Select(c => new LanguageName(c.Name, c.EnglishName)).DistinctBy(l => l.Code).OrderBy(l => l.Name, StringComparer.Ordinal)]);
+
     private static IResult Answer<T>(Func<T> work) => AnswerAsync(() => Task.FromResult(work())).GetAwaiter().GetResult();
 
     private static async Task<IResult> AnswerAsync<T>(Func<Task<T>> work)
@@ -271,8 +287,8 @@ internal sealed record SourceChange(string Path, string Name, string Url);
 /// <summary>A module to add to the project <see cref="Path"/>: its package id and version.</summary>
 internal sealed record ModuleChange(string Path, string Id, string Version);
 
-/// <summary>A next update script of the project <see cref="Path"/>, by its name (e.g. AddPhone).</summary>
-internal sealed record ScriptChange(string Path, string Name);
+/// <summary>The project <see cref="Path"/> whose update scripts shall cover its model; <see cref="Asked"/>: by the user, not by a save.</summary>
+internal sealed record ScriptUpdate(string Path, bool Asked = false);
 
 /// <summary>Opens a page in the user's browser; where none opens, the address is written for the user to open.</summary>
 internal static class Browser

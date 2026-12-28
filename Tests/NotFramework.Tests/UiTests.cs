@@ -44,7 +44,7 @@ public sealed class UiTests : IAsyncLifetime
         builder.Services.AddNotLayers<ProductLayers>();
         builder.Services.AddNotUi(source ?? UiSource.FromJson(ProductUi.Json));
         var app = builder.Build();
-        app.UseRequestLocalization(o => o.AddSupportedUICultures("en", "de").SetDefaultCulture("en"));
+        app.UseNotLanguages();
         app.MapNotUi();
         if (_apps.Count == 0)
             using (var scope = app.Services.CreateScope())
@@ -860,6 +860,53 @@ public sealed class UiTests : IAsyncLifetime
         Assert.Empty((await Get(client, $"/ui/list/Contact?lookup=search&f.HomeStation={_stationOid}&f.Name=bob"))["rows"]!.AsArray()); // all must match
         Assert.Equal(2, (int)(await Get(client, "/ui/list/Contact?lookup=search&f.Name="))["total"]!);                                  // empty: not filtered
         Assert.Equal(["Bob"], Names((await Get(client, "/ui/lookup/Contact?lookup=search&f.Name=b"))["items"]!, "text"));
+    }
+
+    [Fact]
+    public async Task List_TellsWhatItIsFilteredBy()
+    {
+        var client = await Start();
+
+        var list = await Get(client, $"/ui/list/Contact?lookup=search&f.HomeStation={_stationOid}&f.StationRegion=nor&f.Name=", "de");
+
+        Assert.Null(list["filters"]![0]!["value"]);
+        var station = list["filters"]![1]!["value"]!;
+        Assert.Equal(("Sample.Product.Station", _stationOid, "S1"), ((string?)station["entity"], (int)station["oid"]!, (string?)station["text"]));
+        Assert.Equal("nor", (string?)list["filters"]![2]!["value"]);
+        Assert.Equal(("Suchen", "Filter {0} entfernen"), ((string?)list["texts"]!["search"], (string?)list["texts"]!["removeFilter"]));
+        // An object that does not exist (any more) still has a text, so the filter can be seen and removed.
+        Assert.Equal("#999", (string?)(await Get(client, "/ui/list/Contact?lookup=search&f.HomeStation=999"))["filters"]![1]!["value"]!["text"]);
+    }
+
+    [Fact]
+    public async Task FilterFeature_StartsWithItsInitialValue()
+    {
+        var client = await Start(FilesSource());
+        // The feature's own initial value is for new objects; only the filter's filters the list.
+        Edit("product.ui.yaml", "Phone: { gui: phone, style: {", "Phone: { gui: phone, style: { initial-value: none,");
+        Edit("product.ui.yaml", "- StationRegion   #", "- { name: StationRegion, style: { initial-value: nor } }\n              - Phone   #");
+        Assert.Equal(HttpStatusCode.NoContent, (await client.PostAsync("/ui/reload", null)).StatusCode);
+
+        var first = await Get(client, "/ui/list/Contact?lookup=search");
+
+        Assert.Equal(["Ada"], Names(first["rows"]!, "text"));
+        Assert.Equal((true, "nor"), ((bool?)first["filters"]![2]!["initial"], (string?)first["filters"]![2]!["value"]));
+        Assert.Equal((null, null), ((bool?)first["filters"]![3]!["initial"], (string?)first["filters"]![3]!["value"]));
+        Assert.Empty((await Get(client, "/ui/list/Contact?lookup=search&f.StationRegion=sou"))["rows"]!.AsArray());
+        Assert.Equal(2, (int)(await Get(client, "/ui/list/Contact?lookup=search&f.StationRegion="))["total"]!);       // cleared by the user
+        Assert.Equal(2, (int)(await Get(client, "/ui/lookup/Contact?lookup=search"))["total"]!);             // choices have no filter inputs
+    }
+
+    [Fact]
+    public async Task FilterFeature_WithAnInitialValueThatDoesNotFit_IsRefused()
+    {
+        var client = await Start(FilesSource());
+        Edit("product.ui.yaml", "style: { width: 200 }", "style: { width: 200, initial-value: north }");
+
+        var response = await client.PostAsync("/ui/reload", null);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Contains("initial value 'north' does not fit", await response.Content.ReadAsStringAsync());
     }
 
     [Fact]

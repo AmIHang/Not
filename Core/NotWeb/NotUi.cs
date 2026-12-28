@@ -165,6 +165,10 @@ public static partial class NotUi
                 if (model.PropertiesOf(target).All(p => p.PropertyName != f))
                     throw new ModelDefinitionException($"{where}, feature '{name}': the compiled model has no member '{f}'.");
         }
+        foreach (var (name, lookup) in view.Lookups)
+            foreach (var filter in lookup.FilterFeatures ?? [])
+                if (InitialText(filter) is { } first && FilterValue(model, view, type, filter.Name, first) == null)
+                    throw new ModelDefinitionException($"{where}, lookup '{name}', filter feature '{filter.Name}': initial value '{first}' does not fit.");
         foreach (var (name, lookup) in view.Lookups.Where(l => l.Value.Filter != null))
             if (filters.Find(type, lookup.Filter!) == null)
                 throw new ModelDefinitionException($"{where}, lookup '{name}': no filter '{lookup.Filter}' is registered (a layer's LookupFilter, or AddLookupFilter).");
@@ -506,7 +510,7 @@ public static partial class NotUi
         var pageSize = definition.Style.GetValueOrDefault(UiStyles.PageLength) is long length ? (int)length : DefaultPageSize;
         if (skip < 0 || take is < 1 or > MaxTake)
             return Problem(400, $"skip must be 0 or more and take between 1 and {MaxTake}.");
-        if (Filled(request, q, model, view, type, finder, lookupName, out var filled) is { } invalid)
+        if (Filled(request, q, model, view, type, finder, lookupName, out var filled, initial: true) is { } invalid)
             return Problem(400, invalid);
 
         var columns = definition.Columns.Select(name => ShownOf(model, view, type, name)).ToList();
@@ -540,7 +544,14 @@ public static partial class NotUi
             ["title"] = UiRepository.Resolve(definition.Style.GetValueOrDefault(UiStyles.Title) ?? view.Texts.GetValueOrDefault(UiNames.Plural), type.Name),
             ["sortable"] = sortable,
             ["searchable"] = finder.TextFilter is { Count: > 0 },
-            ["filters"] = Filters(ui, model, type, finder),
+            ["filters"] = await FiltersWithValues(ui, model, type, finder, filled),
+            ["texts"] = new JsonObject
+            {
+                ["search"] = ui.GetMessage(UiMessages.Search),
+                ["filter"] = ui.GetMessage(UiMessages.Filter),
+                ["removeFilter"] = ui.GetMessage(UiMessages.RemoveFilter),
+                ["clear"] = ui.GetMessage(UiMessages.ClearSearch),
+            },
             ["groupBy"] = new JsonArray([.. definition.GroupBy.Select(g => (JsonNode)g)]),
             ["pageSize"] = pageSize,
             ["total"] = total,
@@ -1097,9 +1108,56 @@ public static partial class NotUi
             return (JsonNode)filter;
         })]);
 
-    /// <summary>Checks the quick search and reads the filled filter features of a request ("f.Name=value"); returns an error or null.</summary>
+    /// <summary>
+    /// The filter features of a list with the value each filters by (a reference with its text), so the client can show
+    /// them for a link, too; "initial" marks one that filters unless the request says otherwise.
+    /// </summary>
+    private static async Task<JsonArray> FiltersWithValues(UiRepository ui, ModelAccess model, Type type, UiLookupDefinition lookup,
+        List<(string Field, object Value)> filled)
+    {
+        var filters = Filters(ui, model, type, lookup);
+        foreach (var (filter, definition) in filters.Zip(lookup.FilterFeatures ?? []))
+        {
+            if (InitialText(definition) != null)
+                filter!["initial"] = true;
+            if (filled.FirstOrDefault(f => f.Field == definition.Name).Value is not { } value)
+                continue;
+            if (ShownOf(model, ui.GetEntity(type), type, definition.Name).Property is { } p && ModelAccess.ReferenceTarget(p) is { } target)
+            {
+                var chosen = await model.FindAsync(target, (int)value, []);
+                filter!["value"] = new JsonObject
+                {
+                    ["entity"] = (chosen == null ? target : model.ClassOf(chosen).Type).FullName,
+                    ["oid"] = (int)value,
+                    ["text"] = chosen == null ? $"#{value}" : ui.GetDisplayText(chosen),
+                };
+            }
+            else
+                filter!["value"] = ModelAccess.ScalarToJson(value);
+        }
+        return filters;
+    }
+
+    /// <summary>What a filter feature filters by at first: its own initial-value; the feature's is for new objects only.</summary>
+    private static string? InitialText(UiFilterFeature filter)
+    {
+        var initial = filter.Style.GetValueOrDefault(UiStyles.InitialValue) is { } value ? InitialJson(value) : null;
+        var text = initial is JsonValue json && json.TryGetValue<string>(out var plain) ? plain : initial?.ToJsonString();
+        return string.IsNullOrEmpty(text) ? null : text;
+    }
+
+    /// <summary>The value of a filter feature from its text; null if the text does not fit.</summary>
+    private static object? FilterValue(ModelAccess model, UiEntityDefinition view, Type type, string feature, string text)
+        => view.CustomFeatures.TryGetValue(feature, out var custom) ? ModelAccess.FilterValue(UiExpressions.TypeOf(custom), text)
+            : ModelAccess.FilterValue(model.Property(type, feature), text);
+
+    /// <summary>
+    /// Checks the quick search and reads the filled filter features of a request ("f.Name=value"); returns an error or
+    /// null. With <paramref name="initial"/>, a filter feature the request does not name has its initial value ("f.Name="
+    /// is none).
+    /// </summary>
     private static string? Filled(HttpRequest request, string? q, ModelAccess model, UiEntityDefinition view, Type type, UiLookupDefinition lookup, string name,
-        out List<(string Field, object Value)> filled)
+        out List<(string Field, object Value)> filled, bool initial = false)
     {
         filled = [];
         if (q != null && lookup.TextFilter is not { Count: > 0 })
@@ -1111,11 +1169,14 @@ public static partial class NotUi
                 return $"Lookup '{name}' has no filter feature '{feature}'.";
             if (string.IsNullOrEmpty(text))
                 continue;
-            if ((view.CustomFeatures.TryGetValue(feature, out var custom) ? ModelAccess.FilterValue(UiExpressions.TypeOf(custom), text.ToString())
-                    : ModelAccess.FilterValue(model.Property(type, feature), text.ToString())) is not { } value)
+            if (FilterValue(model, view, type, feature, text.ToString()) is not { } value)
                 return $"'{text}' is no valid value for filter feature '{feature}'.";
             filled.Add((feature, value));
         }
+        if (initial)
+            foreach (var filter in (lookup.FilterFeatures ?? []).Where(f => !request.Query.ContainsKey($"f.{f.Name}")))
+                if (InitialText(filter) is { } first)
+                    filled.Add((filter.Name, FilterValue(model, view, type, filter.Name, first)!));   // checked at the start
         return null;
     }
 

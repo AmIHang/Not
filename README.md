@@ -130,11 +130,13 @@ Eine Anwendung bringt ihre Datenbank mit SQL-Skripten auf den Stand des Modells:
 sind). Der Build legt sie in die Modell-Assembly, `app.UpdateNotSchema()` führt beim Start die noch offenen in einer
 Transaktion aus.
 
-Die Skripte schreibt der Designer (Overview → Database): Er vergleicht das Modell mit `SchemaUpdates/schema.json`,
-dem Schema, zu dem die Skripte führen. Tabellen und Spalten erkennt er an ihren Ids im Modell (`cid`, Property- und
-Assoziations-`id`), eine Umbenennung behält also ihre Daten. Änderungen, die Daten verlieren können, sind markiert.
-Eigenes SQL (Daten umziehen, Korrekturen) kommt in ein Skript dazu oder in ein eigenes. Im Development warnt die
-Anwendung beim Start, wenn das Modell Änderungen hat, für die es noch kein Skript gibt.
+The designer writes the scripts: when the model is saved in the Model tab, it compares the model with
+`SchemaUpdates/schema.json`, the schema the scripts lead to, and writes the next script if there are changes (it builds
+the application for that). It does the same when the project's modules change while it is open, and when asked with
+"Update schema" in the Model tab, e.g. after changes to the YAML files by hand. Tables and columns are recognised by
+their ids in the model (`cid`, the `id` of properties and associations), so a rename keeps their data. Changes that may
+lose data are marked. SQL of your own (moving data, corrections) goes into such a script or into one of its own. In
+Development the application warns at its start when the model has changes no script covers yet.
 
 ## Das Werkzeug `not` (Designer, Prüfung, KI-Agenten)
 
@@ -178,6 +180,26 @@ Ein Theme ohne eigene Farbe nimmt die für alle Themes (`""`); setzt kein Layer 
 Ein höherer Layer überschreibt: Setzt er die Farbe für alle Themes, gelten auch die Farben einzelner Themes aus den
 Layern darunter nicht mehr; nennt er nur einzelne Themes, kommen sie dazu. Ob die Anwendung hell oder dunkel erscheint,
 sagt ihr Client (`<NotApp colorScheme="dark" />` oder `"auto"`, siehe `Client/README.md`).
+
+## Languages
+
+The project file names the languages of the application, by code; the designer edits them under Overview:
+
+```yaml
+languages: [en, de, fr]
+```
+
+The first one is the invariant language, so there is always exactly one: texts without a language (`""` in the YAML
+files, the main column of a localized property) are in it, and every other language falls back to it. The others follow
+in the order the application shows them in: in the language switch of the client, in the tabs of a localized text and in
+the designer. The project that is hosted decides; the languages of its modules do not count. Without `languages` it is
+`[en, de]`.
+
+`AddNotLayers` sets them (`LocalizationConfig`), and `app.UseNotLanguages()` answers requests in them; an older host has
+`app.UseRequestLocalization(...)` with languages of its own there, to be replaced. A change needs a build and, for the
+columns of localized properties, an update script (a removed language's column goes, with its texts). Another invariant
+language does not translate or move any texts: those in the main column count as the new language, and the script drops
+the column that language had until then. To keep its texts, move them in the script.
 
 ## Was ein Layer mitbringt: Module Services
 

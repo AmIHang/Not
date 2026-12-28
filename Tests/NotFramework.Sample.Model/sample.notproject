@@ -4,6 +4,7 @@ id: d2bc01b1-534f-4257-a0c7-90ce76d6b29f
 name: Sample
 kind: application
 version: 0.1.0
+languages: [en, de]
 references:
   - { id: 9f5b1f3d-4da9-4861-a6e8-c9c9e23e85b2, name: Not, path: ../.. }
 layers:

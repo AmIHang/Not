@@ -1,0 +1,4 @@
+# LF in every checkout, on Windows too: the tests compare texts of the source and sample files, line breaks included.
+* text=auto eol=lf
+# cmd.exe needs CRLF.
+*.cmd text eol=crlf

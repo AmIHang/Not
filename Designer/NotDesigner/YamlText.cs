@@ -236,6 +236,36 @@ public sealed partial class YamlText
             InsertLines(NextLine(ContentEnd(map)), line);
     }
 
+    /// <summary>
+    /// The value of a key as YAML that <see cref="Set"/> takes for another key: a flow value on one line, or block lines
+    /// (indented from 0) with their comments.
+    /// </summary>
+    public string Block(At at, string key)
+    {
+        var map = at(Root);
+        var value = Get(map, key)!;
+        if (IsFlow(value))
+            return Of(value) is { Length: > 0 } text ? text : "{}";
+        var start = NextLine(ColonAfter(KeyOf(map, key)!));
+        var column = Column((int)value.Start.Index);
+        var lines = Text[start..NextLine(ContentEnd(value))].TrimEnd('\n').Split('\n');
+        return string.Concat(lines.Select(l => (l.Length > column && l[..column].Trim() == "" ? l[column..] : l.TrimStart()) + _newLine));
+    }
+
+    /// <summary>Replaces scalars (keys or values) of <see cref="Root"/> by others, all at once.</summary>
+    public void ReplaceScalars(IEnumerable<(YamlScalarNode Node, string Yaml)> changes)
+    {
+        var result = new System.Text.StringBuilder();
+        var at = 0;
+        foreach (var (node, yaml) in changes.OrderBy(c => c.Node.Start.Index))
+        {
+            result.Append(Text, at, (int)node.Start.Index - at).Append(yaml);
+            at = EndOf(node);
+        }
+        if (at > 0)
+            Splice(0, Text.Length, result.Append(Text, at, Text.Length - at).ToString());
+    }
+
     /// <summary>Sets a new key of a mapping before its first one; comments above that one stay above both.</summary>
     public void Prepend(At at, string key, string value)
     {

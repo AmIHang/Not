@@ -49,7 +49,7 @@ public sealed class ModelDesignTests : IDisposable
         List<InterfaceDefinition> interfaces = [.. own.Interfaces];
         List<AssociationDefinition> associations = [.. own.Associations];
         change?.Invoke(classes, interfaces, associations);
-        return new ModelChange(Project, model.Version, "Shop", classes, interfaces, associations, sheets ?? new SheetsDefinition());
+        return new ModelChange(Project, model.Version, [new LayerChange("Shop", classes, interfaces, associations, own.Extensions, sheets ?? new SheetsDefinition())]);
     }
 
     private sealed class Store : IProjectStore
@@ -156,6 +156,294 @@ public sealed class ModelDesignTests : IDisposable
         Assert.Contains("    interfaces: [IHeld]\n", text);
     }
 
+    // ── Extensions of classes of lower layers ─────────────────────────────────
+
+    /// <summary>The Shop project on a layer Base with a Contact; <paramref name="extensions"/>: what Shop's model files say after its classes.</summary>
+    private ModelView CreateOnBase(string extensions = "", string? secondFile = null)
+    {
+        Create();
+        File.WriteAllText(Project, $"name: Shop\nlayers:\n  - model: [base.yaml]\n  - model: [Shop.Model/shop.yaml{(secondFile == null ? "" : ", more.yaml")}]\n");
+        File.WriteAllText(Path.Combine(_dir.FullName, "base.yaml"), """
+            name: Base
+            namespace: Acme.Base
+            cidPrefix: 6
+            classes:
+              - cid: 1
+                name: Contact
+                properties:
+                  - { id: 1, name: Name, type: string, maxLength: 80 }
+            """);
+        File.WriteAllText(ModelFile, "name: Shop\nnamespace: Acme.Shop\ncidPrefix: 7\ndependsOn: [Base]\nclasses:\n  - cid: 1\n    name: Order\n    properties: []\n" + extensions.ReplaceLineEndings("\n"));
+        if (secondFile != null)
+            File.WriteAllText(Path.Combine(_dir.FullName, "more.yaml"), "name: Shop\n" + secondFile);
+        return ModelDesign.Load(Project);
+    }
+
+    private static PropertyDefinition Text(int id, string name) => new() { Id = id, Name = name, Type = PropertyType.String };
+
+    private ModelView Extend(ModelView model, params ExtensionDefinition[] extensions)
+        => ModelDesign.Save(With(Change(model), extensions), new Store()).Model;
+
+    private static ModelChange With(ModelChange change, params ExtensionDefinition[] extensions)
+        => change with { Layers = [change.Layers[0] with { Extensions = extensions }] };
+
+    private string Saved => File.ReadAllText(ModelFile);
+
+    [Fact]
+    public void AnExtension_OfALowerClass_IsAdded_AndGoesWithItsLastProperty()
+    {
+        var model = CreateOnBase();
+        var baseText = File.ReadAllText(Path.Combine(_dir.FullName, "base.yaml"));
+
+        model = Extend(model, new ExtensionDefinition { Class = "Acme.Base.Contact", Properties = [Text(1, "Phone")] });
+
+        Assert.EndsWith("    properties: []\nextensions:\n  - class: Acme.Base.Contact\n    properties:\n      - { id: 1, name: Phone, type: string }\n", Saved);
+        Assert.Equal(baseText, File.ReadAllText(Path.Combine(_dir.FullName, "base.yaml")));
+        Assert.Equal([("Base", "Name"), ("Shop", "Phone")], model.Classes.Single(c => c.Name == "Contact").Properties.Select(p => (p.Layer, p.Definition.Name)));
+        Assert.Equal("Phone", Assert.Single(Assert.Single(model.Own["Shop"].Extensions).Properties).Name);
+
+        model = Extend(model, new ExtensionDefinition { Class = "Acme.Base.Contact" });
+
+        Assert.EndsWith("extensions: []\n", Saved);
+        Assert.Empty(model.Own["Shop"].Extensions);
+    }
+
+    [Fact]
+    public void AnExtension_ChangesInPlace_AndKeepsItsCommentsAndInterfaces()
+    {
+        var model = CreateOnBase("""
+            interfaces:
+              - { cid: 2, name: IRated, properties: [{ id: 1, name: Rating, type: int }] }
+            extensions:
+              # Customers call.
+              - class: Contact
+                interfaces: [IRated]
+                properties:
+                  - { id: 1, name: Phone, type: string }   # with the area code
+                  - { id: 2, name: Fax, type: string }
+
+            """);
+
+        Extend(model, new ExtensionDefinition { Class = "Contact", Interfaces = ["IRated"], Properties = [Text(1, "Mobile") with { Required = true }, Text(3, "Email")] });
+
+        Assert.EndsWith("""
+            extensions:
+              # Customers call.
+              - class: Contact
+                interfaces: [IRated]
+                properties:
+                  - { id: 1, name: Mobile, type: string, required: true }   # with the area code
+                  - { id: 3, name: Email, type: string }
+
+            """.ReplaceLineEndings("\n"), Saved);
+    }
+
+    [Fact]
+    public void Extensions_OfAClassInSeveralFiles_StayWhereTheyAre()
+    {
+        var model = CreateOnBase("extensions:\n  - class: Contact\n    properties:\n      - { id: 1, name: Phone, type: string }\n",
+            "extensions:\n  - class: Contact\n    properties:\n      - { id: 2, name: Fax, type: string }\n");
+        var extension = Assert.Single(model.Own["Shop"].Extensions);
+        Assert.Equal([1, 2], extension.Properties.Select(p => p.Id));
+
+        // Unchanged, nothing is written; then one is changed where it is and a new one goes to the first.
+        Assert.Empty(ModelDesign.Save(Change(model), new Store()).Written);
+        Extend(model, new ExtensionDefinition { Class = "Contact", Properties = [Text(1, "Phone"), Text(2, "Telefax"), Text(3, "Email")] });
+
+        Assert.EndsWith("      - { id: 1, name: Phone, type: string }\n      - { id: 3, name: Email, type: string }\n", Saved);
+        Assert.Equal("name: Shop\nextensions:\n  - class: Contact\n    properties:\n      - { id: 2, name: Telefax, type: string }\n", File.ReadAllText(Path.Combine(_dir.FullName, "more.yaml")));
+    }
+
+    [Theory]
+    [InlineData("Purchase")]
+    [InlineData("Acme.Shop.Purchase")]
+    public void AnExtension_FollowsItsRenamedClass(string named)
+    {
+        var model = CreateOnBase("extensions:\n  - class: Order\n    properties:\n      - { id: 1, name: Note, type: string }   # free text\n");
+
+        ModelDesign.Save(With(Change(model, (classes, _, _) => classes[0].Name = "Purchase"),
+            new ExtensionDefinition { Class = named, Properties = [Text(1, "Note")] }), new Store());
+
+        Assert.EndsWith("extensions:\n  - class: Purchase\n    properties:\n      - { id: 1, name: Note, type: string }   # free text\n", Saved);
+    }
+
+    // ── Several layers at once ────────────────────────────────────────────────
+
+    /// <summary>Shop extends Base's Contact and refers to it; both layers' UI, and Shop's workflows and rules, name it.</summary>
+    private ModelView CreateWithUi()
+    {
+        CreateOnBase("""
+            extensions:
+              # Customers call.
+              - class: Contact
+                properties:
+                  - { id: 1, name: Phone, type: string }
+            associations:
+              - id: 1
+                source: { class: Order, property: Customer, multiplicity: "0..1" }
+                target: { class: Contact, property: Orders, multiplicity: "*" }
+
+            """);
+        File.WriteAllText(Project, """
+            name: Shop
+            layers:
+              - model: [base.yaml]
+                ui: [base.ui.yaml]
+              - model: [Shop.Model/shop.yaml]
+                ui: [shop.ui.yaml]
+                workflows: [shop.workflows.yaml]
+                rules: [shop.rules.yaml]
+            """);
+        Write("base.ui.yaml", """
+            packages:
+              Acme.Base:
+                entities:
+                  # People and companies.
+                  Contact:
+                    # What it is called.
+                    texts: { Hello: Hello Contact }
+                    forms:
+                      default:
+                        items: [{ section: { name: main, ref: Contact.short } }]
+                      Contact.short:
+                        items: [{ feature: Name }]
+            """);
+        Write("shop.ui.yaml", """
+            packages:
+              System:
+                entities:
+                  Object:
+                    menus:
+                      main:
+                        items:
+                          - command: { name: contacts, title: { ref: Contact/Hello }, workflowType: View, workflowEntity: Acme.Base.Contact }   # all of them
+                          - reference: { name: more, entity: Contact, menu: extras }
+              Acme.Shop:
+                entities:
+                  Order:
+                    features:
+                      Customer: { style: { title: { ref: Acme.Base.Contact.Name } } }
+            entities:
+              Acme.Base.Contact:
+                menus: { extras: { items: [] } }
+            """);
+        Write("shop.workflows.yaml", """
+            packages:
+              Acme.Shop:
+                entities:
+                  Order:
+                    workflows:
+                      - name: choose
+                        steps:
+                          - selectObject: { entity: Acme.Base.Contact, variable: chosen }
+                          - if:
+                              test: chosen == null
+                              then:
+                                - create: { entity: Acme.Base.Contact, variable: made }
+            """);
+        Write("shop.rules.yaml", """
+            packages:
+              Acme.Base:
+                entities:
+                  Contact:
+                    rules: [{ required: Phone }]
+            """);
+        return ModelDesign.Load(Project);
+    }
+
+    private void Write(string file, string text) => File.WriteAllText(Path.Combine(_dir.FullName, file), text.ReplaceLineEndings("\n"));
+
+    private string Read(string file) => File.ReadAllText(Path.Combine(_dir.FullName, file));
+
+    /// <summary>What the designer sends when Base's Contact is renamed: both layers, with the new name where they use it.</summary>
+    private ModelChange Renaming(ModelView model, string name, string? ns = null)
+    {
+        LayerChange Layer(string layer)
+        {
+            var own = model.Own[layer];
+            return new LayerChange(layer, own.Classes, own.Interfaces, own.Associations, own.Extensions, new SheetsDefinition());
+        }
+        LayerChange lower = Layer("Base"), higher = Layer("Shop");
+        (lower.Classes[0].Name, lower.Classes[0].Namespace) = (name, ns);
+        var full = $"{ns ?? "Acme.Base"}.{name}";
+        higher.Extensions[0].Class = higher.Associations[0].Target.Class = full;
+        return new ModelChange(Project, model.Version, [lower, higher]);
+    }
+
+    [Fact]
+    public void ARenamedClass_IsRenamedInEveryLayer_AndWhereTheUiNamesIt()
+    {
+        var before = CreateWithUi();
+        string[] files = ["base.ui.yaml", "shop.ui.yaml", "shop.workflows.yaml", "shop.rules.yaml"];
+        var texts = files.ToDictionary(f => f, Read);
+
+        var (model, written) = ModelDesign.Save(Renaming(before, "Person"), new Store());
+
+        Assert.Equal(["Shop.Model/shop.yaml", "base.ui.yaml", "base.yaml", "shop.rules.yaml", "shop.ui.yaml", "shop.workflows.yaml"], written.Order(StringComparer.Ordinal));
+        Assert.Equal(["Name", "Phone"], model.Classes.Single(c => c.FullName == "Acme.Base.Person").Properties.Select(p => p.Definition.Name));
+        Assert.Contains("  # Customers call.\n  - class: Person\n", Saved);
+        // Names of the class only: not the text, nor the form that is called alike.
+        Assert.Equal(texts["base.ui.yaml"].Replace("      Contact:\n        # What", "      Person:\n        # What"), Read("base.ui.yaml"));
+        Assert.Equal(texts["shop.ui.yaml"].Replace("Acme.Base.Contact", "Acme.Base.Person").Replace("ref: Contact/", "ref: Person/").Replace("entity: Contact", "entity: Person"), Read("shop.ui.yaml"));
+        Assert.Equal(texts["shop.workflows.yaml"].Replace("Contact", "Person"), Read("shop.workflows.yaml"));
+        Assert.Equal(texts["shop.rules.yaml"].Replace("Contact", "Person"), Read("shop.rules.yaml"));
+        Assert.True(ProjectCheck.Check(Project).Ok, ProjectCheck.Check(Project).Message);
+    }
+
+    [Fact]
+    public void AClassInAnotherNamespace_MovesToThatPackageOfTheUi()
+    {
+        ModelDesign.Save(Renaming(CreateWithUi(), "Person", "Acme.People"), new Store());
+
+        Assert.Equal("""
+            packages:
+              Acme.People:
+                entities:
+                  Person:
+                    # What it is called.
+                    texts: { Hello: Hello Contact }
+                    forms:
+                      default:
+                        items: [{ section: { name: main, ref: Contact.short } }]
+                      Contact.short:
+                        items: [{ feature: Name }]
+
+            """.ReplaceLineEndings("\n"), Read("base.ui.yaml").Replace("      # People and companies.\n", ""));
+        Assert.Contains("  Acme.People.Person:\n    menus:", Read("shop.ui.yaml"));
+        Assert.Contains("- class: Person\n", Saved);
+        Assert.True(ProjectCheck.Check(Project).Ok, ProjectCheck.Check(Project).Message);
+    }
+
+    [Fact]
+    public void ASaveOfSeveralLayers_WritesAllOrNothing()
+    {
+        var model = CreateWithUi();
+        var texts = Directory.GetFiles(_dir.FullName, "*", SearchOption.AllDirectories).ToDictionary(f => f, File.ReadAllText);
+        var change = Renaming(model, "Person");
+
+        // Shop still extends Contact, which is no more.
+        change.Layers[1].Extensions[0].Class = "Contact";
+        var e = Assert.Throws<ModelDefinitionException>(() => ModelDesign.Save(change, new Store()));
+        Assert.Contains("Layer 'Shop' extends unknown class 'Contact'", e.Message);
+        Assert.Throws<ArgumentException>(() => ModelDesign.Save(change with { Layers = [change.Layers[0], change.Layers[0]] }, new Store()));
+        Assert.Throws<ArgumentException>(() => ModelDesign.Save(change with { Layers = [change.Layers[0] with { Layer = "Nope" }] }, new Store()));
+
+        Assert.All(texts, t => Assert.Equal(t.Value, File.ReadAllText(t.Key)));
+    }
+
+    [Fact]
+    public void AnExtension_ThatDoesNotFitTheClass_IsRefused()
+    {
+        var model = CreateOnBase();
+        var before = Saved;
+
+        // Name is a text already.
+        Assert.Throws<ModelDefinitionException>(() => Extend(model, new ExtensionDefinition { Class = "Contact", Properties = [Text(1, "Name") with { Type = PropertyType.Int }] }));
+        Assert.Throws<ModelDefinitionException>(() => Extend(model, new ExtensionDefinition { Class = "Nobody", Properties = [Text(1, "X")] }));
+        Assert.Throws<ArgumentException>(() => Extend(model, new ExtensionDefinition { Class = "Contact", Properties = [Text(1, "A"), Text(1, "B")] }));
+        Assert.Equal(before, Saved);
+    }
+
     [Fact]
     public void ASave_ThatBreaksTheModel_WritesNothing()
     {
@@ -219,6 +507,23 @@ public sealed class ModelDesignTests : IDisposable
         Assert.Equal((SheetSide.Left, 30), (read["1"].Target!.Side, read["1"].Target!.At));
         Assert.Null(read["Base.3"].Source);
         Assert.Equal((SheetSide.Top, 120), (read["Base.3"].Target!.Side, read["Base.3"].Target!.At));
+    }
+
+    [Fact]
+    public void Sheets_KeepComments()
+    {
+        var model = Create();
+        // Lines that look like a place, quotes and other letters: the text comes back as it was.
+        string[] texts = ["Only paid orders.", "Größe: \"klein\" \\ 😀\n\nOrder:\n  x: 1\n  y: 2", "true"];
+        var sheet = new SheetDefinition { Name = "Orders", Comments = [.. texts.Select((t, i) => new SheetComment { X = 40 * i, Y = -20, Text = t })] };
+        var store = new Store();
+
+        var (saved, _) = ModelDesign.Save(Change(model, sheets: new SheetsDefinition { Packages = { ["Acme.Shop"] = new SheetsPackage { Sheets = [sheet] } } }), store);
+
+        Assert.Contains("- { x: 0, y: -20, text: \"Only paid orders.\" }\n", store.Written[Path.ChangeExtension(ModelFile, ".sheets.yaml")]);
+        var read = saved.Sheets["Shop"].Packages["Acme.Shop"].Sheets[0].Comments;
+        Assert.Equal(texts, read.Select(c => c.Text));
+        Assert.Equal([(0, -20), (40, -20), (80, -20)], read.Select(c => (c.X, c.Y)));
     }
 
     [Fact]

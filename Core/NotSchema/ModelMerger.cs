@@ -119,13 +119,13 @@ public static class ModelMerger
         };
     }
 
-    internal static string FullName(string ns, string name) => ns == "" ? name : $"{ns}.{name}";
+    public static string FullName(string ns, string name) => ns == "" ? name : $"{ns}.{name}";
 
     /// <summary>
     /// A class or interface by its full name, else by its plain name: in <paramref name="ns"/> if there is one, else
     /// while the plain name is unique.
     /// </summary>
-    internal static T Find<T>(IReadOnlyDictionary<string, T> types, string name, string what, string where, string? ns = null)
+    public static T Find<T>(IReadOnlyDictionary<string, T> types, string name, string what, string where, string? ns = null)
     {
         if (types.TryGetValue(name, out var exact) || (ns != null && types.TryGetValue(FullName(ns, name), out exact)))
             return exact;

@@ -3,11 +3,11 @@ using Not.Schema;
 namespace Not.Designer;
 
 /// <summary>
-/// What the designer shows of an opened project: its accent colour (of its top layer), its layers (own and those it builds on) and their classes, what its file
+/// What the designer shows of an opened project: its accent colour (of its top layer), its languages (the invariant one first; the default ones if its file names none), its layers (own and those it builds on) and their classes, what its file
 /// refers to (<see cref="References"/>), and the modules it uses: the layers of other projects, the lowest first.
 /// </summary>
 public sealed record ProjectSummary(string Name, string Kind, string? Version, string? Description, string Path, string Top,
-    UiAccentView Accent, IReadOnlyList<ReferenceSummary> References, IReadOnlyList<ModuleSummary> Modules, IReadOnlyList<LayerSummary> Layers)
+    UiAccentView Accent, IReadOnlyList<string> Languages, IReadOnlyList<ReferenceSummary> References, IReadOnlyList<ModuleSummary> Modules, IReadOnlyList<LayerSummary> Layers)
 {
     /// <summary>Opens a project file, or the one project file in a folder.</summary>
     public static ProjectSummary Open(string path)
@@ -20,12 +20,14 @@ public sealed record ProjectSummary(string Name, string Kind, string? Version, s
         string Relative(string f) => System.IO.Path.GetRelativePath(folder, f).Replace('\\', '/');
         return new ProjectSummary(project.Definition.Name, project.Definition.Kind!, project.Definition.Version, project.Definition.Description, project.Path, project.Top,
             UiDesign.Accent(project),
+            project.Definition.Languages is { Count: > 0 } languages ? languages : NotProjectDefinition.DefaultLanguages,
             [.. project.Definition.References.Select(r => new ReferenceSummary(r.Id, r.Name, r.Version, r.Path, r.Git, r.Branch))],
             [.. from layer in project.Layers
                 where !layer.Own
                 let used = project.References.First(r => r.Path == layer.Project)
                 select new ModuleSummary(layer.Name, used.Definition.Name, used.Definition.Version, used.Path, used.Source,
-                    used.Source == ReferenceSource.Git ? used.Reference.Branch : null, used.By == project.Definition.Name ? null : used.By)],
+                    used.Source == ReferenceSource.Git ? used.Reference.Branch : null, used.By == project.Definition.Name ? null : used.By,
+                    used.Definition.Identity, ModuleRemoval.IsRemovable(project.Definition, used))],
             [.. project.Layers.Select(l => new LayerSummary(l.Name, l.Definitions.Select(d => d.Namespace).FirstOrDefault(n => n != "") ?? "", l.Own,
                 [.. l.Files.Model.Concat(l.Files.Ui).Concat(l.Files.Workflows).Concat(l.Files.Rules).Concat(l.Files.Events).Concat(l.Files.Settings).Select(Relative)],
                 [.. l.Definitions.SelectMany(d => d.DependsOn).Distinct()],
@@ -40,9 +42,11 @@ public sealed record ReferenceSummary(Guid? Id, string Name, string? Version, st
 /// <summary>
 /// A module as it is used: a layer of the project <see cref="Project"/> (one may hold several, e.g. Not: System and
 /// Security), that project's version, its file, where that was found, and the project whose reference it is
-/// (<see cref="Via"/>; null: the opened one's own).
+/// (<see cref="Via"/>; null: the opened one's own). <see cref="Id"/>: that project's identity (id, else name), to remove
+/// it by, if it is <see cref="Removable"/>.
 /// </summary>
-public sealed record ModuleSummary(string Name, string Project, string? Version, string Path, ReferenceSource Source, string? Branch, string? Via);
+public sealed record ModuleSummary(string Name, string Project, string? Version, string Path, ReferenceSource Source, string? Branch, string? Via,
+    string Id, bool Removable);
 
 /// <summary>A layer; <see cref="Extends"/>: classes of lower layers it adds properties to.</summary>
 public sealed record LayerSummary(string Name, string Namespace, bool Own, IReadOnlyList<string> Files, IReadOnlyList<string> DependsOn,

@@ -139,9 +139,34 @@ public sealed class ToolTests : IDisposable
         Assert.True(ProjectCheck.Check(file).Ok);
 
         var problem = Assert.Throws<ModelContextProtocol.McpException>(() => NotTools.AddProperties(file, "Shop", "Nobody", [new NewProperty("X", "string")]));
-        Assert.Contains("declares no class Nobody", problem.Message);
+        Assert.Contains("unknown class 'Nobody'", problem.Message);
         Assert.Throws<ModelContextProtocol.McpException>(() => NotTools.AddClass(file, "Shop", "Bad", properties: [new NewProperty("X", "text")]));
         Assert.Contains("\"ok\": true", NotTools.Validate(file));
+    }
+
+    [Fact]
+    public void Tools_AddPropertiesToAClassOfALowerLayer_ExtendsIt()
+    {
+        var file = NewShop();
+
+        var added = JsonNode.Parse(NotTools.AddProperties(file, "Shop", "User", [new NewProperty("Phone", "string", MaxLength: 30)]))!;
+        Assert.True(added["check"]!["ok"]!.GetValue<bool>(), added.ToJsonString());
+        NotTools.AddProperties(file, "Shop", "Not.Modules.Security.User", [new NewProperty("Birthday", "dateTime")]);
+
+        var model = File.ReadAllText(Path.Combine(Path.GetDirectoryName(file)!, "Shop.Model", "shop.yaml")).ReplaceLineEndings("\n");
+        Assert.Contains("""
+              - class: Not.Modules.Security.User
+                properties:
+                  - { id: 1, name: Phone, type: string, maxLength: 30 }
+                  - { id: 2, name: Birthday, type: dateTime }
+            """.ReplaceLineEndings("\n"), model);
+        Assert.Contains("extensions", NotTools.GetModel(file));
+
+        // An own class by its full name stays an own class.
+        NotTools.AddClass(file, "Shop", "Customer");
+        NotTools.AddProperties(file, "Shop", "Acme.Shop.Customer", [new NewProperty("Name", "string")]);
+        Assert.Equal("Name", Assert.Single(ModelDesign.Load(file).Own["Shop"].Classes.Single(c => c.Name == "Customer").Properties).Name);
+        Assert.Single(ModelDesign.Load(file).Own["Shop"].Extensions);
     }
 
     [Fact]

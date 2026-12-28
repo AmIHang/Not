@@ -186,6 +186,13 @@ public static partial class NotJsonSchema
             {
                 ["anyOf"] = new JsonArray(Primitive("string"), new JsonObject { ["type"] = "object", ["additionalProperties"] = Primitive("string") }),
             };
+        if (type == typeof(NotProjectDefinition) && key == "languages")
+            return new JsonObject
+            {
+                ["type"] = "array",
+                ["items"] = new JsonObject { ["type"] = "string", ["pattern"] = NotProjectLoader.LanguagePattern },
+                ["uniqueItems"] = true,
+            };
         if (type == typeof(AssociationEndDefinition) && key == "multiplicity")
             return new JsonObject { ["type"] = "string", ["enum"] = new JsonArray("0..1", "1", "*") };
         return null;

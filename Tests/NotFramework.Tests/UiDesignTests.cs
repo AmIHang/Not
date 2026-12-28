@@ -128,6 +128,39 @@ public sealed class UiDesignTests : IDisposable
         Assert.Equal(text.ReplaceLineEndings("\n"), File.ReadAllText(UiFile).ReplaceLineEndings("\n"));
     }
 
+    private ProjectSummary Languages(params string[] languages) => ProjectDetails.Save(new ProjectChange(Project, Languages: languages), new DiskStore());
+
+    [Fact]
+    public void TheProjectsLanguages_HaveTheInvariantOneFirst_AndKeepTheirOrder()
+    {
+        Create();
+        string Now() => File.ReadAllText(Project).ReplaceLineEndings("\n");
+        Assert.Equal(["en", "de"], ProjectSummary.Open(Project).Languages);   // the file names none
+
+        Assert.Equal(["en", "fr", "it"], Languages("en", "fr", "it").Languages);
+        Assert.StartsWith("name: Shop\nlanguages: [en, fr, it]\nlayers:\n", Now());
+        // The invariant texts, the project's others in its order, then those only the texts have.
+        Assert.Equal(["", "fr", "it", "de"], UiDesign.Load(Project).Languages);
+
+        Assert.Equal(["it", "en", "fr"], Languages("it", "en", "fr").Languages);
+        Assert.StartsWith("name: Shop\nlanguages: [it, en, fr]\nlayers:\n", Now());
+        Change(description: "Sells things");
+        Assert.StartsWith("name: Shop\ndescription: Sells things\nlanguages: [it, en, fr]\nlayers:\n", Now());
+        Assert.Equal(["it"], Languages("it").Languages);
+    }
+
+    [Fact]
+    public void LanguagesThatAreWrong_AreRejected_AndNothingIsWritten()
+    {
+        Create();
+        var text = File.ReadAllText(Project);
+
+        Assert.Contains("at least one language", Assert.Throws<ArgumentException>(() => Languages()).Message);
+        Assert.Contains("named twice", Assert.Throws<ModelDefinitionException>(() => Languages("en", "de", "en")).Message);
+        Assert.Contains("'de-AT' is no language", Assert.Throws<ModelDefinitionException>(() => Languages("en", "de-AT")).Message);
+        Assert.Equal(text, File.ReadAllText(Project));
+    }
+
     private ProjectSummary Change(string? name = null, string? version = null, string? description = null, string? accent = null)
         => ProjectDetails.Save(new ProjectChange(Project, name, version, description, accent), new DiskStore());
 

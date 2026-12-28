@@ -24,6 +24,8 @@ public static class NotMcp
         - Its UI file (*.ui.yaml) says how entities look (features, lists, forms, lookups, menus); workflows, rules and events
           have files of their own (*.workflows.yaml, *.rules.yaml, *.events.yaml), laid out like the UI file. A higher layer
           overlays what a lower one says; only the project's own layers are changed.
+        - A class of a lower layer is never changed itself: a higher layer adds properties to it with an entry in its own
+          'extensions' (add_properties does that) and associations with add_association. No interface or derived class is needed.
         Start with project_summary, read with get_model and get_ui, change with add_class, add_properties, add_association and
         save_ui. For other changes edit the files directly (get_schema gives each kind's JSON schema) and always call validate
         afterwards: it checks the project as its build does.
@@ -82,7 +84,7 @@ public sealed class NotTools
     public static string Validate([Description(ProjectHelp)] string project) => Serialize(ProjectCheck.Check(project));
 
     [McpServerTool(Name = "get_model", ReadOnly = true, Idempotent = true)]
-    [Description("The merged model: every layer's classes with their properties, interfaces and associations; 'own' has what the project's own layers declare, as their files have it.")]
+    [Description("The merged model: every layer's classes with their properties, interfaces and associations; 'own' has what the project's own layers declare (extensions: what they add to classes of lower layers), as their files have it.")]
     public static string GetModel([Description(ProjectHelp)] string project) => Answer(() =>
     {
         var view = ModelDesign.Load(project);
@@ -109,26 +111,40 @@ public sealed class NotTools
         [Description("Default: the layer's namespace.")] string? @namespace = null,
         [Description("The base class, by its full name or as the layer sees it; none: a root class.")] string? @base = null,
         NewProperty[]? properties = null)
-        => Change(project, layer, own =>
+        => Change(project, layer, (_, own) =>
         {
             var cid = own.Classes.Select(c => c.Cid).Concat(own.Interfaces.Select(i => i.Cid)).DefaultIfEmpty(0).Max() + 1;
             var added = new ClassDefinition { Cid = cid, Name = name, Namespace = @namespace, Base = @base };
-            Add(added.Properties, properties ?? []);
+            Add(added.Properties, properties ?? [], []);
             return own with { Classes = [.. own.Classes, added] };
         });
 
     [McpServerTool(Name = "add_properties", Destructive = false)]
-    [Description("Adds properties to a class of one of the project's own layers, each with a new id; the whole model is checked before the file is written.")]
+    [Description("Adds properties to a class, each with a new id: to one the layer declares, or to one of a lower layer (e.g. User of Security), which the layer then extends. The whole model is checked before the file is written.")]
     public static string AddProperties([Description(ProjectHelp)] string project,
-        [Description("The layer that declares the class.")] string layer,
-        [Description("The class's name (or full name).")] string @class,
+        [Description("The layer the properties go to, one of the project's own: the one that declares the class, or a higher one.")] string layer,
+        [Description("The class's name, or its full name where another class has the same.")] string @class,
         NewProperty[] properties)
-        => Change(project, layer, own =>
+        => Change(project, layer, (view, own) =>
         {
-            var target = own.Classes.FirstOrDefault(c => c.Name == @class || $"{c.Namespace}.{c.Name}" == @class)
-                ?? throw new ArgumentException($"Layer {layer} declares no class {@class} (a class of a lower layer gets properties through an extension: edit the file).");
-            Add(target.Properties, properties);
-            return own;
+            // The classes the layer sees: its own and those of the layers below, found as the model resolves names.
+            var ns = view.Layers.First(l => l.Name == layer).Namespace;
+            var lower = view.Layers.TakeWhile(l => l.Name != layer).Select(l => l.Name).Append(layer).ToHashSet();
+            var classes = view.Classes.Where(c => lower.Contains(c.Layer)).ToDictionary(c => c.FullName);
+            string Find(string name) => ModelMerger.Find(classes, name, "class", $"Layer '{layer}' extends", ns).FullName;
+
+            var declared = own.Classes.FirstOrDefault(c => c.Name == @class || ModelMerger.FullName(c.Namespace ?? ns, c.Name) == @class);
+            var full = declared != null ? ModelMerger.FullName(declared.Namespace ?? ns, declared.Name) : Find(@class);
+            var extensions = own.Extensions.Where(e => Find(e.Class) == full).ToList();
+            var used = extensions.SelectMany(e => e.Properties).Select(p => p.Id).ToList();
+            if (declared != null)
+            {
+                Add(declared.Properties, properties, used);
+                return own;
+            }
+            var extension = extensions.FirstOrDefault() ?? new ExtensionDefinition { Class = classes[full].Namespace == ns ? classes[full].Name : full };
+            Add(extension.Properties, properties, used);
+            return extensions.Count > 0 ? own : own with { Extensions = [.. own.Extensions, extension] };
         });
 
     [McpServerTool(Name = "add_association", Destructive = false)]
@@ -136,7 +152,7 @@ public sealed class NotTools
     public static string AddAssociation([Description(ProjectHelp)] string project, string layer,
         [Description("The source end: class, property (its navigation property) and multiplicity.")] AssociationEndDefinition source,
         [Description("The target end: class, property and multiplicity.")] AssociationEndDefinition target)
-        => Change(project, layer, own =>
+        => Change(project, layer, (_, own) =>
         {
             var id = own.Associations.Select(a => a.Id).DefaultIfEmpty(0).Max() + 1;
             return own with { Associations = [.. own.Associations, new AssociationDefinition { Id = id, Source = source, Target = target }] };
@@ -158,18 +174,19 @@ public sealed class NotTools
     // ── Changes of the model ──────────────────────────────────────────────────
 
     /// <summary>Changes what an own layer declares and saves it (with its sheets as they are), as the designer does.</summary>
-    private static string Change(string project, string layer, Func<OwnLayerView, OwnLayerView> change) => Answer(() =>
+    private static string Change(string project, string layer, Func<ModelView, OwnLayerView, OwnLayerView> change) => Answer(() =>
     {
         var view = ModelDesign.Load(project);
         var own = view.Own.GetValueOrDefault(layer)
             ?? throw new ArgumentException($"'{layer}' is none of the project's own layers ({string.Join(", ", view.Own.Keys)}).");
-        var changed = change(own);
-        var (_, written) = ModelDesign.Save(new ModelChange(project, view.Version, layer, changed.Classes, changed.Interfaces, changed.Associations,
-            view.Sheets.GetValueOrDefault(layer) ?? new SheetsDefinition()), Store);
+        var changed = change(view, own);
+        var (_, written) = ModelDesign.Save(new ModelChange(project, view.Version, [new LayerChange(layer, changed.Classes, changed.Interfaces, changed.Associations,
+            changed.Extensions, view.Sheets.GetValueOrDefault(layer) ?? new SheetsDefinition())]), Store);
         return new { written, check = ProjectCheck.Check(project) };
     });
 
-    private static void Add(List<PropertyDefinition> to, IEnumerable<NewProperty> properties)
+    /// <param name="used">Ids the layer uses for the class elsewhere (its extensions of it).</param>
+    private static void Add(List<PropertyDefinition> to, IEnumerable<NewProperty> properties, IReadOnlyList<int> used)
     {
         foreach (var p in properties)
         {
@@ -177,7 +194,7 @@ public sealed class NotTools
                 throw new ArgumentException($"'{p.Type}' is no property type; one of {string.Join(", ", Enum.GetNames<PropertyType>().Select(n => char.ToLowerInvariant(n[0]) + n[1..]))}.");
             to.Add(new PropertyDefinition
             {
-                Id = to.Select(x => x.Id).DefaultIfEmpty(0).Max() + 1, Name = p.Name, Type = type, Required = p.Required,
+                Id = to.Select(x => x.Id).Concat(used).DefaultIfEmpty(0).Max() + 1, Name = p.Name, Type = type, Required = p.Required,
                 MaxLength = p.MaxLength, Precision = p.Precision, Scale = p.Scale,
             });
         }

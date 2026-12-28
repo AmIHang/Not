@@ -9,7 +9,7 @@ import './not-ui.less';
 import './controls/builtIn';
 import { api, setLanguage, type Me, type MenuView } from './api';
 import { LoginView } from './views/LoginView';
-import { useRoute } from './route';
+import { useNavigation } from './route';
 import { withAccent } from './theme';
 import { MenuNav } from './views/MenuNav';
 import { useWorkflows } from './views/Workflow';
@@ -22,7 +22,7 @@ export interface NotAppProps {
   title?: string;
   /** The global menu shown as navigation (default "main", a menu of System.Object). */
   menu?: string;
-  /** UI cultures to switch between; the first is used unless the browser's language is one of them. */
+  /** Languages to switch between (default: the project's, from the server); the first is used unless the browser's is one of them. */
   languages?: string[];
   /** Mantine's theme; the accent colour the layers set goes over its primaryColor (its own colors may be named there). */
   theme?: MantineThemeOverride;
@@ -31,17 +31,21 @@ export interface NotAppProps {
 }
 
 /** An app shell around the server's UI: its menu as navigation, its lists and forms as views. */
-export function NotApp({ title = 'NotFramework', menu = 'main', languages = ['en', 'de'], theme: given, colorScheme = 'light' }: NotAppProps) {
+export function NotApp({ title = 'NotFramework', menu = 'main', languages: only, theme: given, colorScheme = 'light' }: NotAppProps) {
   const browser = navigator.language.slice(0, 2);
-  const [language, setCurrent] = useState(languages.includes(browser) ? browser : languages[0]);
+  const [chosen, setCurrent] = useState<string | null>(null);
   const [nav, setNav] = useState<MenuView | null>(null);
   const [changingPassword, setChangingPassword] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [opened, { toggle }] = useDisclosure();
-  const route = useRoute();
+  const { route, visit } = useNavigation();
   const workflows = useWorkflows();
   // Who is signed in (with security on the server); the views follow the user and their tenant.
   const [me, setMe] = useState<Me | null>(null);
+  // Until the server has said which languages there are, the browser's: the server answers in its default for another one.
+  const languages = only ?? (me ? me.languages ?? ['en', 'de'] : [browser]);
+  const wanted = chosen ?? browser;
+  const language = languages.includes(wanted) ? wanted : languages[0];
 
   const theme = useMemo(() => withAccent(given, me?.accent), [given, me?.accent]);
 
@@ -63,8 +67,9 @@ export function NotApp({ title = 'NotFramework', menu = 'main', languages = ['en
   if (!signedIn)
     return <MantineProvider theme={theme} defaultColorScheme={colorScheme}><LoginView me={me} title={title} onSignedIn={setMe} /></MantineProvider>;
 
-  // A new language, user or tenant renders every view again, so texts and data come for them.
-  const view = route.view === 'list' ? <ListView key={language + who + route.entity + route.list + route.lookup} {...route} />
+  // A new language, user or tenant renders every view again, so texts and data come for them; a list also starts again
+  // when it is navigated to, with the search and filters of the URL.
+  const view = route.view === 'list' ? <ListView key={`${language}${who}/${visit}`} {...route} />
     : route.view === 'form' ? <FormView key={`${language}${who}${route.entity}${route.oid}${route.form}`} {...route} />
     : null;
   const user = me.user;

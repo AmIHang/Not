@@ -42,6 +42,20 @@ colour (`accent: "#12b886"`, in quotes; its shades are made from it), one of Man
 Without one, the app's `primaryColor` counts (Mantine's default: blue). `<NotApp colorScheme="dark" />` shows the dark
 theme, `"auto"` the one of the user's system; the default is `"light"`.
 
+## Languages
+
+The languages to switch between are the project's (`languages` in the project file, from `GET /ui/auth/me`), the
+invariant one first; `<NotApp languages={['en']} />` offers others. Dates are formatted in English and German; for another
+language the app imports its locale: `import 'dayjs/locale/fr';`.
+
+## Search bar
+
+A list whose lookup has a `textFilter` or `filterFeatures` shows them in one bar: the quick search, a chip for every
+filter in use (with a button to remove it) and *Filter*, which opens the inputs of all filters. A filter feature's own
+style `initial-value` filters the list from the start, until the user removes it. What a list is searched and filtered
+by is part of the URL (`#/list/Contact?lookup=search&q=ada&f.HomeStation=3`), so it can be linked and is still there
+after going back from a form. The bar is exported as `SearchBar` for a project's own views.
+
 ## Styles
 
 Own styles are LESS (`src/not-ui.less`), class names prefixed with `not-`.

@@ -11,16 +11,23 @@ export interface ReferenceSummary { id: string | null; name: string; version: st
 /**
  * A module the project uses: a layer of another project (which may hold several, e.g. Not: System and Security), that
  * project's version and file, where it was found, and the project that refers to it (via; null: the opened one itself).
+ * id: that project's, to remove it by, if removable (referred to by the opened one itself, and not the framework).
  */
 export interface ModuleSummary {
   name: string; project: string; version: string | null; path: string; source: 'Folder' | 'Git' | 'Package' | 'UserFile'; branch: string | null; via: string | null;
+  id: string; removable: boolean;
 }
-/** references: what the project's file refers to; modules: those it uses, the lowest first; accent: the top layer's. */
+/** references: what the project's file refers to; modules: those it uses, the lowest first; accent: the top layer's; languages: codes, the invariant one first. */
 export interface ProjectSummary {
-  name: string; kind: ProjectKind; version: string | null; description: string | null; path: string; accent: UiAccent; references: ReferenceSummary[]; modules: ModuleSummary[];
+  name: string; kind: ProjectKind; version: string | null; description: string | null; path: string; accent: UiAccent; languages: string[]; references: ReferenceSummary[]; modules: ModuleSummary[];
 }
 /** What the overview changes: only the values given ("": none). accent: the top layer's colour for every theme. */
-export type ProjectChange = Partial<Record<'name' | 'version' | 'description' | 'accent', string>>;
+export type ProjectData = Partial<Record<'name' | 'version' | 'description' | 'accent', string>>;
+/** languages: all of them, the invariant one first. */
+export type ProjectChange = ProjectData & { languages?: string[] };
+
+/** A language a project may name: its code (de) and its English name. */
+export interface Language { code: string; name: string }
 
 /** An application is hosted; a module only gives layers to other projects. */
 export type ProjectKind = 'application' | 'module';
@@ -54,6 +61,7 @@ export const api = {
     call<FrameworkVersion[]>('GET', `/versions?git=${encodeURIComponent(git)}&experimental=${experimental}`),
   open: (path: string) => call<ProjectSummary>('GET', `/project?path=${encodeURIComponent(path)}`),
   change: (path: string, change: ProjectChange) => call<ProjectSummary>('PUT', '/project', { path, ...change }),
+  languages: () => call<Language[]>('GET', '/languages'),
   create: (project: NewProject) => call<{ project: ProjectSummary; log: string[] }>('POST', '/project', project),
   /**
    * Hears of changes of the project's files (by an editor, an AI agent, git or another designer): onChange with the
@@ -83,6 +91,8 @@ export const modules = {
     call<{ modules: ModuleFound[]; problems: string[] }>('GET', `/modules?path=${enc(path)}&q=${enc(q)}&prerelease=${prerelease}`),
   /** Lets the project build on the module: reference, dependsOn of its top layer, package references, restore. */
   add: (path: string, id: string, version: string) => call<{ project: ProjectSummary; log: string[] }>('POST', '/modules', { path, id, version }),
+  /** Takes a project out again, with all its modules; a problem, and nothing changed, if the model still needs it. */
+  remove: (path: string, id: string) => call<{ project: ProjectSummary; log: string[] }>('DELETE', `/modules?path=${enc(path)}&id=${enc(id)}`),
 };
 
 // ── The model (classes, properties and the sheets they are drawn on) ─────────
@@ -123,8 +133,10 @@ export interface SheetPlace { x: number; y: number }
 export interface SheetEnd { side: 'Left' | 'Right' | 'Top' | 'Bottom'; at: number }
 /** The ends of an association that were moved; the others are placed by the designer. */
 export interface SheetAssociation { source: SheetEnd | null; target: SheetEnd | null }
+/** A text on a sheet, for its readers only. */
+export interface SheetComment { x: number; y: number; text: string }
 /** classes: by name, plain for those of the package, else full; associations: by id, plain for those of the sheet's layer, else after the layer's name. */
-export interface Sheet { name: string; classes: Record<string, SheetPlace>; associations: Record<string, SheetAssociation> }
+export interface Sheet { name: string; classes: Record<string, SheetPlace>; associations: Record<string, SheetAssociation>; comments: SheetComment[] }
 export interface Sheets { packages: Record<string, { sheets: Sheet[] }> }
 
 /** version: of the files a save changes; sheets: by layer. */
@@ -138,13 +150,15 @@ export interface ModelView {
   own: Record<string, OwnLayer>;
   sheets: Record<string, Sheets>;
 }
-export interface OwnLayer { classes: ClassDefinition[]; interfaces: InterfaceDefinition[]; associations: AssociationDefinition[] }
+/** What a layer adds to a class of a layer below (class: as the layer names it), without an interface or a derived class. */
+export interface ExtensionDefinition { class: string; interfaces: string[]; properties: PropertyDefinition[] }
+export interface OwnLayer { classes: ClassDefinition[]; interfaces: InterfaceDefinition[]; associations: AssociationDefinition[]; extensions: ExtensionDefinition[] }
 
 export const model = {
   load: (path: string) => call<ModelView>('GET', `/model?path=${encodeURIComponent(path)}`),
-  /** Saves what a layer declares (as it shall be) and its sheets; the server checks the model first. */
-  save: (path: string, version: string, layer: string, own: OwnLayer, sheets: Sheets) =>
-    call<{ model: ModelView; written: string[] }>('POST', '/model', { path, version, layer, ...own, sheets }),
+  /** Saves what layers declare (as it shall be) and their sheets, all or nothing; the server checks the model first. */
+  save: (path: string, version: string, layers: (OwnLayer & { layer: string; sheets: Sheets })[]) =>
+    call<{ model: ModelView; written: string[] }>('POST', '/model', { path, version, layers }),
 };
 
 // ── The UI (how entities are shown), as the layer's UI file writes it ───────
@@ -185,11 +199,13 @@ export const ui = {
 
 /** A change a next update script makes; dataLoss: it may lose data (a dropped column, a narrower type). */
 export interface SchemaChange { table: string; text: string; dataLoss: boolean }
-/** What a next script would change, its SQL, the scripts there are; file: the script just written. */
-export interface SchemaState { file: string | null; provider: string; changes: SchemaChange[]; sql: string; scripts: string[] }
+/** The script written; file null: the scripts cover the model, so none was needed. */
+export interface WrittenScript { file: string | null; changes: SchemaChange[] }
 
 export const schema = {
-  /** The project's web app compares (it is built first, which takes a while). */
-  pending: (path: string) => call<SchemaState>('GET', `/schema?path=${encodeURIComponent(path)}`),
-  write: (path: string, name: string) => call<SchemaState>('POST', '/schema', { path, name }),
+  /**
+   * Writes the next script if the saved model has changes no script covers (the project's web app is built for that,
+   * which takes a while). asked: by the user, so a project without such an app is a problem, not just nothing to do.
+   */
+  update: (path: string, asked: boolean) => call<WrittenScript>('POST', '/schema', { path, asked }),
 };

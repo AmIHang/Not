@@ -50,7 +50,7 @@ public static class NotPackager
             builder.Files.Add(new PhysicalPackageFile { SourcePath = file, TargetPath = $"{Folder}/{relative}" });
             return relative;
         }
-        var packaged = new NotProjectDefinition { Id = definition.Id, Name = definition.Name, Kind = definition.Kind, Version = definition.Version, Description = definition.Description };
+        var packaged = new NotProjectDefinition { Id = definition.Id, Name = definition.Name, Kind = definition.Kind, Version = definition.Version, Description = definition.Description, Languages = definition.Languages };
         foreach (var layer in project.Layers.Where(l => l.Own))
             packaged.Layers.Add(new NotProjectLayer
             {

@@ -26,18 +26,19 @@ function NameFields({ box, all, layerNamespace, namespace: initial, onRename }: 
   );
 }
 
-function Properties({ properties, types, onEdit }: {
-  properties: PropertyDefinition[]; types: string[]; onEdit: (step: (list: PropertyDefinition[]) => void) => void;
+function Properties({ title = 'Properties', properties, types, used = [], onEdit }: {
+  /** used: ids taken elsewhere, which a new property does not get. */
+  title?: string; properties: PropertyDefinition[]; types: string[]; used?: number[]; onEdit: (step: (list: PropertyDefinition[]) => void) => void;
 }) {
   const add = () => onEdit(list => {
     let name = 'Property';
     for (let i = 2; list.some(p => p.name === name); i++) name = `Property${i}`;
-    list.push({ id: Math.max(0, ...list.map(p => p.id)) + 1, name, type: 'String', required: false, maxLength: null, precision: null, scale: null });
+    list.push({ id: Math.max(0, ...used, ...list.map(p => p.id)) + 1, name, type: 'String', required: false, maxLength: null, precision: null, scale: null });
   });
   return (
     <Stack gap={0}>
       <Group justify="space-between" mb={4}>
-        <Text fw={500} size="sm">Properties</Text>
+        <Text fw={500} size="sm">{title}</Text>
         <Button size="compact-xs" variant="light" onClick={add}>Add</Button>
       </Group>
       {properties.length === 0 && <Text size="xs" c="dimmed">None yet.</Text>}
@@ -95,15 +96,28 @@ function Footer({ onSheet, onTakeOff, onRemove, what }: { onSheet: boolean; onTa
   );
 }
 
-/** Read only: a box of a layer the project builds on. */
-export function ForeignDialog({ box }: { box: Box }) {
+/** What one of the project's layers adds to an entity of a layer below; used: ids the layer has taken for the entity elsewhere. */
+export interface Extension { key: string; layer: string; properties: PropertyDefinition[]; used: number[]; onEdit: (step: (list: PropertyDefinition[]) => void) => void }
+
+function Extensions({ extensions, types }: { extensions: Extension[]; types: string[] }) {
+  return extensions.map(e => <Properties key={e.key} title={`Added by layer ${e.layer}`} properties={e.properties} types={types} used={e.used} onEdit={e.onEdit} />);
+}
+
+/** What a box has from elsewhere (interfaces, layers), without what the extensions above or below list. */
+const fromElsewhere = (box: Box, extensions: Extension[]) => box.properties.filter(p => p.from && !extensions.some(e => e.layer === p.from));
+
+/** A box of a layer the project builds on: read only, but the project's layers may add properties to an entity. */
+export function ForeignDialog({ box, types, extensions }: { box: Box; types: string[]; extensions: Extension[] }) {
   return (
     <Stack gap="xs">
-      <Text size="sm" c="dimmed">{box.fullName}, layer {box.layer} (read only)</Text>
+      <Text size="sm" c="dimmed">
+        {box.fullName}, layer {box.layer} (read only{extensions.length ? '; properties added here belong to your layer and are kept in the entity\'s table' : ''})
+      </Text>
       {box.base && <Text size="sm">Base: {box.base}</Text>}
       {box.interfaces.length > 0 && <Text size="sm">Interfaces: {box.interfaces.join(', ')}</Text>}
-      {box.properties.map(p => <Text key={`${p.from}-${p.name}`} size="sm">{p.name}: {typeText(p)}{p.required ? ', required' : ''}{p.from ? ` (from ${p.from})` : ''}</Text>)}
+      {[...box.properties.filter(p => !p.from), ...fromElsewhere(box, extensions)].map(p => <Text key={`${p.from}-${p.name}`} size="sm">{p.name}: {typeText(p)}{p.required ? ', required' : ''}{p.from ? ` (from ${p.from})` : ''}</Text>)}
       {box.references.map(r => <Text key={r.id} size="sm">{r.name} → {r.target}{r.required ? ', required' : ''}</Text>)}
+      <Extensions extensions={extensions} types={types} />
     </Stack>
   );
 }
@@ -144,9 +158,9 @@ function Related({ items, empty, onOpen, onRemove }: { items: Box[]; empty: stri
 
 const count = (n: number) => (n ? ` (${n})` : '');
 
-export function EntityDialog({ box, all, types, interfaces, definition, layerNamespace, associations, derived, onEdit,
+export function EntityDialog({ box, all, types, interfaces, definition, extensions, layerNamespace, associations, derived, onEdit,
   onOpenAssociation, onRemoveAssociation, onAddAssociation, ...actions }: BoxActions & {
-  box: Box; all: Box[]; types: string[]; interfaces: string[]; definition: ClassDefinition; layerNamespace: string;
+  box: Box; all: Box[]; types: string[]; interfaces: string[]; definition: ClassDefinition; extensions: Extension[]; layerNamespace: string;
   associations: EntityAssociation[]; derived: Box[];
   onEdit: (step: (c: ClassDefinition) => void) => void;
   onOpenAssociation: (layer: string, id: number) => void; onRemoveAssociation: (layer: string, id: number) => void;
@@ -181,8 +195,12 @@ export function EntityDialog({ box, all, types, interfaces, definition, layerNam
           <Tabs.Tab value="derived">Derived{count(derived.length)}</Tabs.Tab>
         </Tabs.List>
         <Tabs.Panel value="properties" pt="sm">
-          <Properties properties={definition.properties} types={types} onEdit={step => onEdit(c => step(c.properties))} />
-          {box.properties.filter(p => p.from).map(p => (
+          <Stack gap="sm">
+            <Properties properties={definition.properties} types={types} onEdit={step => onEdit(c => step(c.properties))}
+              used={extensions.filter(e => e.layer === box.layer).flatMap(e => e.properties.map(p => p.id))} />
+            <Extensions extensions={extensions} types={types} />
+          </Stack>
+          {fromElsewhere(box, extensions).map(p => (
             <Text key={`${p.from}-${p.name}`} size="xs" c="dimmed" mt={4}>{p.name}: {typeText(p)} (from {p.from})</Text>
           ))}
         </Tabs.Panel>
