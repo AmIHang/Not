@@ -2,10 +2,12 @@ import { Fragment, type ReactNode } from 'react';
 import { Group, Pagination, Table, Text } from '@mantine/core';
 import type { Field, ListView as List, Row } from '../api';
 import { display } from '../display';
+import { useMobile } from '../mobile';
 
 /**
  * The rows of a list page as a table: sortable columns (click again for descending), group rows, the total and
- * the pages. A list view and a collection in a form show their rows with it.
+ * the pages. A list view and a collection in a form show their rows with it. On a small screen every row is a card
+ * (see not-list--cards): the first column is its heading, the others are below with their titles.
  */
 export function ListTable({ data, orderBy, onOrder, page, onPage, onRow, actions }: {
   data: List;
@@ -21,11 +23,12 @@ export function ListTable({ data, orderBy, onOrder, page, onPage, onRow, actions
   const sortableBy = (c: Field) => data.sortable && c.type !== 'reference' && c.style.sortable !== false;
   const arrow = (c: Field) => (orderBy === c.name ? ' ▲' : orderBy === `${c.name} desc` ? ' ▼' : '');
   const groupOf = (row: Row) => data.groupBy.map(g => display(row.values[g], data.columns.find(c => c.name === g)!)).join(' · ');
+  const cards = useMobile();
   const width = data.columns.length + (actions ? 1 : 0);
 
   return (
     <>
-      <Table highlightOnHover striped>
+      <Table highlightOnHover striped={!cards} className={cards ? 'not-list--cards' : undefined}>
         <Table.Thead>
           <Table.Tr>
             {data.columns.map(c => (
@@ -46,7 +49,7 @@ export function ListTable({ data, orderBy, onOrder, page, onPage, onRow, actions
                   <Table.Tr className="not-list__group"><Table.Td colSpan={width}>{group || '—'}</Table.Td></Table.Tr>
                 )}
                 <Table.Tr className={onRow ? 'not-list__row' : undefined} onClick={onRow ? () => onRow(row) : undefined}>
-                  {data.columns.map(c => <Table.Td key={c.name}>{display(row.values[c.name], c)}</Table.Td>)}
+                  {data.columns.map(c => <Table.Td key={c.name} data-title={c.title}>{display(row.values[c.name], c)}</Table.Td>)}
                   {actions && <Table.Td className="not-list__actions" onClick={e => e.stopPropagation()}>{actions(row)}</Table.Td>}
                 </Table.Tr>
               </Fragment>

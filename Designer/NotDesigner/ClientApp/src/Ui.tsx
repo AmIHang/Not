@@ -502,12 +502,17 @@ function OrderBy({ value, sortable, onChange }: { value: string[]; sortable: str
 const strings = (v: Yaml | undefined) => (Array.isArray(v) ? v.map(x => String(x)) : []);
 const sortableOf = (entity: UiEntity) => entity.members.filter(m => m.kind === 'property' || m.kind === 'custom').map(m => m.name);
 
+/** The names of the entity's lists or forms, of this layer's file and below. */
+const namesOf = ({ own, below }: Pick<FieldProps, 'own' | 'below'>, section: 'lists' | 'forms') =>
+  [...new Set([below, own ?? undefined].flatMap(from => Object.keys((get(from, [section]) as YamlObject) ?? {})))].sort();
+
 function Lists({ entity, languages, ...props }: Omit<FieldProps, 'path'> & { entity: UiEntity; languages: string[]; origin: (unit: string) => ReactNode }) {
   const features = entity.members.map(m => m.name);
   const sortable = sortableOf(entity);
+  const lists = namesOf(props, 'lists');
   return (
     <Units section="lists" noun="list" entity={entity} make={() => ({ columns: sortable.slice(0, 3) })} {...props}>
-      {({ value: list, edit, field }) => {
+      {({ name, value: list, edit, field }) => {
         const columns = (Array.isArray(list.columns) ? list.columns : []).map(columnOf);
         const write = (cs: typeof columns) => cs.map(x => column(x.name, x.style));
         return <>
@@ -538,6 +543,7 @@ function Lists({ entity, languages, ...props }: Omit<FieldProps, 'path'> & { ent
             <ValueField label="Rows per page" kind="number" path={['style', 'list-page-length']} {...field} />
             <ValueField label="Sortable by the user" kind="bool" path={['style', 'sortable']} {...field} />
           </Group>
+          <ValueField label="On small screens show instead" kind="select" data={lists.filter(l => l !== name)} path={['style', 'mobile-alternative']} {...field} />
         </>;
       }}
     </Units>
@@ -547,14 +553,15 @@ function Lists({ entity, languages, ...props }: Omit<FieldProps, 'path'> & { ent
 function Forms({ entity, languages, ...props }: Omit<FieldProps, 'path'> & { entity: UiEntity; languages: string[]; origin: (unit: string) => ReactNode }) {
   // The preview's language: the first one that is not the fallback, if there is one.
   const [language, setLanguage] = useState(languages.find(l => l) ?? '');
-  const forms = [...new Set([...Object.keys((get(props.below, ['forms']) as YamlObject) ?? {}), ...Object.keys((get(props.own ?? undefined, ['forms']) as YamlObject) ?? {})])].sort();
+  const forms = namesOf(props, 'forms');
   const titleOf = (feature: string) => {
     const title = effective(props.own, props.below, ['features', feature, 'style', 'title']).value;
     return textOf(title, language) ?? textOf(title, '') ?? feature;
   };
   return (
     <Units section="forms" noun="form" entity={entity} make={() => ({ items: sortableOf(entity).slice(0, 3).map(f => ({ feature: f })) })} {...props}>
-      {({ name, value, edit }) => <>
+      {({ name, value, edit, field }) => <>
+        <ValueField label="On small screens show instead" kind="select" data={forms.filter(f => f !== name)} path={['style', 'mobile-alternative']} {...field} />
         <Group gap="xs">
           <Text size="xs" c="dimmed">Preview in</Text>
           <Select size="xs" w={90} allowDeselect={false} data={languages.map(l => ({ value: l, label: languageTitle(l) }))} value={language} onChange={v => setLanguage(v ?? '')} />

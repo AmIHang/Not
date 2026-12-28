@@ -9,6 +9,50 @@
   }
 }
 
+// A list on a small screen: every row a card, the column titles above them to sort by.
+.not-list--cards {
+  &, tbody, tr, td { display: block; }
+  thead tr {
+    display: flex;
+    flex-wrap: wrap;
+    border: 0;
+  }
+  th {
+    width: auto !important;   // the column's own width is for the table
+    padding: 0.35rem 0.75rem 0.35rem 0;
+    font-size: var(--mantine-font-size-xs);
+  }
+  tbody tr {
+    position: relative;
+    margin-bottom: var(--mantine-spacing-xs);
+    padding: var(--mantine-spacing-xs) var(--mantine-spacing-sm);
+    border: 1px solid var(--mantine-color-default-border);
+    border-radius: var(--mantine-radius-default);
+  }
+  tbody td {
+    padding: 0.1rem 0;
+    overflow-wrap: anywhere;
+    &:empty { display: none; }
+    &:first-child { font-weight: 600; }
+    &[data-title]:not(:first-child)::before {
+      content: attr(data-title) ": ";
+      color: var(--mantine-color-dimmed);
+    }
+  }
+  .not-list__group { padding: 0.35rem var(--mantine-spacing-sm); }
+  .not-list__actions {
+    position: absolute;
+    top: 0.35rem;
+    right: 0.35rem;
+    width: auto;
+  }
+}
+
+// iOS zooms into an input with a smaller font when it gets the focus.
+@media (pointer: coarse) {
+  .mantine-Input-input { font-size: 1rem; }
+}
+
 .not-field--left {
   display: grid;
   grid-template-columns: @label-width 1fr;

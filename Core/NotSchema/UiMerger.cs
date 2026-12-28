@@ -489,15 +489,21 @@ internal static partial class UiMerger
             Order(list.OrderBy, members, at);
             Require(list.Style.GetValueOrDefault(UiStyles.PageLength) is null or (long and > 0L and <= 1000L),
                 $"{at}: {UiStyles.PageLength} must be a number between 1 and 1000.");
+            CheckAlternative(list.Style, ui.Lists.Keys, ui, "list", at);
         }
         foreach (var (name, form) in ui.Forms)
         {
             CheckItems(form.Items, ui, members, targetOf, "section", $"{where}, form '{name}'");
             CheckRefs(ui, name, [], $"{where}, form '{name}'");
+            CheckAlternative(form.Style, ui.Forms.Keys, ui, "form", $"{where}, form '{name}'");
         }
         foreach (var (name, lookup) in ui.Lookups)
             CheckLookup(lookup, ui, members, targetOf, $"{where}, lookup '{name}'");
     }
+
+    private static void CheckAlternative(Dictionary<string, object?> style, IEnumerable<string> names, UiEntityDefinition ui, string kind, string where)
+        => Require(style.GetValueOrDefault(UiStyles.MobileAlternative) is not { } other || names.Contains(other.ToString()!),
+            $"{where}: '{ui.Name}' has no {kind} '{style.GetValueOrDefault(UiStyles.MobileAlternative)}' ({UiStyles.MobileAlternative}).");
 
     /// <summary>The target entity (and its members) a reference feature of an entity points to, or null.</summary>
     private delegate (UiEntityDefinition Ui, Dictionary<string, MemberKind> Members)? Targets(string entity, string feature);

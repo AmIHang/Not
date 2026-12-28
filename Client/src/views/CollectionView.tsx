@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { ActionIcon, Alert, Button, Group, Modal, Stack, Text } from '@mantine/core';
 import { api, type Field, type ListView as List, type Row } from '../api';
+import { useOpenedMobile } from '../mobile';
 import { navigate } from '../route';
 import { ListTable } from './ListTable';
 import { useWarnings } from './Warnings';
@@ -17,17 +18,18 @@ export function CollectionView({ field, label, owner }: { field: Field; label?: 
   const [version, setVersion] = useState(0);
   const [deleting, setDeleting] = useState<Row | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
+  const mobile = useOpenedMobile();
 
   useEffect(() => {
     if (owner.oid === undefined) return;
     let cancelled = false;
     const take = data?.pageSize;
-    api.collection(owner.entity, owner.oid, field.name, { list: collection.list, skip: take ? (page - 1) * take : 0, take, orderBy })
+    api.collection(owner.entity, owner.oid, field.name, { list: collection.list, skip: take ? (page - 1) * take : 0, take, orderBy, mobile })
       .then(result => !cancelled && setData(result))
       .catch(e => !cancelled && setProblem(e.message));
     return () => { cancelled = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the page size comes with the result
-  }, [owner.entity, owner.oid, field.name, collection.list, page, orderBy, version]);
+  }, [owner.entity, owner.oid, field.name, collection.list, page, orderBy, version, mobile]);
 
   const warnings = useWarnings();
   const remove = (row: Row) => {

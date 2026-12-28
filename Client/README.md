@@ -34,6 +34,13 @@ also under the names `TextBox`, `DatePicker`, `ColorPicker` and `Label`. Own con
 own with `registerControl(name, Component)`; a control gets `ControlProps` (field, value, onChange, label, error,
 readOnly, owner, mode) and may be written without Mantine.
 
+## Small screens
+
+Below Mantine's `sm` breakpoint the navigation opens with a button and closes once the user chose something, lists show
+every row as a card (the first column is its heading) and titles stand above their controls, also with
+`title-placement: left`. A list or form whose style names a `mobile-alternative` shows that one instead; which one is
+decided when the view opens, so turning the phone keeps what the user typed. Own controls should not need a fixed width.
+
 ## Accent colour and dark theme
 
 The layers of the project set the accent colour in their UI files (`accent: teal`, or by theme

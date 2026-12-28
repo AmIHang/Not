@@ -90,6 +90,8 @@ public static class UiStyles
     public const string Lookup = "lookup";
     /// <summary>List or column: false forbids sorting by the client.</summary>
     public const string Sortable = "sortable";
+    /// <summary>List or form: the one of the same entity that is shown instead on a small screen, e.g. a phone.</summary>
+    public const string MobileAlternative = "mobile-alternative";
     /// <summary>List: rows per page.</summary>
     public const string PageLength = "list-page-length";
     /// <summary>Custom feature or its placement: false computes it once, when the form shows it, not again on every change.</summary>
@@ -162,6 +164,7 @@ public class UiFeatureDefinition
 /// <summary>Which features a list shows as columns, how it is ordered and grouped.</summary>
 public class UiListDefinition
 {
+    /// <summary>E.g. mobile-alternative: the list of the entity shown instead on a small screen.</summary>
     public Dictionary<string, object?> Style { get; set; } = [];
     /// <summary>Properties and references, no collections. An entry may carry a style: { name: Phone, style: { width: 120 } }.</summary>
     public List<string> Columns { get; set; } = [];
@@ -177,6 +180,7 @@ public class UiListDefinition
 
 public class UiFormDefinition
 {
+    /// <summary>E.g. mobile-alternative: the form of the entity shown instead on a small screen.</summary>
     public Dictionary<string, object?> Style { get; set; } = [];
     public List<UiFormItem> Items { get; set; } = [];
 }
