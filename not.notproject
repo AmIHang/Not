@@ -3,7 +3,7 @@
 id: 9f5b1f3d-4da9-4861-a6e8-c9c9e23e85b2
 name: Not
 kind: module
-version: 0.1.0
+version: 0.2.0
 layers:
   - model: [Core/Modules/System/system.yaml]
     ui: [Core/Modules/System/system.ui.yaml]
