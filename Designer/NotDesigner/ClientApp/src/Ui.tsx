@@ -1,32 +1,25 @@
 import { useMemo, useState, type ReactNode } from 'react';
 import {
-  ActionIcon, Alert, Anchor, Autocomplete, Badge, Button, Checkbox, ColorSwatch, Group, Modal, MultiSelect, NavLink, NumberInput, ScrollArea, Select, Stack,
+  ActionIcon, Alert, Anchor, Badge, Button, Checkbox, Group, Modal, MultiSelect, NavLink, NumberInput, ScrollArea, Select, Stack,
   TagsInput, Tabs, Text, TextInput, Title, Tooltip,
 } from '@mantine/core';
 import { AddChoice, AddNamed } from './AddButton';
 import { MenuEditor } from './MenuEditor';
 import { languageTitle, Origin, OtherStyles, TextsField, ValueField, type FieldProps } from './uiFields';
 import { FormBuilder } from './FormBuilder';
-import { ui as uiApi, type UiAccent, type UiEntity, type UiKind, type UiMember, type UiView, type Yaml, type YamlObject } from './api';
+import { ui as uiApi, type UiEntity, type UiKind, type UiMember, type UiView, type Yaml, type YamlObject } from './api';
 import { RulesEditor } from './RulesEditor';
 import { WorkflowsEditor } from './WorkflowsEditor';
 import { EventsEditor } from './EventsEditor';
-import { ColorButton, toHex } from '../../../../Client/src/controls/ColorField';
 import { OutdatedNotice, useFollowedView, useLeave, useOutdated, useUnsaved } from './files';
 import {
-  ACCENTS, column, columnOf, CONTROLS, cssColor, DEFAULT_ACCENT, diffLines, unitValue, effective, get, isObject, overridesOf, resultOf, set, textOf, toYaml, withText,
+  ACCENTS, column, columnOf, CONTROLS, diffLines, unitValue, effective, get, isObject, overridesOf, resultOf, set, textOf, toYaml,
 } from './uiState';
 
 /** What the layer's UI file sets, by entity (null: nothing). */
 type Drafts = Record<string, YamlObject | null>;
 
-/** What the file sets for the whole application (its accent), among the drafts like an entity; no entity has this name. */
-const LAYER = '(layer)';
-
-const ownOf = (view: UiView): Drafts => ({
-  ...Object.fromEntries(view.entities.map(e => [e.fullName, e.own ? structuredClone(e.own) : null])),
-  ...(view.accent ? { [LAYER]: view.accent.own === null ? null : { accent: structuredClone(view.accent.own) } } : {}),
-});
+const ownOf = (view: UiView): Drafts => Object.fromEntries(view.entities.map(e => [e.fullName, e.own ? structuredClone(e.own) : null]));
 
 /**
  * The entities of one of a layer's files (the UI, or its workflows, rules or events): a tree on the right, the
@@ -77,9 +70,8 @@ function Editor({ path, view, latest, onSaved, setLayer, chosen, setChosen }: {
   const save = async () => {
     setSaving(true); setProblem(null);
     try {
-      const entities = Object.fromEntries(changed.filter(k => k !== LAYER).map(k => [k, current[k]]));
-      const accent = changed.includes(LAYER) ? { value: current[LAYER]?.accent ?? null } : undefined;
-      const result = await uiApi.save(path, view.version, view.layer, entities, view.kind, accent);
+      const entities = Object.fromEntries(changed.map(k => [k, current[k]]));
+      const result = await uiApi.save(path, view.version, view.layer, entities, view.kind);
       onSaved(result.ui);
     } catch (e) {
       setProblem((e as Error).message);
@@ -93,11 +85,11 @@ function Editor({ path, view, latest, onSaved, setLayer, chosen, setChosen }: {
       <div className="er-main">
         <Group className="er-toolbar" gap="xs" px="xs" py={6} justify="space-between" wrap="nowrap">
           <Group gap="xs" wrap="nowrap">
+            <Text fw={500} size="sm">{entity?.fullName.replace(/\.([^.]*)$/, ' › $1')}</Text>
             {view.layers.length > 1
               ? <Select size="xs" aria-label="Layer" allowDeselect={false} data={[...view.layers].reverse()} value={view.layer}
                   onChange={l => l && l !== view.layer && leave(() => setLayer(l))} />
-              : <Text size="sm" c="dimmed">Layer {view.layer}:</Text>}
-            <Text size="sm" c="dimmed">{view.file ?? 'no file yet (made on saving)'}</Text>
+              : <Text size="xs" c="dimmed">Layer {view.layer}</Text>}
           </Group>
           {view.app && (
             <Tooltip multiline w={320} label="The app, running while developing (dotnet run in its web project), reads its UI again whenever you save here: reload its page to see the change.">
@@ -105,6 +97,9 @@ function Editor({ path, view, latest, onSaved, setLayer, chosen, setChosen }: {
             </Tooltip>
           )}
           <Group gap="xs" wrap="nowrap">
+            {view.kind === 'ui' && entity && current[entity.fullName] && (
+              <Button size="xs" variant="subtle" color="red" onClick={() => change(entity.fullName, o => { for (const k of Object.keys(o)) delete o[k]; })}>Remove all set here</Button>
+            )}
             <Button size="xs" variant="subtle" disabled={history.at === 0} onClick={() => setHistory({ ...history, at: history.at - 1 })}>Undo</Button>
             <Button size="xs" variant="subtle" disabled={history.at === history.list.length - 1} onClick={() => setHistory({ ...history, at: history.at + 1 })}>Redo</Button>
             <Button size="xs" disabled={!changed.length} loading={saving} onClick={() => void save()}>{changed.length ? 'Save' : 'Saved'}</Button>
@@ -113,9 +108,7 @@ function Editor({ path, view, latest, onSaved, setLayer, chosen, setChosen }: {
         {outdated && latest && <OutdatedNotice onTake={() => onSaved(latest)} />}
         {problem && <Alert color="red" withCloseButton onClose={() => setProblem(null)} m="xs">{problem}</Alert>}
         <ScrollArea className="ui-content">
-          {chosen === LAYER && view.accent
-            ? <LayerEditor layer={view.layer} accent={view.accent} own={current[LAYER]} onChange={step => change(LAYER, step)} />
-            : entity
+          {entity
             ? view.kind === 'ui'
               ? <EntityEditor key={entity.fullName} entity={entity} own={current[entity.fullName]} languages={view.languages}
                   entities={view.entities} onChange={step => change(entity.fullName, step)} onDiff={setDiff} />
@@ -177,14 +170,6 @@ function EntityTree({ view, own, chosen, onChoose }: { view: UiView; own: Drafts
       <TextInput size="xs" m="xs" placeholder="Filter: namespace, entity…" value={filter} onChange={e => setFilter(e.currentTarget.value)}
         rightSection={filter && <ActionIcon size="xs" variant="subtle" color="gray" onClick={() => setFilter('')} aria-label="Clear">✕</ActionIcon>} />
       <ScrollArea className="er-tree-items">
-        {view.accent && !q && (
-          <NavLink label="Application" description={`accent colour, set in ${view.layer}`} active={chosen === LAYER} onClick={() => onChoose(LAYER)}
-            leftSection={<span className="er-tree-icon">◐</span>} rightSection={own[LAYER] && (
-              <Tooltip label={view.accent.origin ? `Overrides ${view.accent.origin}` : 'Set in this layer'}>
-                <span className={view.accent.origin ? 'ui-set-dot ui-override-dot' : 'ui-set-dot'} />
-              </Tooltip>
-            )} />
-        )}
         {nodes.sort((a, b) => a.name.localeCompare(b.name)).map(render)}
         {nodes.length === 0 && <Text size="xs" c="dimmed" p="xs">Nothing matches.</Text>}
       </ScrollArea>
@@ -203,52 +188,6 @@ function SetDot({ entity, own }: { entity: UiEntity; own: YamlObject | null }) {
   );
 }
 
-// ── The application ───────────────────────────────────────────────────────────
-
-/** What the layer sets for the whole application: its accent colour, for every theme and for single ones. */
-function LayerEditor({ layer, accent, own, onChange }: {
-  layer: string; accent: UiAccent; own: YamlObject | null; onChange: (step: (own: YamlObject) => void) => void;
-}) {
-  const mine = own?.accent;
-  const every = textOf(mine, '');
-  // A colour for every theme starts anew: the lower layers' colours of single themes do not count then (as the merger has it).
-  const below = (theme: string) => (theme !== '' && every !== undefined ? undefined : textOf(accent.below, theme));
-  const themes = [...new Set(['', 'dark', ...[mine, accent.below].flatMap(v => (isObject(v) ? Object.keys(v) : []))])];
-  const put = (theme: string, color: string) => {
-    if (color !== (textOf(mine, theme) ?? '')) onChange(o => set(o, ['accent'], withText(o.accent, theme, color)));
-  };
-  return (
-    <Stack p="md" gap="sm">
-      <div>
-        <Title order={4}>Application</Title>
-        <Text size="xs" c="dimmed">What the layer {layer} sets for the whole application; a higher layer may set its own.</Text>
-        {own && accent.origin && <Text size="xs" c="orange.8">Overrides {accent.origin}: accent</Text>}
-      </div>
-      <Title order={5}>Accent colour</Title>
-      {themes.map(theme => {
-        const value = textOf(mine, theme);
-        const fallback = below(theme) ?? (theme === '' ? undefined : every ?? textOf(accent.below, '')) ?? DEFAULT_ACCENT;
-        return (
-          <Group key={theme} gap={6} wrap="nowrap" align="flex-end" maw={360}>
-          <Autocomplete key={value ?? ''} size="xs" flex={1} data={ACCENTS} placeholder={fallback} defaultValue={value ?? ''}
-            label={<Group gap={6} wrap="nowrap">
-              <span>{theme === '' ? 'Every theme' : `${theme[0].toUpperCase()}${theme.slice(1)} theme`}</span>
-              <Origin here={value !== undefined} below={below(theme)} />
-            </Group>}
-            description={theme === '' ? undefined : 'Empty: the colour for every theme'}
-            leftSection={<Swatch color={value ?? fallback} />} renderOption={({ option }) => <Group gap="xs"><Swatch color={option.value} />{option.value}</Group>}
-            onOptionSubmit={v => put(theme, v)} onBlur={e => { const v = e.currentTarget.value.trim(); put(theme, (v.startsWith('#') ? toHex(v) : undefined) ?? v); }} />
-          <ColorButton size={30} label="Pick a colour" color={cssColor(value ?? fallback)} onChange={hex => put(theme, hex)} />
-          </Group>
-        );
-      })}
-      <Text size="xs" c="dimmed">A hex colour, one of the palette, or one the application's client adds to its theme.</Text>
-    </Stack>
-  );
-}
-
-const Swatch = ({ color }: { color: string }) => <ColorSwatch size={14} color={cssColor(color)} />;
-
 // ── An entity ─────────────────────────────────────────────────────────────────
 
 function EntityEditor({ entity, own, languages, entities, onChange, onDiff }: {
@@ -266,13 +205,6 @@ function EntityEditor({ entity, own, languages, entities, onChange, onDiff }: {
   const properties = shown.members.filter(m => m.kind === 'property' || m.kind === 'custom').map(m => m.name);
   return (
     <Stack p="md" gap="sm">
-      <Group justify="space-between">
-        <div>
-          <Title order={4}>{entity.fullName.split('.').pop()}</Title>
-          <Text size="xs" c="dimmed">{entity.fullName}</Text>
-        </div>
-        {own && <Button size="xs" variant="subtle" color="red" onClick={() => onChange(o => { for (const k of Object.keys(o)) delete o[k]; })}>Remove all set here</Button>}
-      </Group>
       <Tabs defaultValue="general" keepMounted={false}>
         <Tabs.List>
           <Tabs.Tab value="general">General</Tabs.Tab>
@@ -626,10 +558,6 @@ function LogicEntity({ kind, entity, own, languages, path, entities, saved, onCh
     return <Text c="dimmed" size="sm" p="md">{entity.fullName} is a view model and has no {kind}. Choose an entity on the right.</Text>;
   return (
     <Stack p="md" gap="sm">
-      <div>
-        <Title order={4}>{entity.fullName.split('.').pop()}</Title>
-        <Text size="xs" c="dimmed">{entity.fullName}</Text>
-      </div>
       {kind === 'rules' && <RulesEditor entity={entity} own={own} languages={languages} origin={origin} onChange={onChange} />}
       {kind === 'events' && <EventsEditor entity={entity} entities={entities} own={own} languages={languages} origin={origin} onChange={onChange} />}
       {kind === 'workflows' && <WorkflowsEditor path={path} entity={entity} entities={entities} own={own} languages={languages} saved={saved} origin={origin} onChange={onChange} />}

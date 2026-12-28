@@ -159,17 +159,17 @@ public static partial class UiDesign
         return Accent(project, top, BelowUi(project, top));
     }
 
-    /// <summary>Sets the top layer's accent colour for every theme ("": none); its colours of single themes stay.</summary>
-    internal static void SetAccent(string path, string color, IProjectStore store)
+    /// <summary>Sets the top layer's accent colours of the themes given ("": every theme; a colour "": none); those of other themes stay.</summary>
+    internal static void SetAccent(string path, IReadOnlyDictionary<string, string> changes, IProjectStore store)
     {
         var view = Load(path);
+        var own = view.Accent!.Own as JsonObject ?? (view.Accent.Own is { } color ? new JsonObject { [""] = color.DeepClone() } : []);
         var colors = new JsonObject();
-        if (color != "")
-            colors[""] = color;
-        if (view.Accent!.Own is JsonObject own)
-            foreach (var (theme, value) in own.Where(o => o.Key != ""))
-                colors[theme] = value?.DeepClone();
-        JsonNode? accent = colors.Count == 0 ? null : colors.Count == 1 && color != "" ? color : colors;
+        // The colour for every theme first.
+        foreach (var theme in own.Select(o => o.Key).Union(changes.Keys).OrderBy(t => t != ""))
+            if ((changes.TryGetValue(theme, out var changed) ? changed?.Trim() : own[theme]?.GetValue<string>()) is { Length: > 0 } value)
+                colors[theme] = value;
+        var accent = colors.Count == 0 ? null : colors.Count == 1 && colors[""] is { } every ? every.DeepClone() : colors;
         Save(new UiChange(path, view.Version, view.Layer, [], Accent: new AccentChange(accent)), store);
     }
 

@@ -12,9 +12,10 @@ import { IconCard } from './IconCard';
 import { AndroidCard, AppIdInput, suggestedAppId } from './AndroidCard';
 import { UpdateScriptsDialog, UpdateScriptsRunning, useUpdateScripts } from './UpdateScripts';
 import { FilesRevision, useLeave, useUnsaved } from './files';
-import { cssColor, DEFAULT_ACCENT, textOf } from './uiState';
+import { cssColor, DEFAULT_ACCENT, isObject, textOf } from './uiState';
 import { ColorField } from '../../../../Client/src/controls/ColorField';
-import { api, modules, type Defaults, type FrameworkVersion, type Language, type ModuleFound, type ModuleSource, type ModuleSummary, type ProjectData, type ProjectSummary, type Recent } from './api';
+import { TranslationsField } from '../../../../Client/src/controls/TranslationsField';
+import { api, modules, type Defaults, type FrameworkVersion, type Language, type ModuleFound, type ModuleSource, type ModuleSummary, type ProjectData, type ProjectSummary, type Recent, type UiAccent } from './api';
 
 // ── Recent projects ───────────────────────────────────────────────────────────
 
@@ -405,24 +406,28 @@ function ProjectView({ project, log, created, onChanged }: {
 
 // ── The project's own data ────────────────────────────────────────────────────
 
-/** Name, version, description and accent colour. Only what is changed here is saved, so changes of the files meanwhile stay. */
+/** Name, version, description and accent colours. Only what is changed here is saved, so changes of the files meanwhile stay. */
 function DetailsCard({ project, onChanged }: { project: ProjectSummary; onChanged: (p: ProjectSummary, log: string[]) => void }) {
   const [draft, setDraft] = useState<ProjectData>({});
+  const [colors, setColors] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const saved: Required<ProjectData> = {
-    name: project.name, version: project.version ?? '', description: project.description ?? '', accent: textOf(project.accent.own, '') ?? '',
+    name: project.name, version: project.version ?? '', description: project.description ?? '',
   };
   const now = { ...saved, ...draft };
   const keys = (Object.keys(draft) as (keyof ProjectData)[]).filter(k => draft[k] !== saved[k]);
-  const dirty = keys.length > 0;
+  const accent = Object.fromEntries(Object.entries(colors).filter(([theme, color]) => color !== (textOf(project.accent.own, theme) ?? '')));
+  const recolored = Object.keys(accent).length > 0;
+  const dirty = keys.length > 0 || recolored;
+  const discard = () => { setDraft({}); setColors({}); };
   useUnsaved(dirty);
   const put = (key: keyof ProjectData) => (value: string) => setDraft(d => ({ ...d, [key]: value }));
   const save = async () => {
     setSaving(true); setProblem(null);
     try {
-      const changed = await api.change(project.path, Object.fromEntries(keys.map(k => [k, now[k]])));
-      setDraft({});
+      const changed = await api.change(project.path, { ...Object.fromEntries(keys.map(k => [k, now[k]])), ...(recolored && { accent }) });
+      discard();
       onChanged(changed, []);
     } catch (e) {
       setProblem((e as Error).message);
@@ -430,29 +435,45 @@ function DetailsCard({ project, onChanged }: { project: ProjectSummary; onChange
       setSaving(false);
     }
   };
-  const inherited = textOf(project.accent.below, '');
-  const fallback = inherited ?? DEFAULT_ACCENT;
-  const hint = DEFAULT_THEME.colors[fallback]?.[6] ?? fallback;   // as hex, as the field takes it
   return (
     <Card withBorder component="form" onSubmit={e => { e.preventDefault(); if (dirty && !saving) void save(); }}>
       <Group justify="space-between" mb="xs">
         <Title order={5}>Project</Title>
         <Group gap="xs">
-          <Button size="xs" variant="subtle" disabled={!dirty || saving} onClick={() => { setDraft({}); setProblem(null); }}>Discard</Button>
+          <Button size="xs" variant="subtle" disabled={!dirty || saving} onClick={() => { discard(); setProblem(null); }}>Discard</Button>
           <Button size="xs" type="submit" disabled={!dirty} loading={saving}>Save</Button>
         </Group>
       </Group>
       {problem && <Alert color="red" mb="xs">{problem}</Alert>}
       <Stack gap="sm">
-        <Group grow align="flex-start">
+        <Group grow align="flex-end">
           <TextInput label="Name" required value={now.name} onChange={e => put('name')(e.currentTarget.value)} />
           <TextInput label="Version" placeholder="major.feature.fix" value={now.version} onChange={e => put('version')(e.currentTarget.value)} />
-          <ColorField label="Accent colour" value={now.accent} onChange={put('accent')} shown={cssColor(now.accent || fallback)}
-            placeholder={inherited && project.accent.origin ? `${hint} (${project.accent.origin})` : hint} />
+          <AccentField accent={project.accent} changes={colors} onChange={setColors} />
         </Group>
         <Textarea label="Description" autosize minRows={3} maxRows={12} value={now.description} onChange={e => put('description')(e.currentTarget.value)} />
       </Stack>
     </Card>
+  );
+}
+
+/** The top layer's accent colour, by theme as a text by language: that for every theme (Default) counts where a theme has none. */
+function AccentField({ accent, changes, onChange }: { accent: UiAccent; changes: Record<string, string>; onChange: (colors: Record<string, string>) => void }) {
+  const themes = [...new Set(['', 'dark', ...[accent.own, accent.below].flatMap(v => (isObject(v) ? Object.keys(v) : []))])];
+  const values = Object.fromEntries(themes.map(t => [t, changes[t] ?? textOf(accent.own, t) ?? '']));
+  // A colour for every theme starts anew: the lower layers' colours of single themes do not count then (as the merger has it).
+  const inherited = Object.fromEntries(themes.map(t => [t, (t !== '' && values[''] ? undefined : textOf(accent.below, t)) ?? '']));
+  return (
+    <TranslationsField label="Accent colour" languages={themes.map(t => ({ code: t, title: t === '' ? 'Default' : `${t[0].toUpperCase()}${t.slice(1)}` }))}
+      values={values} inherited={inherited} onChange={onChange}>
+      {({ code, value, ...input }) => {
+        const below = inherited[code] || (values[''] ? '' : inherited['']);
+        const fallback = below || (code !== '' && values['']) || DEFAULT_ACCENT;
+        const hint = DEFAULT_THEME.colors[fallback]?.[6] ?? fallback;   // as hex, as the field takes it
+        return <ColorField key={code} {...input} value={value} shown={cssColor(value || fallback)}
+          placeholder={below && accent.origin ? `${hint} (${accent.origin})` : hint} />;
+      }}
+    </TranslationsField>
   );
 }
 

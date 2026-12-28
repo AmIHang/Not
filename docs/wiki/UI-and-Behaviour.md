@@ -98,7 +98,7 @@ Existing databases need an [update script](Database-Updates.md#add-the-version-c
 
 ## Themes
 
-Set the accent in a layer's UI file or in the designer under **Overview** or **UI → Application**.
+Set the accent in a layer's UI file or in the designer under **Overview**: **Default** is the accent for every theme, **Dark** the one for the dark theme.
 
 ```yaml
 accent: { "": teal, dark: cyan }

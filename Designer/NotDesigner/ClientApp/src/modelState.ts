@@ -26,7 +26,6 @@ export type Count = '1' | '0..1' | '*';
 /** The kinds of association "L : R" (many to many is not supported): each on the L side has R of the other, each on the R side L of it. */
 export const ASSOCIATIONS: [Count, Count][] = [['1', '*'], ['0..1', '*'], ['1', '1'], ['0..1', '1'], ['0..1', '0..1']];
 export const COUNT_TEXT: Record<Count, string> = { '1': '1', '0..1': '0..1', '*': 'n' };
-export const COUNT_WORDS: Record<Count, string> = { '1': 'exactly one', '0..1': 'none or one', '*': 'many' };
 export const identifier = /^[A-Za-z_][A-Za-z0-9_]*$/;
 export const fullName = (ns: string, name: string) => (ns ? `${ns}.${name}` : name);
 /** A sheet names what belongs to its package plainly, the rest in full. */
@@ -191,9 +190,9 @@ function eachName(d: Drafts, layerNs: Record<string, string>, visit: (value: str
   }
 }
 
-/** A box's new name or namespace, also where it is named. */
-export function renameBox(d: Drafts, all: Box[], layerNs: Record<string, string>, box: Box, name: string, namespace: string | null) {
-  const ns = namespace || layerNs[box.layer], newFull = fullName(ns, name);
+/** A box's new name, also where it is named. */
+export function renameBox(d: Drafts, all: Box[], layerNs: Record<string, string>, box: Box, name: string) {
+  const ns = box.namespace, newFull = fullName(ns, name);
   const unique = all.filter(b => b.name === box.name).length === 1;
   const names = (value: string, ownerNs: string) => value === box.fullName || (value === box.name && (ownerNs === box.namespace || unique));
   eachName(d, layerNs, (value, ownerNs, set, kind) => {
@@ -211,7 +210,6 @@ export function renameBox(d: Drafts, all: Box[], layerNs: Record<string, string>
   const own = d[box.layer];
   const declared = declaredOf(own, box.kind).find(c => c.cid === box.cid)!;
   declared.name = name;
-  declared.namespace = namespace;
 }
 
 /** Deletes associations, and where their ends are on sheets (a later one may get the id). */

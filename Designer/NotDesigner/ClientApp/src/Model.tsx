@@ -10,7 +10,7 @@ import { AssociationDialog, EntityDialog, ForeignDialog, InterfaceDialog, typeTe
 import { OutdatedNotice, useFollowedView, useOutdated, useUnsaved } from './files';
 import type { UpdateScripts } from './UpdateScripts';
 import {
-  associationKey, ASSOCIATIONS, AUTO, boxes, COUNT_TEXT, COUNT_WORDS, declaredOf, drafts, editExtension, extensionsOf, find, free, keyOf, type Count, nameFrom, nextAssociationId, nextCid, plural, removeAssociations, removeBox, renameBox, resolveKey,
+  associationKey, ASSOCIATIONS, AUTO, boxes, COUNT_TEXT, declaredOf, drafts, editExtension, extensionsOf, find, free, fullName, identifier, keyOf, type Count, nameFrom, nextAssociationId, nextCid, plural, removeAssociations, removeBox, renameBox, resolveKey,
   type Box, type Drafts, type Kind,
 } from './modelState';
 
@@ -101,7 +101,7 @@ function Designer({ path, view, latest, onSaved, shown, scripts }: {
   const [problem, setProblem] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const outdated = useOutdated(view, latest, dirty, saving, onSaved);
-  const [naming, setNaming] = useState<{ title: string; value: string; taken: string[]; done: (name: string) => void } | null>(null);
+  const [naming, setNaming] = useState<{ title: string; value: string; taken: string[]; isPackage?: boolean; done: (name: string) => void } | null>(null);
   const [commenting, setCommenting] = useState<Commenting | null>(null);
   const editable = ownLayers.includes(place.layer);
 
@@ -343,7 +343,7 @@ function Designer({ path, view, latest, onSaved, shown, scripts }: {
   const dialogBox = dialog && 'box' in dialog ? all.find(b => b.id === dialog.box) : undefined;
   const dialogAssociation = dialog && 'association' in dialog ? current[dialog.layer]?.associations.find(a => a.id === dialog.association) : undefined;
   const boxActions = (box: Box) => ({
-    onRename: (name: string, ns: string | null) => change(d => renameBox(d, all, layerNs, box, name, ns)),
+    onRename: (name: string) => change(d => renameBox(d, all, layerNs, box, name)),
     onRemove: () => { change(d => removeBox(d, all, layerNs, box)); setDialog(null); },
     onTakeOff: () => { takeOff(box); setDialog(null); },
     onSheet: editable && onSheet.some(p => p.box.id === box.id),
@@ -403,6 +403,18 @@ function Designer({ path, view, latest, onSaved, shown, scripts }: {
       },
     });
   };
+  /** A new package has a first sheet at once: without one, or a type, nothing of it would be saved. */
+  const newPackage = (layer: string, parent: string) => setNaming({
+    title: `New package in ${parent}`, value: '', isPackage: true,
+    // What the layer has already, and the types: a namespace cannot be called like a type next to it.
+    taken: [layerNs[layer], ...all.filter(b => b.layer === layer).map(b => b.namespace), ...Object.keys(sheetsOf(layer)), ...all.map(b => b.fullName)]
+      .filter(n => n.startsWith(`${parent}.`)).map(n => n.slice(parent.length + 1)),
+    done: name => {
+      const pkg = fullName(parent, name);
+      change(d => { d[layer].sheets.packages[pkg] = { sheets: [{ name: AUTO, classes: {}, associations: {}, comments: [] }] }; });
+      setPlace({ layer, pkg, sheet: AUTO });
+    },
+  });
   const renameSheet = (layer: string, pkg: string, old: string) => setNaming({
     title: 'Rename the sheet', value: old, taken: sheetNames(layer, pkg), done: name => {
       change(d => { d[layer].sheets.packages[pkg].sheets.find(s => s.name === old)!.name = name; });
@@ -410,7 +422,12 @@ function Designer({ path, view, latest, onSaved, shown, scripts }: {
     },
   });
   const removeSheet = (layer: string, pkg: string, name: string) => {
-    change(d => { d[layer].sheets.packages[pkg].sheets = d[layer].sheets.packages[pkg].sheets.filter(s => s.name !== name); });
+    change(d => {
+      const { packages } = d[layer].sheets;
+      packages[pkg].sheets = packages[pkg].sheets.filter(s => s.name !== name);
+      // An empty package goes with its last sheet.
+      if (!packages[pkg].sheets.length) delete packages[pkg];
+    });
     setPlace({ layer, pkg, sheet: sheetNames(layer, pkg).find(s => s !== name) ?? null });
   };
 
@@ -424,7 +441,6 @@ function Designer({ path, view, latest, onSaved, shown, scripts }: {
             <Text fw={500} size="sm">{place.pkg} › {place.sheet ?? AUTO}</Text>
             <Text size="xs" c="dimmed">Layer {place.layer}</Text>
             {!editable && <Badge size="sm" variant="light" color="gray">read only</Badge>}
-            {tool !== 'select' && <Text size="xs" c="dimmed">{hint(tool)} (Esc: back to selecting)</Text>}
           </Group>
           <Group gap="xs" wrap="nowrap">
             {scripts && (
@@ -450,7 +466,7 @@ function Designer({ path, view, latest, onSaved, shown, scripts }: {
       </div>
 
       <Tree view={view} all={all} place={place} setPlace={setPlace} sheetsOf={sheetsOf} own={ownLayers}
-        onOpen={id => setDialog({ box: id })} onNewSheet={newSheet} onRenameSheet={renameSheet} onRemoveSheet={removeSheet} />
+        onOpen={id => setDialog({ box: id })} onNewSheet={newSheet} onNewPackage={newPackage} onRenameSheet={renameSheet} onRemoveSheet={removeSheet} />
 
       <Modal opened={!!dialogBox || !!dialogAssociation} onClose={() => setDialog(null)} size="xl"
         title={dialogBox ? dialogBox.fullName : dialogAssociation ? `${dialogAssociation.source.class} – ${dialogAssociation.target.class}` : ''}>
@@ -486,7 +502,7 @@ function Designer({ path, view, latest, onSaved, shown, scripts }: {
       </Modal>
 
       <Modal opened={naming != null} onClose={() => setNaming(null)} title={naming?.title}>
-        {naming && <NameForm value={naming.value} taken={naming.taken}
+        {naming && <NameForm value={naming.value} taken={naming.taken} isPackage={naming.isPackage}
           onDone={name => { naming.done(name); setNaming(null); }} />}
       </Modal>
 
@@ -498,34 +514,21 @@ function Designer({ path, view, latest, onSaved, shown, scripts }: {
   );
 }
 
-function hint(tool: Tool) {
-  if (isAssociation(tool)) {
-    const [left, right] = countsOf(tool);
-    return `Drag from the entity on the ${COUNT_TEXT[left]} side to the one on the ${COUNT_TEXT[right]} side: each of it has ${COUNT_WORDS[right]} of the other, each of the other ${COUNT_WORDS[left]} of it (from an interface or view model: a reference)`;
-  }
-  return {
-    select: '', entity: 'Draw on the sheet where the new entity goes', interface: 'Draw on the sheet where the new interface goes',
-    viewModel: 'Draw on the sheet where the new view model goes',
-    comment: 'Draw on the sheet where the new comment goes',
-    inherit: 'Drag from the entity to its base entity', implement: 'Drag from the entity to its interface',
-  }[tool];
-}
-
 // ── Tools ─────────────────────────────────────────────────────────────────────
 
 const TOOLS: { tool: Tool; label: string; icon: ReactNode }[] = [
-  { tool: 'select', label: 'Select and move', icon: <path d="M5 3l12 8-5 1 3 6-2 1-3-6-4 4z" fill="currentColor" /> },
-  { tool: 'entity', label: 'Entity: draw a new one', icon: <><rect x="3" y="5" width="16" height="13" rx="1.5" fill="none" stroke="currentColor" strokeWidth="1.6" /><path d="M3 9h16" stroke="currentColor" strokeWidth="1.6" /></> },
-  { tool: 'interface', label: 'Interface: draw a new one', icon: <><rect x="3" y="5" width="16" height="13" rx="1.5" fill="none" stroke="currentColor" strokeWidth="1.6" strokeDasharray="3 2" /><text x="11" y="15.5" textAnchor="middle" fontSize="7" fill="currentColor">I</text></> },
-  { tool: 'viewModel', label: 'View model: draw a new one (what a workflow\'s dialog edits, without a table)', icon: <><rect x="3" y="5" width="16" height="13" rx="4" fill="none" stroke="currentColor" strokeWidth="1.6" /><path d="M6 9.5h3M11 9.5h5M6 13.5h3M11 13.5h5" stroke="currentColor" strokeWidth="1.4" /></> },
-  { tool: 'comment', label: 'Comment: a text on the sheet', icon: <><rect x="3" y="5" width="16" height="13" rx="1.5" fill="none" stroke="currentColor" strokeWidth="1.6" /><path d="M6 9.5h10M6 13.5h6" stroke="currentColor" strokeWidth="1.4" /></> },
+  { tool: 'select', label: 'Select', icon: <path d="M5 3l12 8-5 1 3 6-2 1-3-6-4 4z" fill="currentColor" /> },
+  { tool: 'entity', label: 'Entity', icon: <><rect x="3" y="5" width="16" height="13" rx="1.5" fill="none" stroke="currentColor" strokeWidth="1.6" /><path d="M3 9h16" stroke="currentColor" strokeWidth="1.6" /></> },
+  { tool: 'interface', label: 'Interface', icon: <><rect x="3" y="5" width="16" height="13" rx="1.5" fill="none" stroke="currentColor" strokeWidth="1.6" /><path d="M8.5 8.5h5M11 8.5v6M8.5 14.5h5" stroke="currentColor" strokeWidth="1.4" /></> },
+  { tool: 'viewModel', label: 'View model', icon: <><rect x="3" y="5" width="16" height="13" rx="4" fill="none" stroke="currentColor" strokeWidth="1.6" /><path d="M6 9.5h3M11 9.5h5M6 13.5h3M11 13.5h5" stroke="currentColor" strokeWidth="1.4" /></> },
+  { tool: 'comment', label: 'Comment', icon: <><rect x="3" y="5" width="16" height="13" rx="1.5" fill="none" stroke="currentColor" strokeWidth="1.6" /><path d="M6 9.5h10M6 13.5h6" stroke="currentColor" strokeWidth="1.4" /></> },
   ...ASSOCIATIONS.map(([left, right]) => ({
-    tool: `association ${left} ${right}` as Tool, label: `Association ${COUNT_TEXT[left]} : ${COUNT_TEXT[right]}`,
+    tool: `association ${left} ${right}` as Tool, label: `${COUNT_TEXT[left]} : ${COUNT_TEXT[right]}`,
     icon: <><path d="M3 11h16" stroke="currentColor" strokeWidth="1.4" />{end(left, 'left')}{end(right, 'right')}</>,
   })),
-  { tool: 'inherit', label: 'Inheritance: entity to its base', icon: <><path d="M2 11h11" stroke="currentColor" strokeWidth="1.6" /><path d="M13 6l7 5-7 5z" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round" /></> },
+  { tool: 'inherit', label: 'Inheritance', icon: <><path d="M2 11h11" stroke="currentColor" strokeWidth="1.6" /><path d="M13 6l7 5-7 5z" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round" /></> },
   // Only the line is dashed: the triangle stays whole.
-  { tool: 'implement', label: 'Implements: entity to its interface', icon: <><path d="M2 11h11" stroke="currentColor" strokeWidth="1.6" strokeDasharray="2.5 2" /><path d="M13 6l7 5-7 5z" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round" /></> },
+  { tool: 'implement', label: 'Implements', icon: <><path d="M2 11h11" stroke="currentColor" strokeWidth="1.6" strokeDasharray="2.5 2" /><path d="M13 6l7 5-7 5z" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round" /></> },
 ];
 
 /** An ER end in a tool's icon: a bar for one, a circle and a bar for none or one, a crow's foot for many; at the box (x 2 or 20). */
@@ -884,9 +887,9 @@ function namespaces(packages: Package[], types: Box[], hit: (text: string) => bo
   return root.children.map(c => keep(c, false)).filter((c): c is NsNode => c != null).sort((a, b) => a.name.localeCompare(b.name));
 }
 
-function Tree({ view, all, place, setPlace, sheetsOf, own, onOpen, onNewSheet, onRenameSheet, onRemoveSheet }: {
+function Tree({ view, all, place, setPlace, sheetsOf, own, onOpen, onNewSheet, onNewPackage, onRenameSheet, onRemoveSheet }: {
   view: ModelView; all: Box[]; place: Place; setPlace: (p: Place) => void; sheetsOf: (layer: string) => Sheets['packages']; own: string[];
-  onOpen: (id: string) => void; onNewSheet: (layer: string, pkg: string) => void;
+  onOpen: (id: string) => void; onNewSheet: (layer: string, pkg: string) => void; onNewPackage: (layer: string, parent: string) => void;
   onRenameSheet: (layer: string, pkg: string, name: string) => void; onRemoveSheet: (layer: string, pkg: string, name: string) => void;
 }) {
   const [filter, setFilter] = useState('');
@@ -901,7 +904,7 @@ function Tree({ view, all, place, setPlace, sheetsOf, own, onOpen, onNewSheet, o
   const tree = namespaces(packages, all, hit);
   const below = (ns: string, parent: string) => ns.startsWith(parent + '.');
   const ownPackages = packages.filter(p => own.includes(p.layer));
-  /** The own layers a new sheet of a namespace can go to: those that have something in it, else those that have below it. */
+  /** The own layers a new sheet or package of a namespace can go to: those that have something in it, else those that have below it. */
   const layersFor = (ns: string) => {
     const at = ownPackages.filter(p => p.ns === ns);
     return [...new Set((at.length ? at : ownPackages.filter(p => below(p.ns, ns))).map(p => p.layer))];
@@ -912,7 +915,7 @@ function Tree({ view, all, place, setPlace, sheetsOf, own, onOpen, onNewSheet, o
     return (
       <NavLink key={`${n.ns}-${!!q}`} label={n.name} title={n.ns} childrenOffset="xs" leftSection={<span className="er-tree-icon">⌗</span>}
         defaultOpened={!!q || place.pkg === n.ns || below(place.pkg, n.ns) || ownPackages.some(p => below(p.ns, n.ns))}
-        rightSection={layers.length ? <NewSheet ns={n.ns} layers={layers} onNew={layer => onNewSheet(layer, n.ns)} /> : undefined}>
+        rightSection={layers.length ? <AddToPackage ns={n.ns} layers={layers} onSheet={layer => onNewSheet(layer, n.ns)} onPackage={layer => onNewPackage(layer, n.ns)} /> : undefined}>
         {n.children.map(node)}
         {n.types.map(t => (
           <div key={t.id} draggable onDragStart={e => { e.dataTransfer.setData(DRAG_TYPE, t.id); e.dataTransfer.effectAllowed = 'copy'; }}
@@ -950,30 +953,34 @@ function Tree({ view, all, place, setPlace, sheetsOf, own, onOpen, onNewSheet, o
   );
 }
 
-/** Adds a sheet to a namespace; where several own layers could have it, asks for the layer. */
-function NewSheet({ ns, layers, onNew }: { ns: string; layers: string[]; onNew: (layer: string) => void }) {
-  const plus = (onClick?: () => void) => (
-    <ActionIcon size="xs" variant="subtle" title={`New sheet in ${ns}`} onClick={onClick}>+</ActionIcon>
-  );
+/** Adds a sheet or a package to a namespace; where several own layers could have it, asks for the layer. */
+function AddToPackage({ ns, layers, onSheet, onPackage }: { ns: string; layers: string[]; onSheet: (layer: string) => void; onPackage: (layer: string) => void }) {
+  const items = (what: string, onNew: (layer: string) => void) => (layers.length === 1
+    ? <Menu.Item onClick={() => onNew(layers[0])}>New {what}</Menu.Item>
+    : <>
+      <Menu.Label>New {what} in the layer</Menu.Label>
+      {[...layers].reverse().map(l => <Menu.Item key={l} onClick={() => onNew(l)}>{l}</Menu.Item>)}
+    </>);
   // The clicks stay here: the namespace would open or close.
   return (
     <span onClick={e => e.stopPropagation()}>
-      {layers.length === 1 ? plus(() => onNew(layers[0])) : (
-        <Menu position="bottom-end" withinPortal>
-          <Menu.Target>{plus()}</Menu.Target>
-          <Menu.Dropdown>
-            <Menu.Label>New sheet in the layer</Menu.Label>
-            {[...layers].reverse().map(l => <Menu.Item key={l} onClick={() => onNew(l)}>{l}</Menu.Item>)}
-          </Menu.Dropdown>
-        </Menu>
-      )}
+      <Menu position="bottom-end" withinPortal>
+        <Menu.Target><ActionIcon size="xs" variant="subtle" title={`New sheet or package in ${ns}`}>+</ActionIcon></Menu.Target>
+        <Menu.Dropdown>
+          {items('sheet', onSheet)}
+          {items('package', onPackage)}
+        </Menu.Dropdown>
+      </Menu>
     </span>
   );
 }
 
-function NameForm({ value, taken, onDone }: { value: string; taken: string[]; onDone: (name: string) => void }) {
+/** A sheet's name, any text, or a package's: a part of a namespace. */
+function NameForm({ value, taken, isPackage, onDone }: { value: string; taken: string[]; isPackage?: boolean; onDone: (name: string) => void }) {
   const [name, setName] = useState(value);
-  const error = name.trim() !== value && taken.includes(name.trim()) ? 'There is a sheet of that name.' : null;
+  const error = name.trim() === value ? null
+    : isPackage && !identifier.test(name.trim()) ? 'A letter or _, then letters, digits or _.'
+    : taken.includes(name.trim()) ? (isPackage ? 'There is a package or type of that name.' : 'There is a sheet of that name.') : null;
   return (
     <form onSubmit={e => { e.preventDefault(); if (name.trim() && !error) onDone(name.trim()); }}>
       <TextInput label="Name" value={name} onChange={e => setName(e.currentTarget.value)} error={error} data-autofocus required />

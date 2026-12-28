@@ -22,10 +22,10 @@ export interface ProjectSummary {
   name: string; kind: ProjectKind; version: string | null; description: string | null; path: string; accent: UiAccent; languages: string[]; references: ReferenceSummary[]; modules: ModuleSummary[];
   web: { icon: string | null; android: boolean } | null;
 }
-/** What the overview changes: only the values given ("": none). accent: the top layer's colour for every theme. */
-export type ProjectData = Partial<Record<'name' | 'version' | 'description' | 'accent', string>>;
-/** languages: all of them, the invariant one first. */
-export type ProjectChange = ProjectData & { languages?: string[] };
+/** What the overview changes: only the values given ("": none). */
+export type ProjectData = Partial<Record<'name' | 'version' | 'description', string>>;
+/** accent: the top layer's colours to change, by theme ("": every theme); languages: all of them, the invariant one first. */
+export type ProjectChange = ProjectData & { accent?: Record<string, string>; languages?: string[] };
 
 /** A language a project may name: its code (de) and its English name. */
 export interface Language { code: string; name: string }
@@ -195,9 +195,9 @@ export interface UiEntity { fullName: string; layer: string | null; members: UiM
 /** app: where the project's app runs while developing (it reads its UI again when the files change). */
 /** kind: which of the layer's files: ui, workflows, rules or events. */
 export type UiKind = 'ui' | 'workflows' | 'rules' | 'events';
-/** accent: the application's accent colour (of the kind ui only). layers: those whose files can be edited, the lowest first. */
+/** layers: those whose files can be edited, the lowest first. */
 export interface UiView {
-  version: string; layer: string; file: string | null; languages: string[]; entities: UiEntity[]; app: string | null; layers: string[]; kind: UiKind; accent: UiAccent | null;
+  version: string; layer: string; file: string | null; languages: string[]; entities: UiEntity[]; app: string | null; layers: string[]; kind: UiKind;
 }
 /** A colour, or a map from theme to colour ("": every theme not named): what the file sets, what the lower layers do, the highest of them that does. */
 export interface UiAccent { own: Yaml; below: Yaml; origin: string | null }
@@ -206,12 +206,9 @@ export const ui = {
   /** layer null: the project's top one. */
   load: (path: string, kind: UiKind = 'ui', layer: string | null = null) =>
     call<UiView>('GET', `/ui?path=${encodeURIComponent(path)}&kind=${kind}${layer ? `&layer=${encodeURIComponent(layer)}` : ''}`),
-  /**
-   * Saves the entities whose part of the file changes, as it shall be (null: the file sets nothing for it), and the
-   * accent if that changes (undefined: it stays; value null: the file sets none).
-   */
-  save: (path: string, version: string, layer: string, entities: Record<string, YamlObject | null>, kind: UiKind = 'ui', accent?: { value: Yaml }) =>
-    call<{ ui: UiView; written: string[] }>('POST', '/ui', { path, version, layer, entities, kind, accent }),
+  /** Saves the entities whose part of the file changes, as it shall be (null: the file sets nothing for it). */
+  save: (path: string, version: string, layer: string, entities: Record<string, YamlObject | null>, kind: UiKind = 'ui') =>
+    call<{ ui: UiView; written: string[] }>('POST', '/ui', { path, version, layer, entities, kind }),
 };
 
 // ── Update scripts ────────────────────────────────────────────────────────────
