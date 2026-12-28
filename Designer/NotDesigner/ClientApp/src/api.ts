@@ -128,13 +128,14 @@ export interface ModelAssociation { layer: string; id: number; source: Associati
 export interface AssociationEndDefinition { class: string; property: string; multiplicity: string }
 export interface AssociationDefinition { id: number; source: AssociationEndDefinition; target: AssociationEndDefinition }
 
-export interface SheetPlace { x: number; y: number }
+/** Where something is on a sheet, and its size; without one: the default width, as high as its content (which height never cuts off). */
+export interface SheetPlace { x: number; y: number; width?: number | null; height?: number | null }
 /** Where a line meets a box: at, from the top on the left and right, from the left on the top and bottom. */
 export interface SheetEnd { side: 'Left' | 'Right' | 'Top' | 'Bottom'; at: number }
 /** The ends of an association that were moved; the others are placed by the designer. */
 export interface SheetAssociation { source: SheetEnd | null; target: SheetEnd | null }
 /** A text on a sheet, for its readers only. */
-export interface SheetComment { x: number; y: number; text: string }
+export interface SheetComment extends SheetPlace { text: string }
 /** classes: by name, plain for those of the package, else full; associations: by id, plain for those of the sheet's layer, else after the layer's name. */
 export interface Sheet { name: string; classes: Record<string, SheetPlace>; associations: Record<string, SheetAssociation>; comments: SheetComment[] }
 export interface Sheets { packages: Record<string, { sheets: Sheet[] }> }

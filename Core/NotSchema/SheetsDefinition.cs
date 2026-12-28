@@ -23,12 +23,13 @@ public class SheetsDefinition
 
     public static SheetsDefinition Parse(string yaml) => Deserializer.Deserialize<SheetsDefinition?>(yaml) ?? new SheetsDefinition();
 
-    /// <summary>The file's text: the comment lines it starts with, then the sheets (places as { x, y }, an association's ends and a comment on one line).</summary>
+    /// <summary>The file's text: the comment lines it starts with, then the sheets (places as { x, y, width, height }, an association's ends and a comment on one line).</summary>
     public static string Write(SheetsDefinition sheets, string? header)
     {
         var text = Serializer.Serialize(sheets).ReplaceLineEndings("\n");
         // One line per place.
-        text = System.Text.RegularExpressions.Regex.Replace(text, @"^( +)(\S[^\n]*):\n +x: (-?\d+)\n +y: (-?\d+)$", "$1$2: { x: $3, y: $4 }",
+        text = System.Text.RegularExpressions.Regex.Replace(text, @"^( +)(\S[^\n]*):\n +x: (-?\d+)\n +y: (-?\d+)(?:\n +width: (\d+))?(?:\n +height: (\d+))?$",
+            m => $"{m.Groups[1]}{m.Groups[2]}: {{ x: {m.Groups[3]}, y: {m.Groups[4]}{Size(m.Groups[5], m.Groups[6])} }}",
             System.Text.RegularExpressions.RegexOptions.Multiline);
         // One line per association: its ends as { side, at }.
         text = System.Text.RegularExpressions.Regex.Replace(text, @"^( +)(source|target):\n +side: (\w+)\n +at: (-?\d+)$", "$1$2: { side: $3, at: $4 }",
@@ -37,9 +38,13 @@ public class SheetsDefinition
             m => $"{m.Groups[1]}{m.Groups[2]}: {{ {m.Groups[3]}{(m.Groups[4].Success ? $", {m.Groups[4]}" : "")} }}",
             System.Text.RegularExpressions.RegexOptions.Multiline);
         // One line per comment: its text is always in quotes, line breaks escaped.
-        text = System.Text.RegularExpressions.Regex.Replace(text, @"^( +)- x: (-?\d+)\n +y: (-?\d+)\n +text: ("".*"")$", "$1- { x: $2, y: $3, text: $4 }",
+        text = System.Text.RegularExpressions.Regex.Replace(text, @"^( +)- x: (-?\d+)\n +y: (-?\d+)(?:\n +width: (\d+))?(?:\n +height: (\d+))?\n +text: ("".*"")$",
+            m => $"{m.Groups[1]}- {{ x: {m.Groups[2]}, y: {m.Groups[3]}{Size(m.Groups[4], m.Groups[5])}, text: {m.Groups[6]} }}",
             System.Text.RegularExpressions.RegexOptions.Multiline);
         return (header ?? "") + text;
+
+        static string Size(System.Text.RegularExpressions.Group width, System.Text.RegularExpressions.Group height)
+            => (width.Success ? $", width: {width}" : "") + (height.Success ? $", height: {height}" : "");
     }
 }
 
@@ -51,7 +56,7 @@ public class SheetsPackage
 public class SheetDefinition
 {
     public string Name { get; set; } = "";
-    /// <summary>The classes on the sheet, by name: plain for those of the package, else full; the place of each.</summary>
+    /// <summary>The classes on the sheet, by name: plain for those of the package, else full; the place and size of each.</summary>
     public Dictionary<string, SheetPlace> Classes { get; set; } = [];
     /// <summary>The associations whose ends were moved, by id: plain for those of the sheet's layer, else after the layer's name (Base.3).</summary>
     public Dictionary<string, SheetAssociation> Associations { get; set; } = [];
@@ -59,11 +64,15 @@ public class SheetDefinition
     public List<SheetComment> Comments { get; set; } = [];
 }
 
-/// <summary>A text on a sheet, and its place.</summary>
+/// <summary>A text on a sheet, and its place and size.</summary>
 public class SheetComment
 {
     public int X { get; set; }
     public int Y { get; set; }
+    /// <summary>How wide it is; not given: the designer's default.</summary>
+    public int? Width { get; set; }
+    /// <summary>How high it is at least; not given: as high as its text.</summary>
+    public int? Height { get; set; }
     [YamlMember(ScalarStyle = ScalarStyle.DoubleQuoted)]
     public string Text { get; set; } = "";
 }
@@ -88,4 +97,8 @@ public class SheetPlace
 {
     public int X { get; set; }
     public int Y { get; set; }
+    /// <summary>How wide the box is; not given: the designer's default.</summary>
+    public int? Width { get; set; }
+    /// <summary>How high the box is at least; not given: as high as what is in it.</summary>
+    public int? Height { get; set; }
 }

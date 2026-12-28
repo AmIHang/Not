@@ -69,11 +69,19 @@
   &.er-drawn-comment { border-color: var(--mantine-color-orange-6); background: rgba(253, 126, 20, 0.06); }
 }
 
+// What is on the sheet has the size it was given, but is never lower than its content.
+.react-flow__node-box, .react-flow__node-comment {
+  width: 240px; min-height: min-content; display: flex; flex-direction: column;
+  > .er-box, > .er-comment { flex: 1 0 auto; }
+  // The outline of what is selected shows its sides; they are easier to grab than one pixel.
+  .react-flow__resize-control.line { border-color: transparent; &::after { content: ''; position: absolute; inset: -3px; } }
+  .react-flow__resize-control.handle { width: 8px; height: 8px; }
+}
 // A box: what it implements and its name on top, then a row per property (required ●, name, type).
 .er-box {
   --er-accent: var(--mantine-color-blue-5);
   --er-head: var(--mantine-color-blue-0);
-  width: 240px;
+  overflow: hidden;
   background: var(--mantine-color-body);
   border: 1px solid var(--er-accent);
   border-radius: 4px;
@@ -85,9 +93,9 @@
   .react-flow__handle { opacity: 0; }
   .er-handle-all { inset: 0; width: auto; height: auto; transform: none; border-radius: 4px; background: transparent; border: 0; opacity: 1; cursor: crosshair; }
 }
-// A comment: its text only, as wide as a box.
+// A comment: its text only.
 .er-comment {
-  width: 240px; min-height: 24px; padding: 6px 8px;
+  min-height: 24px; padding: 6px 8px;
   background: var(--mantine-color-orange-1);
   border: 1px solid var(--mantine-color-orange-5);
   border-radius: 4px;
@@ -110,6 +118,7 @@
 .er-properties {
   width: 100%; border-collapse: collapse;
   td { padding: 1px 6px; white-space: nowrap; }
+  td:nth-child(2) { width: 100%; max-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .er-required { width: 12px; color: var(--er-accent); font-size: 9px; }
   .er-type { color: var(--mantine-color-dimmed); text-align: right; font-family: ui-monospace, monospace; font-size: 11px; }
   .er-inherited td { color: var(--mantine-color-dimmed); font-style: italic; }
