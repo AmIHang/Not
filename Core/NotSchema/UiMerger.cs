@@ -232,6 +232,11 @@ internal static partial class UiMerger
             OverlayRule(target.Rules, rule, entity ?? target.FullName);
         foreach (var e in ui.Events)
             OverlayEvent(target.Events, e, entity ?? target.FullName);
+        foreach (var known in ui.Knowns)
+        {
+            Require(known.Name == UiKnown.Unnamed || target.Knowns.All(k => k.Name != known.Name), $"'{entity ?? target.FullName}' has two known objects named '{known.Name}'.");
+            target.Knowns.Add(known);
+        }
     }
 
     /// <summary>A rule, or the rules of a group, each with the group's filter as well.</summary>
@@ -428,7 +433,7 @@ internal static partial class UiMerger
     }
 
     /// <summary>YAML gives object-keyed maps; turn them into JSON-friendly values (scalars are typed when loading).</summary>
-    private static object? Normalize(object? value) => value switch
+    internal static object? Normalize(object? value) => value switch
     {
         IDictionary<object, object?> map => map.ToDictionary(kv => kv.Key.ToString()!, kv => Normalize(kv.Value)),
         IDictionary<string, object?> map => map.ToDictionary(kv => kv.Key, kv => Normalize(kv.Value)),
@@ -449,6 +454,7 @@ internal static partial class UiMerger
         ui.Style.Remove(UiStyles.Title);
         ui.Style.Remove(UiStyles.Description);
         ui.Texts.Remove(UiNames.Plural);
+        ui.Knowns.Clear();   // objects of the base class
         foreach (var key in generated)
             switch (key.Split('/'))
             {

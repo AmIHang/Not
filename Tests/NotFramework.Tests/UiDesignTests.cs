@@ -527,6 +527,55 @@ public sealed class UiDesignTests : IDisposable
     }
 
     [Fact]
+    public void KnownObjects_GoToTheLayersOwnFile_AndAreCheckedAgainstTheModel()
+    {
+        Create();
+        File.WriteAllText(Path.Combine(_dir.FullName, "shop.yaml"), """
+            name: Shop
+            namespace: Acme.Shop
+            cidPrefix: 7
+            interfaces:
+              - { cid: 9, name: IKnown, namespace: Not.Core.Model, external: true }
+            classes:
+              - cid: 1
+                name: Order
+                interfaces: [Not.Core.Model.IKnown]
+                properties:
+                  - { id: 1, name: ShortName, type: string }
+                  - { id: 2, name: Number, type: string }
+              - cid: 2
+                name: Line
+            """);
+        var view = UiDesign.Load(Project, kindKey: "knowns");
+        Assert.True(Entity(view, "Acme.Shop.Order").CanBeKnown);
+        Assert.False(Entity(view, "Acme.Shop.Line").CanBeKnown);
+        UiChange Change(string entity, string known) => new(Project, view.Version, "Shop", new() { [entity] = JsonNode.Parse($$"""{ "knowns": [{{known}}] }""")!.AsObject() }, "knowns");
+
+        Assert.Contains("IKnown", Assert.Throws<ModelDefinitionException>(() => UiDesign.Save(Change("Acme.Shop.Line", """{ "name": "A", "key": { "X": 1 } }"""), new Store())).Message);
+        Assert.Contains("no value", Assert.Throws<ModelDefinitionException>(() => UiDesign.Save(Change("Acme.Shop.Order", """{ "name": "A", "key": { "ShortName": "" } }"""), new Store())).Message);
+
+        // A text that reads as a number stays a text.
+        var (saved, _) = UiDesign.Save(Change("Acme.Shop.Order", """{ "name": "First", "key": { "ShortName": "Shop.First" }, "values": { "Number": "007" } }"""), new Store());
+
+        Assert.Contains("    knowns: [shop.knowns.yaml]", File.ReadAllText(Project));
+        Assert.Contains("""
+                    knowns:
+                      - name: First
+                        key: { ShortName: Shop.First }
+                        values: { Number: "007" }
+            """, File.ReadAllText(Path.Combine(_dir.FullName, "shop.knowns.yaml")).ReplaceLineEndings("\n"));
+
+        // Several without a name for code: told apart by their keys, so a change leaves the others as they are.
+        var file = Path.Combine(_dir.FullName, "shop.knowns.yaml");
+        File.WriteAllText(file, "packages:\n  Acme.Shop:\n    entities:\n      Order:\n        knowns:\n          - { name: \"#\", key: { ShortName: A } }   # keep\n          - { name: \"#\", key: { ShortName: B } }\n");
+        view = UiDesign.Load(Project, kindKey: "knowns");
+        UiDesign.Save(Change("Acme.Shop.Order", """{ "name": "#", "key": { "ShortName": "A" } }, { "name": "#", "key": { "ShortName": "C" } }"""), new Store());
+        Assert.EndsWith("          - { name: \"#\", key: { ShortName: A } }   # keep\n          - { name: \"#\", key: { ShortName: C } }\n", File.ReadAllText(file).ReplaceLineEndings("\n"));
+
+        Assert.Equal("007", Entity(saved, "Acme.Shop.Order").Own!["knowns"]![0]!["values"]!["Number"]!.GetValue<string>());
+    }
+
+    [Fact]
     public void AShortListOfEntries_IsWrittenInBlockStyle_SoItsEntriesHaveLinesOfTheirOwn()
     {
         var text = new YamlText("a: 1\nrules: [{ name: X, required: A }]\n");

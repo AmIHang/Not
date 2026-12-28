@@ -101,7 +101,7 @@ public static class YamlTree
         => Short(value) && !(key != null && Listed(key, value, identity)) ? Flow(value) : Block(value!, identity);
 
     /// <summary>
-    /// A list whose entries have identities (workflows, rules, events): written in block style however short, so each
+    /// A list whose entries have identities (workflows, rules, events, known objects): written in block style however short, so each
     /// entry has lines of its own (its comments, its override markers) and changes entry by entry.
     /// </summary>
     private static bool Listed(string key, JsonNode? value, Identity? identity)

@@ -1,0 +1,72 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Not known objects",
+  "type": "object",
+  "description": "A UI file: per package (namespace), or by full name under entities, how entities look in lists, forms, lookups and menus. Global things, such as the main menu, belong to the entity System.Object, which every entity derives from. Layering: UI files are loaded in the configured order, and each overlays what the files before it declared. Styles and texts are overlaid key by key (texts per culture), features feature by feature. Lists and forms are replaced as a whole by a declaration with the same name; lookups too, unless they set overlay: true. Menus are merged by name unless they set merge: false. A derived entity starts from its base entity\u0027s features, lists, forms, lookups and menus. Texts (style keys such as title and description, and texts) are a plain text, a map from culture to text (\u0022\u0022 being the fallback), or a reference { ref: ... }: \u0022Feature\u0022 (title of a feature of the same entity), \u0022Entity.Feature\u0022 or \u0022Entity/Text\u0022 (a named text), the entity optionally with its namespace. Every element has a style: well-known keys the server reads (see UiStyles) and any other keys, passed to the client unchanged, so controls (also custom ones) can read their own settings.",
+  "properties": {
+    "packages": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/definitions/UiPackageDefinition"
+      },
+      "description": "Entities by namespace."
+    },
+    "entities": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/definitions/UiEntityDefinition"
+      },
+      "description": "Entities by full name (e.g. System.DateTime), a shorter way than a package of their own; merged into Packages."
+    }
+  },
+  "additionalProperties": false,
+  "definitions": {
+    "UiEntityDefinition": {
+      "type": "object",
+      "properties": {
+        "knowns": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/UiKnown"
+          },
+          "description": "Known objects of the class, declared in known object files; derived classes do not have them, and no layer replaces a lower one\u0027s."
+        }
+      },
+      "additionalProperties": false
+    },
+    "UiKnown": {
+      "type": "object",
+      "description": "An object the application relies on, e.g. a permission or a role: found by its key and created when the server starts if it is missing; what users change later stays. Its class implements Not.Core.Model.IKnown. The generator makes a field of the layer\u0027s class of it, ShopLayer.Dispatcher.Get(session), unless its name is \u0022#\u0022.",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "The name code has for it, e.g. Dispatcher: unique in the layer. \u0022#\u0022 (in quotes: a # alone starts a comment) for one that code never asks for, e.g. a role\u0027s permission: it is created all the same."
+        },
+        "key": {
+          "type": "object",
+          "additionalProperties": {},
+          "description": "The values it is found by, by property or reference, mostly { ShortName: Shop.Dispatcher }. A reference names another known object by its ShortName, also one declared in code."
+        },
+        "values": {
+          "type": "object",
+          "additionalProperties": {},
+          "description": "What a new object gets besides, by property or reference; a localized text by culture, \u0022\u0022 being the fallback."
+        }
+      },
+      "additionalProperties": false
+    },
+    "UiPackageDefinition": {
+      "type": "object",
+      "properties": {
+        "entities": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/definitions/UiEntityDefinition"
+          },
+          "description": "Entities by class name; the class must live in the package\u0027s namespace."
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

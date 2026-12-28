@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using Not.Schema;
@@ -132,7 +133,7 @@ public static class CSharpGenerator
         sb.Append("}\n");
 
         foreach (var layer in model.Layers)
-            AppendLayer(sb, layer, model.LayerNamespaces[layer]);
+            AppendLayer(sb, layer, model.LayerNamespaces[layer], [.. model.Knowns.Where(k => k.Layer == layer)]);
 
         return sb.ToString();
     }
@@ -168,7 +169,7 @@ public static class CSharpGenerator
         sb.Append("    }\n");
     }
 
-    private static void AppendLayer(StringBuilder sb, string layer, string ns)
+    private static void AppendLayer(StringBuilder sb, string layer, string ns, IReadOnlyList<ModelKnown> knowns)
     {
         var indent = ns == "" ? "" : "    ";
         if (ns != "")
@@ -176,11 +177,47 @@ public static class CSharpGenerator
         sb.Append($"{indent}/// <summary>\n{indent}/// The layer {layer}: what it brings along (module services, known objects, lookup filters, workflow steps) it registers\n");
         sb.Append($"{indent}/// in its code, in <c>static partial void Register(NotLayerBuilder layer)</c> of this class.\n{indent}/// </summary>\n");
         sb.Append($"{indent}public static partial class {LayerName(layer)}\n{indent}{{\n");
+        foreach (var known in knowns.Where(k => k.Name != UiKnown.Unnamed))
+            sb.Append($"{indent}    public static readonly {KnownType}<global::{known.Class}> @{known.Name} = new({KnownArguments(known)});\n");
         sb.Append($"{indent}    static partial void Register({Builder} layer);\n\n");
-        sb.Append($"{indent}    internal static void RegisterLayer({Builder} layers) => Register(layers.Begin(\"{layer}\"));\n{indent}}}\n");
+        // The known objects in a statement of their own: without an implementation of Register its call goes, with its arguments.
+        sb.Append(knowns.Count == 0
+            ? $"{indent}    internal static void RegisterLayer({Builder} layers) => Register(layers.Begin(\"{layer}\"));\n{indent}}}\n"
+            : $"{indent}    internal static void RegisterLayer({Builder} layers)\n{indent}    {{\n"
+                + $"{indent}        layers.Begin(\"{layer}\").Known({string.Join(", ", knowns.Select(k => k.Name != UiKnown.Unnamed ? "@" + k.Name : $"new {KnownType}<global::{k.Class}>({KnownArguments(k)})"))});\n"
+                + $"{indent}        Register(layers);\n{indent}    }}\n{indent}}}\n");
         if (ns != "")
             sb.Append("}\n");
     }
+
+    private const string KnownType = "global::Not.Core.Persistence.Known";
+
+    /// <summary>The key (the ShortName, or an object with the values) and what a new object gets besides.</summary>
+    private static string KnownArguments(ModelKnown known)
+    {
+        var key = known.ShortName is { } name ? Literal(name) : $"s => new {{ {string.Join(", ", known.Key.Select(k => $"{k.Property} = {Value(k)}"))} }}";
+        return known.Values.Count == 0 ? key : $"{key}, (x, s) => {{ {string.Concat(known.Values.Select(v => $"x.{v.Property} = {Value(v)}; "))}}}";
+
+        static string Value(ModelKnownValue v) => v.Reference != null ? $"new {KnownType}<global::{v.Reference}>({Literal(v.Value)}).Get(s)" : Literal(v.Value);
+    }
+
+    /// <summary>A value as C# of exactly its type.</summary>
+    private static string Literal(object value) => value switch
+    {
+        string s => $"@\"{s.Replace("\"", "\"\"")}\"",
+        bool b => b ? "true" : "false",
+        char c => $"(char){(int)c}",
+        byte or short => FormattableString.Invariant($"({(value is byte ? "byte" : "short")})({value})"),
+        int i => i.ToString(CultureInfo.InvariantCulture),
+        long l => l.ToString(CultureInfo.InvariantCulture) + "L",
+        float f => f.ToString("R", CultureInfo.InvariantCulture) + "F",
+        double d => d.ToString("R", CultureInfo.InvariantCulture) + "D",
+        decimal m => m.ToString(CultureInfo.InvariantCulture) + "M",
+        DateTime t => FormattableString.Invariant($"new global::System.DateTime({t.Ticks}L, global::System.DateTimeKind.{t.Kind})"),
+        Guid g => $"new global::System.Guid(\"{g}\")",
+        IReadOnlyDictionary<string, string> texts => $"new {Model}.Localization.LocalizedString(new global::System.Collections.Generic.Dictionary<string, string> {{ {string.Join(", ", texts.Select(t => $"[{Literal(t.Key)}] = {Literal(t.Value)}"))} }})",
+        _ => throw new ArgumentOutOfRangeException(nameof(value), value, null),
+    };
 
     private sealed class ClassMembers
     {

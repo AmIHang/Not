@@ -7,7 +7,7 @@ public sealed record CheckResult(bool Ok, string Project, string Message, IReadO
 
 /// <summary>
 /// Checks a project as its build does (<c>not validate</c>, and the MCP server's validate): the project file, the
-/// projects it builds on, and the merged model with every layer's UI, workflow, rule and event files.
+/// projects it builds on, and the merged model with every layer's UI, workflow, rule, event and known object files.
 /// </summary>
 public static class ProjectCheck
 {
@@ -69,7 +69,7 @@ public static class ProjectCheck
                 foreach (var (files, load) in new (List<string>, Action<string>)[]
                 {
                     (layer.Model, f => LayerLoader.Load(f)), (layer.Ui, f => LayerLoader.LoadUi(f)), (layer.Workflows, f => LayerLoader.LoadWorkflows(f)),
-                    (layer.Rules, f => LayerLoader.LoadRules(f)), (layer.Events, f => LayerLoader.LoadEvents(f)),
+                    (layer.Rules, f => LayerLoader.LoadRules(f)), (layer.Events, f => LayerLoader.LoadEvents(f)), (layer.Knowns, f => LayerLoader.LoadKnowns(f)),
                 })
                     foreach (var relative in files)
                         try

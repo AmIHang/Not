@@ -193,15 +193,15 @@ export type YamlObject = { [key: string]: Yaml };
 /** A property, reference, collection or custom feature; type: of a property, or the class referred to. */
 export interface UiMember { name: string; kind: 'property' | 'reference' | 'collection' | 'custom'; type: string | null }
 
-/** below: the UI without the edited file; own: what the file sets for the entity (null: nothing). layer null: a platform type. */
+/** below: the UI without the edited file; own: what the file sets for the entity (null: nothing). layer null: a platform type. canBeKnown: it may have known objects. */
 /** constructors: of a view model, the parameters of each that has some. */
 /** origins: per unit (style, texts, features/Name, lists/all, ...) the highest layer below whose UI file sets it. */
-export interface UiEntity { fullName: string; layer: string | null; members: UiMember[]; below: YamlObject; own: YamlObject | null; origins: Record<string, string>; viewModel: boolean; constructors: Omit<ParameterDefinition, 'id'>[][] }
+export interface UiEntity { fullName: string; layer: string | null; members: UiMember[]; below: YamlObject; own: YamlObject | null; origins: Record<string, string>; viewModel: boolean; canBeKnown: boolean; constructors: Omit<ParameterDefinition, 'id'>[][] }
 
 /** file: the edited UI file (null until there is one); languages: "" is the fallback. */
 /** app: where the project's app runs while developing (it reads its UI again when the files change). */
-/** kind: which of the layer's files: ui, workflows, rules or events. */
-export type UiKind = 'ui' | 'workflows' | 'rules' | 'events';
+/** kind: which of the layer's files: ui, workflows, rules, events or knowns (known objects). */
+export type UiKind = 'ui' | 'workflows' | 'rules' | 'events' | 'knowns';
 /** layers: those whose files can be edited, the lowest first. */
 export interface UiView {
   version: string; layer: string; file: string | null; languages: string[]; entities: UiEntity[]; app: string | null; layers: string[]; kind: UiKind;

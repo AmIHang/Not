@@ -54,6 +54,8 @@ public static class LayerLoader
             throw new ModelDefinitionException($"UI of '{ruled.Name}': rules belong in rule files.");
         if (Declared(ui).FirstOrDefault(e => e.Ui.Events.Count > 0) is { Name: not null } evented)
             throw new ModelDefinitionException($"UI of '{evented.Name}': events belong in event files.");
+        if (Declared(ui).FirstOrDefault(e => e.Ui.Knowns.Count > 0) is { Name: not null } known)
+            throw new ModelDefinitionException($"UI of '{known.Name}': known objects belong in known object files.");
         return ui;
     }
 
@@ -121,6 +123,35 @@ public static class LayerLoader
     }
 
     public static UiDefinition LoadEvents(string path) => ParseEvents(File.ReadAllText(path));
+
+    /// <summary>
+    /// A known object file of <paramref name="layer"/>: like a UI file, but its entities hold known objects only. Their
+    /// names become fields of the layer's class, so each is there once (but "#", which gets none).
+    /// </summary>
+    public static UiDefinition ParseKnowns(string yaml, string layer = "")
+    {
+        var ui = Entities(yaml, "A known object file declares known objects only");
+        var empty = System.Text.Json.JsonSerializer.Serialize(new UiEntityDefinition(), UiJson.Options);
+        var names = new HashSet<string>();
+        foreach (var (name, entity) in Declared(ui))
+        {
+            var knowns = entity.Knowns;
+            entity.Knowns = [];
+            if (System.Text.Json.JsonSerializer.Serialize(entity, UiJson.Options) != empty)
+                throw new ModelDefinitionException($"Known objects of '{name}': a known object file declares known objects only.");
+            entity.Knowns = knowns;
+            foreach (var known in knowns)
+            {
+                known.Name ??= "";   // name: # without quotes is a comment
+                if (known.Name != UiKnown.Unnamed && !names.Add(known.Name))
+                    throw new ModelDefinitionException($"Known objects of '{name}': the name '{known.Name}' is used twice in the file.");
+                known.Layer = layer;
+            }
+        }
+        return ui;
+    }
+
+    public static UiDefinition LoadKnowns(string path, string layer = "") => ParseKnowns(File.ReadAllText(path), layer);
 
     /// <summary>A file that only has entities: what belongs to the whole UI (the accent) is for UI files.</summary>
     private static UiDefinition Entities(string yaml, string only)

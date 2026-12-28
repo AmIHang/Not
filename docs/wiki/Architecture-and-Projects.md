@@ -46,6 +46,7 @@ Keep model identifiers stable when renaming a class, property, or association. T
 | `workflows` | Named sequences of steps the server can run |
 | `rules` | Declarative rules |
 | `events` | Handlers for model events |
+| `knowns` | [Known objects](Module-Services.md#known-objects) the server creates when they are missing |
 | `settings` | Configuration values for module services |
 
 The [generated schemas](../../Schemas) describe the supported declaration syntax. The sample project shows how the file types fit together.

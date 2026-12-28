@@ -8,6 +8,7 @@ using Microsoft.EntityFrameworkCore.Migrations;
 using Microsoft.EntityFrameworkCore.Migrations.Operations;
 using Microsoft.Extensions.DependencyInjection;
 using Not.Core.Persistence;
+using Not.Core.Service;
 using Not.Generator;
 using Not.Schema;
 using Not.Sqlite.Persistence;
@@ -78,6 +79,86 @@ public class GeneratorTests
         dynamic empty = Activator.CreateInstance(assembly.GetType("Demo.Plans.OrderPlan")!)!;
         Assert.Null((object?)empty.Title);
     }
+
+    private const string KnownsYaml = """
+        name: Knowns
+        namespace: Demo.Knowns
+        cidPrefix: 4
+        interfaces:
+          - { cid: 9, name: IKnown, namespace: Not.Core.Model, external: true }
+        classes:
+          - cid: 1
+            name: Group
+            interfaces: [Not.Core.Model.IKnown]
+            properties:
+              - { id: 1, name: ShortName, type: string }
+              - { id: 2, name: Title, type: localizedString }
+              - { id: 3, name: Rate, type: decimal }
+              - { id: 4, name: Since, type: dateTime }
+              - { id: 5, name: Rank, type: short }
+              - { id: 6, name: Key, type: guid }
+              - { id: 7, name: Letter, type: char }
+          - { cid: 2, name: SpecialGroup, base: Group }
+          - { cid: 3, name: Member, interfaces: [Not.Core.Model.IKnown], properties: [{ id: 1, name: Rank, type: long }] }
+          - { cid: 4, name: Plain }
+        associations:
+          - id: 1
+            source: { class: Member, property: Group, multiplicity: "1" }
+            target: { class: Group, property: Members, multiplicity: "*" }
+        """;
+
+    private static MergedModel MergeKnowns(string entity, string knowns)
+        => ModelMerger.Merge([LayerLoader.Parse(KnownsYaml)], "Knowns",
+            [LayerLoader.ParseKnowns($"packages:\n  Demo.Knowns:\n    entities:\n      {entity}:\n        knowns: [{knowns}]\n", "Knowns")]);
+
+    [Fact]
+    public void KnownObjects_BecomeFieldsOfTheLayersClass_ThatCompile()
+    {
+        var model = ModelMerger.Merge([LayerLoader.Parse(KnownsYaml)], "Knowns", [LayerLoader.ParseKnowns("""
+            packages:
+              Demo.Knowns:
+                entities:
+                  Group:
+                    knowns:
+                      - name: All
+                        key: { ShortName: 'A "quoted" one' }
+                        values: { Title: { "": All, de: Alle }, Rate: 1.5, Since: 2024-02-01, Rank: -3, Key: 9f5b1f3d-4da9-4861-a6e8-c9c9e23e85b2, Letter: x }
+                  SpecialGroup:
+                    knowns: [{ name: Special, key: { ShortName: S } }]
+                  Member:
+                    knowns: [{ name: First, key: { Group: S, Rank: 1 } }, { name: "#", key: { Group: S, Rank: 2 } }, { name: "#", key: { Rank: 3 }, values: { Group: S } }]
+            """, "Knowns")]);
+
+        var assembly = Compile(CSharpGenerator.Generate(model));
+
+        var layer = assembly.GetType("Demo.Knowns.KnownsLayer")!;
+        Assert.Equal("A \"quoted\" one", ((Known)layer.GetField("All")!.GetValue(null)!).ShortName);
+        Assert.Equal("Demo.Knowns.Member", ((Known)layer.GetField("First")!.GetValue(null)!).ClassName);
+        // Two without a name: registered, but no fields.
+        Assert.Equal(["All", "Special", "First"], layer.GetFields().Select(f => f.Name));
+        var services = new ServiceCollection();
+        typeof(NotLayerExtensions).GetMethod(nameof(NotLayerExtensions.AddNotLayers))!.MakeGenericMethod(assembly.GetType("Demo.Knowns.KnownsLayers")!).Invoke(null, [services]);
+        Assert.Equal(5, services.Select(d => d.ImplementationInstance).OfType<KnownObjects>().Single().All.Count);
+        // The reference is to the class that declares the object, not to the base class the reference names.
+        Assert.Equal("Demo.Knowns.SpecialGroup", model.Knowns.Single(k => k.Name == "First").Key[0].Reference);
+    }
+
+    [Theory]
+    [InlineData("Plain", "{ name: A, key: { X: 1 } }", "only model classes with the interface")]
+    [InlineData("Group", "{ name: A }", "has no key")]
+    [InlineData("Group", "{ name: 'a b', key: { ShortName: A } }", "needs a name code can use")]
+    [InlineData("Group", "{ name: A, key: { ShortName: '' } }", "has no value")]
+    [InlineData("Group", "{ name: A, key: { ShortName: 7 } }", "put it in quotes")]
+    [InlineData("Group", "{ name: A, key: { ShortName: A }, values: { ShortName: B } }", "not in both")]
+    [InlineData("Group", "{ name: A, key: { ShortName: A }, values: { Rate: much } }", "is no Decimal")]
+    [InlineData("Group", "{ name: A, key: { ShortName: A }, values: { Members: B } }", "no such property or reference")]
+    [InlineData("Group", "{ name: A, key: { Title: A } }", "localized text cannot be in its key")]
+    [InlineData("Member", "{ name: A, key: { Group: 1 } }", "by its ShortName")]
+    [InlineData("Member", "{ name: '#', key: { Group: S, Rank: x } }", "Known object '#' (Group: S, Rank: x) of")]
+    [InlineData("Group", "{ name: , key: { ShortName: A } }", "in quotes if code never asks for it")]
+    [InlineData("Group", "{ name: A, key: { ShortName: A } }, { name: A, key: { ShortName: B } }", "used twice")]
+    public void InvalidKnownObjects_AreRejected(string entity, string knowns, string error)
+        => Assert.Contains(error, Assert.Throws<ModelDefinitionException>(() => MergeKnowns(entity, knowns)).Message);
 
     internal const string BaseYaml = """
         name: Base

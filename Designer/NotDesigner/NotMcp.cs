@@ -21,9 +21,9 @@ public static class NotMcp
         - The project file (*.notproject) lists the project's layers, lowest first, and the projects it builds on (e.g. the framework).
         - A layer's model file (*.yaml) declares classes with properties, interfaces and associations. Ids (cid, property id,
           association id) stay the same for good: never reuse or renumber them; a new one is the highest so far plus one.
-        - Its UI file (*.ui.yaml) says how entities look (features, lists, forms, lookups, menus); workflows, rules and events
-          have files of their own (*.workflows.yaml, *.rules.yaml, *.events.yaml), laid out like the UI file. A higher layer
-          overlays what a lower one says. Only editable layers are changed (project_summary: editable): the project's own and
+        - Its UI file (*.ui.yaml) says how entities look (features, lists, forms, lookups, menus); workflows, rules, events
+          and known objects have files of their own (*.workflows.yaml, *.rules.yaml, *.events.yaml, *.knowns.yaml), laid out
+          like the UI file. A higher layer overlays what a lower one says, but not its known objects. Only editable layers are changed (project_summary: editable): the project's own and
           those of modules it refers to by a path without git; such a module must hold on its own, too.
         - A class of a lower layer is never changed itself: a higher layer adds properties to it with an entry in its own
           'extensions' (add_properties does that) and associations with add_association. No interface or derived class is needed.
@@ -93,15 +93,15 @@ public sealed class NotTools
     });
 
     [McpServerTool(Name = "get_ui", ReadOnly = true, Idempotent = true)]
-    [Description("A layer's UI, workflow, rule or event file per entity: 'below' is what the lower layers say, 'own' what the layer's file sets (as the file writes it), 'members' the entity's features.")]
+    [Description("A layer's UI, workflow, rule, event or known object file per entity: 'below' is what the lower layers say, 'own' what the layer's file sets (as the file writes it), 'members' the entity's features.")]
     public static string GetUi([Description(ProjectHelp)] string project,
-        [Description("ui (default), workflows, rules or events.")] string? kind = null,
+        [Description("ui (default), workflows, rules, events or knowns.")] string? kind = null,
         [Description("One of the editable layers; default: the project's top layer.")] string? layer = null)
         => Answer(() => UiDesign.Load(project, layer, kind));
 
     [McpServerTool(Name = "get_schema", ReadOnly = true, Idempotent = true)]
-    [Description("The JSON schema of a kind of project file: notproject, model, sheets, ui, workflows, rules or events.")]
-    public static string GetSchema([Description("notproject, model, sheets, ui, workflows, rules or events.")] string kind)
+    [Description("The JSON schema of a kind of project file: notproject, model, sheets, ui, workflows, rules, events or knowns.")]
+    public static string GetSchema([Description("notproject, model, sheets, ui, workflows, rules, events or knowns.")] string kind)
         => Answer(() => NotJsonSchema.Generate(NotJsonSchema.Kind(kind)));
 
     [McpServerTool(Name = "add_class", Destructive = false)]
@@ -160,10 +160,10 @@ public sealed class NotTools
         });
 
     [McpServerTool(Name = "save_ui")]
-    [Description("Sets what a layer's UI (or workflow, rule, event) file says for entities, as get_ui's 'own' has it: each entity given is written as it shall be (null: the file says nothing for it), the others stay. The whole model is checked before the file is written.")]
+    [Description("Sets what a layer's UI (or workflow, rule, event, known object) file says for entities, as get_ui's 'own' has it: each entity given is written as it shall be (null: the file says nothing for it), the others stay. The whole model is checked before the file is written.")]
     public static string SaveUi([Description(ProjectHelp)] string project,
         [Description("By the entity's full name, e.g. Shop.Customer: what the file sets for it, in the file's own keys.")] Dictionary<string, JsonObject?> entities,
-        [Description("ui (default), workflows, rules or events.")] string? kind = null,
+        [Description("ui (default), workflows, rules, events or knowns.")] string? kind = null,
         [Description("One of the editable layers; default: the project's top layer.")] string? layer = null)
         => Answer(() =>
         {

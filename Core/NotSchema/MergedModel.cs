@@ -14,6 +14,8 @@ public class MergedModel
     public required IReadOnlyList<ModelAssociation> Associations { get; init; }
     /// <summary>UI of all layers merged, with an entry (defaults filled in) for every class and view model.</summary>
     public required UiDefinition Ui { get; init; }
+    /// <summary>The known objects the layers' files declare, their values checked against the model.</summary>
+    public required IReadOnlyList<ModelKnown> Knowns { get; init; }
 
     /// <summary>A class by its full name, or by its plain name while that is unique.</summary>
     public ModelClass GetClass(string name) => ModelMerger.Find(Classes.ToDictionary(c => c.FullName), name, "class", "The model has no");
@@ -71,5 +73,18 @@ public record ModelAssociation(string Layer, int Id, ModelAssociationEnd Source,
 
 /// <summary>Class is the full name of the class. Property is "" on the target of an interface's reference: it has no collection.</summary>
 public record ModelAssociationEnd(string Class, string Property, Multiplicity Multiplicity);
+
+/// <summary>A known object of a class (full name), declared by a layer; its key and values in the types of their properties.</summary>
+public record ModelKnown(string Layer, string Class, string Name, IReadOnlyList<ModelKnownValue> Key, IReadOnlyList<ModelKnownValue> Values)
+{
+    /// <summary>The key, if it is the ShortName.</summary>
+    public string? ShortName => Key is [{ Property: KnownMerger.ShortName, Reference: null, Value: string name }] ? name : null;
+}
+
+/// <summary>
+/// Value: in the property's type (a localized text as a dictionary by culture), or for a reference the ShortName of the
+/// known object it points to; Reference is that object's class (full name).
+/// </summary>
+public record ModelKnownValue(string Property, object Value, string? Reference = null);
 
 public enum Multiplicity { ZeroOrOne, One, Many }

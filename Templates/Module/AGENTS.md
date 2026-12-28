@@ -16,10 +16,15 @@ The framework is in `__Not__` (do not change it here).
   file lists for the layer. They are laid out like the UI file. `accent` at the top of the UI
   file is the application's accent colour: `accent: teal` or `accent: "#12b886"`, or by theme `accent: { "": teal, dark: cyan }`.
 - `__Name__.Model/Logic/__Name__Layer.cs`: what the layer brings along in code, in its `Register`: module services
-  (`class DocumentService : ModuleService<DocumentService>`, their settings are their properties), known objects and
-  lookup filters. Every project built on the layer has them. A higher layer that registers the same service again (or
+  (`class DocumentService : ModuleService<DocumentService>`, their settings are their properties), known objects with
+  computed values and lookup filters. Every project built on the layer has them. A higher layer that registers the same service again (or
   one derived from it) decides in its `Merge` whether it replaces the lower one, merges into it or runs next to it.
   Workflows call code through a module service: a `service:` step puts it into a variable, expressions call its methods.
+- `*.knowns.yaml`: known objects, e.g. permissions and roles the application relies on (`knowns:` for the layer, laid out
+  like the UI file): the server creates those that are missing when it starts. Their classes implement
+  `Not.Core.Model.IKnown`: `Role: { knowns: [{ name: Clerk, key: { ShortName: __Name__.Clerk }, values: { Name: Clerk } }] }`.
+  A reference names another one by its ShortName. Code has each as a field: `__Name__Layer.Clerk.Get(session)`;
+  one that code never asks for (e.g. a RolePermission) is named `"#"` and gets none.
 - `*.settings.yaml`: settings of module services (their properties), under the full name of the service
   (`Shop.Base.DocumentService:`), listed as `settings:` for the layer. The host's configuration
   (`Not:Services:<full name>`) goes over them.

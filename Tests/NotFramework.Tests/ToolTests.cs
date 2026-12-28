@@ -207,7 +207,7 @@ public sealed class ToolTests : IDisposable
             Valid("notproject", project);
             var folder = Path.GetDirectoryName(project)!;
             foreach (var layer in NotProjectLoader.Parse(File.ReadAllText(project)).Layers)
-                foreach (var (kind, files) in new[] { ("model", layer.Model), ("ui", layer.Ui), ("workflows", layer.Workflows), ("rules", layer.Rules), ("events", layer.Events), ("sheets", layer.Sheets) })
+                foreach (var (kind, files) in new[] { ("model", layer.Model), ("ui", layer.Ui), ("workflows", layer.Workflows), ("rules", layer.Rules), ("events", layer.Events), ("knowns", layer.Knowns), ("sheets", layer.Sheets) })
                     foreach (var file in files)
                     {
                         Valid(kind, Path.Combine(folder, file));

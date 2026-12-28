@@ -22,7 +22,7 @@ public sealed record ProjectFileKind(string Name, string Pattern, string Title, 
 /// </summary>
 public static partial class NotJsonSchema
 {
-    private static readonly string[] OwnFiles = ["workflows", "rules", "events"];
+    private static readonly string[] OwnFiles = ["workflows", "rules", "events", "knowns"];
 
     public static IReadOnlyList<ProjectFileKind> Kinds { get; } =
     [
@@ -33,6 +33,7 @@ public static partial class NotJsonSchema
         new("workflows", "*.workflows.yaml", "Not workflows", typeof(UiDefinition), ["workflows"]),
         new("rules", "*.rules.yaml", "Not rules", typeof(UiDefinition), ["rules"]),
         new("events", "*.events.yaml", "Not events", typeof(UiDefinition), ["events"]),
+        new("knowns", "*.knowns.yaml", "Not known objects", typeof(UiDefinition), ["knowns"]),
     ];
 
     public static ProjectFileKind Kind(string name) => Kinds.FirstOrDefault(k => k.Name == name)
@@ -143,7 +144,7 @@ public static partial class NotJsonSchema
     private static string CamelCase(string name) => name.Length == 0 ? name : char.ToLowerInvariant(name[0]) + name[1..];
 
     /// <summary>
-    /// What a file kind's entities may hold: a workflow, rule or event file only its own section, a UI file all but those.
+    /// What a file kind's entities may hold: a workflow, rule, event or known object file only its own section, a UI file all but those.
     /// Column styles are no key of files (columns carry them inline).
     /// </summary>
     private static bool Allowed(Type type, string key, ProjectFileKind kind)
