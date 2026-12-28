@@ -248,7 +248,7 @@ public static class DesignerHost
             return new { ui, written };
         }));
 
-        // After a change of the model or the modules: the application's next update script, if the schema changed. The change is
+        // After a change of the model, the modules or the languages: the application's next update script, if the schema changed. The change is
         // saved by then, so the script is written also when the page is closed meanwhile.
         api.MapPost("/schema", (ScriptUpdate update) => AnswerAsync(() => SchemaDesign.UpdateAsync(ProjectFile(update.Path), update.Asked, lifetime.ApplicationStopping)));
     }
