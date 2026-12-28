@@ -9,12 +9,9 @@ namespace Not.Designer;
 /// </summary>
 public static class ModuleRemoval
 {
-    /// <summary>The framework (not.notproject): every project builds on it, so it is not removed.</summary>
-    public static readonly Guid Framework = Guid.Parse("9f5b1f3d-4da9-4861-a6e8-c9c9e23e85b2");
-
     /// <summary>Whether the project's own file refers to it, so it can be removed there; the others go with the project that brings them.</summary>
     public static bool IsRemovable(NotProjectDefinition project, ResolvedReference used)
-        => project.References.Contains(used.Reference) && used.Definition.Id != Framework;
+        => project.References.Contains(used.Reference) && used.Definition.Id != NotProjectDefinition.Framework;
 
     /// <summary>
     /// Removes the reference to the project of this identity (id, else name), the dependencies of the own layers on
@@ -27,7 +24,7 @@ public static class ModuleRemoval
         var used = project.References.FirstOrDefault(r => string.Equals(r.Definition.Identity, identity, StringComparison.OrdinalIgnoreCase))
             ?? throw new ArgumentException($"The project does not build on '{identity}'.");
         var name = used.Definition.Name;
-        if (used.Definition.Id == Framework)
+        if (used.Definition.Id == NotProjectDefinition.Framework)
             throw new ArgumentException($"{name} is the framework and cannot be removed.");
         if (!IsRemovable(project.Definition, used))
             throw new ArgumentException($"{name} comes with {used.By}: remove that instead.");

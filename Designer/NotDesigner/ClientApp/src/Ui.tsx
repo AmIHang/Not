@@ -12,7 +12,7 @@ import { RulesEditor } from './RulesEditor';
 import { WorkflowsEditor } from './WorkflowsEditor';
 import { EventsEditor } from './EventsEditor';
 import { ColorButton, toHex } from '../../../../Client/src/controls/ColorField';
-import { OutdatedNotice, useFollowedView, useOutdated, useUnsaved } from './files';
+import { OutdatedNotice, useFollowedView, useLeave, useOutdated, useUnsaved } from './files';
 import {
   ACCENTS, column, columnOf, CONTROLS, cssColor, DEFAULT_ACCENT, diffLines, unitValue, effective, get, isObject, overridesOf, resultOf, set, textOf, toYaml, withText,
 } from './uiState';
@@ -28,27 +28,29 @@ const ownOf = (view: UiView): Drafts => ({
   ...(view.accent ? { [LAYER]: view.accent.own === null ? null : { accent: structuredClone(view.accent.own) } } : {}),
 });
 
-/** The UI of the project's top layer: the entities in a tree on the right, the chosen one's UI in the middle. */
 /**
- * The entities of one of the top layer's files (the UI, or its workflows, rules or events): a tree on the right, the
- * chosen entity in the middle. chosen and setChosen from outside keep one entity chosen across several of them.
+ * The entities of one of a layer's files (the UI, or its workflows, rules or events): a tree on the right, the
+ * chosen entity in the middle. chosen and setChosen from outside keep one entity chosen
+ * across several of them, layer and setLayer the layer (null: the project's top one).
  */
-export function UiDesigner({ path, kind = 'ui', chosen: outerChosen, setChosen: outerSetChosen }: {
-  path: string; kind?: UiKind; chosen?: string | null; setChosen?: (fullName: string) => void;
+export function UiDesigner({ path, kind = 'ui', chosen: outerChosen, setChosen: outerSetChosen, layer: outerLayer, setLayer: outerSetLayer }: {
+  path: string; kind?: UiKind; chosen?: string | null; setChosen?: (fullName: string) => void; layer?: string | null; setLayer?: (layer: string) => void;
 }) {
-  const { view, latest, saved: setView, problem } = useFollowedView(() => uiApi.load(path, kind), [path, kind]);
+  const [ownLayer, setOwnLayer] = useState<string | null>(null);
+  const layer = outerSetLayer ? outerLayer ?? null : ownLayer;
+  const { view, latest, saved: setView, problem } = useFollowedView(() => uiApi.load(path, kind, layer), [path, kind, layer]);
   // The chosen entity stays chosen when a save loads the UI again.
   const [ownChosen, setOwnChosen] = useState<string | null>(null);
   const chosen = outerSetChosen ? outerChosen ?? null : ownChosen;
   const setChosen = outerSetChosen ?? setOwnChosen;
   if (problem && !view) return <Alert color="red">{problem}</Alert>;
   if (!view) return <Text c="dimmed">Loading…</Text>;
-  return <Editor key={view.version} path={path} view={view} latest={latest} onSaved={setView}
+  return <Editor key={`${view.layer}/${view.version}`} path={path} view={view} latest={latest} onSaved={setView} setLayer={outerSetLayer ?? setOwnLayer}
     chosen={chosen ?? view.entities.find(e => e.layer === view.layer)?.fullName ?? null} setChosen={setChosen} />;
 }
 
-function Editor({ path, view, latest, onSaved, chosen, setChosen }: {
-  path: string; view: UiView; latest: UiView | null; onSaved: (v: UiView) => void; chosen: string | null; setChosen: (fullName: string) => void;
+function Editor({ path, view, latest, onSaved, setLayer, chosen, setChosen }: {
+  path: string; view: UiView; latest: UiView | null; onSaved: (v: UiView) => void; setLayer: (layer: string) => void; chosen: string | null; setChosen: (fullName: string) => void;
 }) {
   const saved = useMemo(() => ownOf(view), [view]);
   const [history, setHistory] = useState({ list: [saved], at: 0 });
@@ -61,6 +63,7 @@ function Editor({ path, view, latest, onSaved, chosen, setChosen }: {
   const entity = view.entities.find(e => e.fullName === chosen);
 
   useUnsaved(changed.length > 0);
+  const leave = useLeave();
 
   /** Changes what the file sets for an entity: a step undo goes back to. */
   const change = (fullName: string, step: (own: YamlObject) => void) => {
@@ -89,7 +92,13 @@ function Editor({ path, view, latest, onSaved, chosen, setChosen }: {
     <div className="ui-designer">
       <div className="er-main">
         <Group className="er-toolbar" gap="xs" px="xs" py={6} justify="space-between" wrap="nowrap">
-          <Text size="sm" c="dimmed">Layer {view.layer}: {view.file ?? 'no UI file yet (made on saving)'}</Text>
+          <Group gap="xs" wrap="nowrap">
+            {view.layers.length > 1
+              ? <Select size="xs" aria-label="Layer" allowDeselect={false} data={[...view.layers].reverse()} value={view.layer}
+                  onChange={l => l && l !== view.layer && leave(() => setLayer(l))} />
+              : <Text size="sm" c="dimmed">Layer {view.layer}:</Text>}
+            <Text size="sm" c="dimmed">{view.file ?? 'no file yet (made on saving)'}</Text>
+          </Group>
           {view.app && (
             <Tooltip multiline w={320} label="The app, running while developing (dotnet run in its web project), reads its UI again whenever you save here: reload its page to see the change.">
               <Anchor size="sm" href={view.app} target="_blank" rel="noreferrer">Open the app ↗</Anchor>

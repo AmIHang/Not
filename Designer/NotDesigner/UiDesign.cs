@@ -18,8 +18,9 @@ namespace Not.Designer;
 /// <param name="App">Where the project's app runs while developing (its launch settings), if it has one.</param>
 /// <param name="Kind">Which of the layer's files: ui, workflows, rules or events.</param>
 /// <param name="Accent">The application's accent colour (of the kind ui only).</param>
+/// <param name="Layers">The layers whose files can be edited, the lowest first: the project's own and those of project references.</param>
 public sealed record UiView(string Version, string Layer, string? File, IReadOnlyList<string> Languages, IReadOnlyList<UiEntityView> Entities, string? App,
-    string Kind = "ui", UiAccentView? Accent = null);
+    IReadOnlyList<string> Layers, string Kind = "ui", UiAccentView? Accent = null);
 
 /// <summary>
 /// The accent colour: <see cref="Own"/> what the file sets (a colour, or a map from theme to colour; null: nothing),
@@ -79,13 +80,13 @@ public static partial class UiDesign
         return NotProjectLoader.Resolve(file, ModuleCatalog.Restored(file));
     }
 
-    /// <summary>The top own layer, or the one named.</summary>
+    /// <summary>The top layer, or the editable one named.</summary>
     private static ResolvedLayer LayerOf(ResolvedProject project, string? name)
-        => project.Layers.LastOrDefault(l => l.Own && (name == null || l.Name == name)) ?? throw new ArgumentException($"The project has no own layer '{name}'.");
+        => project.Layers.LastOrDefault(l => l.Editable && (name == null || l.Name == name)) ?? throw new ArgumentException($"The project has no layer '{name}' to edit.");
 
-    private static string Version(ResolvedProject project, ResolvedLayer layer, FileKind kind)
+    private static string Version(ResolvedLayer layer, FileKind kind)
     {
-        var files = kind.Files(layer.Files).Prepend(project.Path);
+        var files = kind.Files(layer.Files).Prepend(layer.Project);
         var text = string.Join("\0", files.Select(f => f + "\0" + (File.Exists(f) ? File.ReadAllText(f) : "")));
         return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)))[..16];
     }
@@ -113,10 +114,14 @@ public static partial class UiDesign
         var classes = model.Classes.ToDictionary(c => c.FullName);
         var viewModels = model.ViewModels.ToDictionary(v => v.FullName);
         var origins = Origins(project, layer, kind, edited);
-        var entities = below.AllEntities().OrderBy(e => e.FullName, StringComparer.Ordinal).Select(e =>
+        string? DeclaredIn(string entity) => classes.GetValueOrDefault(entity)?.Layer ?? viewModels.GetValueOrDefault(entity)?.Layer;
+        // The layer does not know the entities of those above it.
+        var above = project.Layers.SkipWhile(l => l.Name != layer.Name).Skip(1).Select(l => l.Name).ToHashSet();
+        var entities = below.AllEntities().Where(e => own.ContainsKey(e.FullName) || DeclaredIn(e.FullName) is not { } l || !above.Contains(l))
+            .OrderBy(e => e.FullName, StringComparer.Ordinal).Select(e =>
         {
             var json = Json(e, kind);
-            return new UiEntityView(e.FullName, classes.GetValueOrDefault(e.FullName)?.Layer ?? viewModels.GetValueOrDefault(e.FullName)?.Layer, Members(model, e, classes), json, own.GetValueOrDefault(e.FullName),
+            return new UiEntityView(e.FullName, DeclaredIn(e.FullName), Members(model, e, classes), json, own.GetValueOrDefault(e.FullName),
                 origins.GetValueOrDefault(e.FullName) ?? [], viewModels.ContainsKey(e.FullName));
         }).ToList();
         var used = new SortedSet<string>(StringComparer.Ordinal);
@@ -127,8 +132,8 @@ public static partial class UiDesign
         // The invariant texts, the project's other languages in its order, then those only the texts have.
         var languages = project.Definition.Languages.Skip(1).Prepend("").Union(used);
         var folder = System.IO.Path.GetDirectoryName(project.Path)!;
-        return new UiView(Version(project, layer, kind), layer.Name, edited == null ? null : System.IO.Path.GetRelativePath(folder, edited).Replace('\\', '/'),
-            [.. languages], entities, AppUrl(folder), kind.Key,
+        return new UiView(Version(layer, kind), layer.Name, edited == null ? null : System.IO.Path.GetRelativePath(folder, edited).Replace('\\', '/'),
+            [.. languages], entities, AppUrl(folder), [.. project.Layers.Where(l => l.Editable).Select(l => l.Name)], kind.Key,
             kind.Section != null ? null : Accent(project, layer, below));
     }
 
@@ -325,10 +330,10 @@ public static partial class UiDesign
         var project = Resolve(change.Path);
         var layer = LayerOf(project, change.Layer);
         var kind = KindOf(change.Kind);
-        if (Version(project, layer, kind) != change.Version)
+        if (Version(layer, kind) != change.Version)
             throw new InvalidOperationException("The project's files have changed since they were opened: open them again (the unsaved changes are lost).");
         var files = new Dictionary<string, string>();
-        var file = kind.Files(layer.Files).FirstOrDefault() ?? ModelDesign.NewLayerFile(project, layer, kind.Key, kind.Extension, kind.Before, files);
+        var file = kind.Files(layer.Files).FirstOrDefault() ?? ModelDesign.NewLayerFile(layer, kind.Key, kind.Extension, kind.Before, files);
         var old = File.Exists(file) ? File.ReadAllText(file) : null;
         var origins = Origins(project, layer, kind, file);
         if (change.Accent != null && kind.Section != null)
@@ -338,6 +343,7 @@ public static partial class UiDesign
 
         // The check: the whole model with the file as it would be (a new file too: before, a new UI file was not checked at all).
         MergeWith(project, kind, layer, file, text);
+        ModelDesign.CheckAlone([layer], alone => MergeWith(alone, kind, layer, file, text));
 
         if (text != old)
             files[file] = text;

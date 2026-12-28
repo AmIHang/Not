@@ -181,7 +181,7 @@ public sealed class ModuleCatalogTests : IDisposable
     [Fact]
     public void TheFramework_AndModulesOthersBring_AreNotRemovable()
     {
-        Assert.Equal(NotProjectLoader.Parse(File.ReadAllText(Path.Combine(Repository(), "not.notproject"))).Id, ModuleRemoval.Framework);
+        Assert.Equal(NotProjectLoader.Parse(File.ReadAllText(Path.Combine(Repository(), "not.notproject"))).Id, NotProjectDefinition.Framework);
         var file = Shop("name: Shop\nnamespace: Acme.Shop\ncidPrefix: 3\ndependsOn: [Contacts]\nclasses: []\n");
         File.WriteAllText(file, File.ReadAllText(file).Replace("  - { name: Base, path: ../base }   # keep me", "  # no Base here"));
 

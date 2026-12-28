@@ -609,6 +609,77 @@ public sealed class ModelDesignTests : IDisposable
         Assert.Equal((200, 80), (read.Comments[0].Width, read.Comments[0].Height));
     }
 
+    /// <summary>Shop on the module Base, a project reference: Base in a folder and project file of its own.</summary>
+    private ModelView CreateOnModule()
+    {
+        Create();
+        Directory.CreateDirectory(Path.Combine(_dir.FullName, "base"));
+        Write("base/base.notproject", "# The Base module.\nname: Base\nkind: module\nlayers:\n  - model: [base.yaml]\n    rules: [base.rules.yaml]\n");
+        Write("base/base.yaml", "name: Base\nnamespace: Acme.Base\ncidPrefix: 3\nclasses:\n  # People.\n  - cid: 1\n    name: Contact\n    properties:\n      - { id: 1, name: Name, type: string }\n");
+        Write("base/base.rules.yaml", "packages:\n  Acme.Base:\n    entities:\n      Contact:\n        rules: [{ required: Name }]\n");
+        Write("shop.notproject", "name: Shop\nreferences: [{ name: Base, path: base }]\nlayers:\n  - model: [Shop.Model/shop.yaml]\n");
+        File.WriteAllText(ModelFile, File.ReadAllText(ModelFile).Replace("cidPrefix: 7", "cidPrefix: 7\r\ndependsOn: [Base]"));
+        return ModelDesign.Load(Project);
+    }
+
+    private static LayerChange Layer(ModelView model, string layer, SheetsDefinition? sheets = null)
+    {
+        var own = model.Own[layer];
+        return new LayerChange(layer, own.Classes, own.Interfaces, own.Associations, own.Extensions, own.ViewModels, sheets ?? new SheetsDefinition());
+    }
+
+    private static SheetsDefinition SheetWith(string package, string type)
+        => new() { Packages = { [package] = new SheetsPackage { Sheets = [new SheetDefinition { Name = "All", Classes = { [type] = new SheetPlace() } }] } } };
+
+    [Fact]
+    public void AModuleReferredToByPath_IsEditedAlong_InItsOwnFiles()
+    {
+        var model = CreateOnModule();
+        var shop = Read("shop.notproject");
+        var change = Layer(model, "Base", SheetWith("Acme.Base", "Person"));
+        change.Classes[0].Name = "Person";
+
+        var (saved, written) = ModelDesign.Save(new ModelChange(Project, model.Version, [change]), new Store());
+
+        Assert.Equal(["base/base.notproject", "base/base.rules.yaml", "base/base.sheets.yaml", "base/base.yaml"], written.Order(StringComparer.Ordinal));
+        Assert.Contains("  # People.\n  - cid: 1\n    name: Person\n", Read("base/base.yaml"));
+        Assert.Contains("      Person:\n", Read("base/base.rules.yaml"));
+        Assert.StartsWith("# The Base module.\n", Read("base/base.notproject"));
+        Assert.Contains("    sheets: [base.sheets.yaml]", Read("base/base.notproject"));
+        Assert.Equal(shop, Read("shop.notproject"));
+        Assert.Equal("Acme.Base.Person", Assert.Single(saved.Classes, c => c.Layer == "Base").FullName);
+    }
+
+    [Fact]
+    public void AModule_DoesNotGetWhatOnlyThisProjectHas()
+    {
+        var model = CreateOnModule();
+        var store = new Store();
+
+        // Shop's Order is no class of Base's model, though it is one of the merged model.
+        var sheet = Assert.Throws<InvalidOperationException>(() => ModelDesign.Save(new ModelChange(Project, model.Version, [Layer(model, "Base", SheetWith("Acme.Base", "Acme.Shop.Order"))]), store));
+        Assert.Contains("Base must hold without this project, too", sheet.Message);
+        Assert.Empty(store.Written);
+    }
+
+    [Fact]
+    public void AChangeOfAModule_ThatBreaksALayerThisProjectDoesNotUse_IsRefused()
+    {
+        var model = CreateOnModule();
+        Write("base/base.notproject", "name: Base\nkind: module\nlayers:\n  - model: [base.yaml]\n  - model: [more.yaml]\n");
+        Write("base/more.yaml", "name: More\nnamespace: Acme.More\ndependsOn: [Base]\nextensions:\n  - class: Contact\n    properties:\n      - { id: 1, name: Phone, type: string }\n");
+        model = ModelDesign.Load(Project);
+        Assert.DoesNotContain(model.Layers, l => l.Name == "More");
+        var change = Layer(model, "Base");
+        change.Classes[0].Name = "Person";
+        var store = new Store();
+
+        var e = Assert.Throws<InvalidOperationException>(() => ModelDesign.Save(new ModelChange(Project, model.Version, [change]), store));
+
+        Assert.Contains("extends unknown class 'Contact'", e.Message);
+        Assert.Empty(store.Written);
+    }
+
     [Fact]
     public void Sheets_NeedClassesOfTheModel()
     {

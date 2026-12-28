@@ -402,6 +402,28 @@ public sealed class UiDesignTests : IDisposable
     }
 
     [Fact]
+    public void TheUiOfAModuleReferredToByPath_IsEditedInItsOwnFiles()
+    {
+        CreateOnBase();
+        File.WriteAllText(Path.Combine(_dir.FullName, "shop.yaml"),
+            "name: Shop\nnamespace: Acme.Shop\ncidPrefix: 7\ndependsOn: [Base]\nclasses:\n  - { cid: 1, name: Line, properties: [{ id: 1, name: Text, type: string }] }\n");
+        var project = File.ReadAllText(Project);
+        var view = UiDesign.Load(Project, "Base", "rules");
+        Assert.Equal(["Base", "Shop"], view.Layers);
+        Assert.Contains(view.Entities, e => e.FullName == "Acme.Base.Order");
+        Assert.DoesNotContain(view.Entities, e => e.FullName == "Acme.Shop.Line");
+        UiChange Change(string entity, string rule) => new(Project, view.Version, "Base", new() { [entity] = JsonNode.Parse($$"""{ "rules": [{ "required": "{{rule}}" }] }""")!.AsObject() }, "rules");
+
+        var e = Assert.Throws<InvalidOperationException>(() => UiDesign.Save(Change("Acme.Shop.Line", "Text"), new Store()));
+        Assert.Contains("Base must hold without this project, too", e.Message);
+
+        UiDesign.Save(Change("Acme.Base.Order", "Number"), new Store());
+        Assert.Contains("    rules: [base.rules.yaml]", File.ReadAllText(Path.Combine(_dir.FullName, "base", "base.notproject")));
+        Assert.Contains("required: Number", File.ReadAllText(Path.Combine(_dir.FullName, "base", "base.rules.yaml")));
+        Assert.Equal(project, File.ReadAllText(Project));
+    }
+
+    [Fact]
     public void AWorkflowOfALowerLayer_IsOverriddenInTheLayersOwnWorkflowFile()
     {
         CreateOnBase();

@@ -23,7 +23,8 @@ public static class NotMcp
           association id) stay the same for good: never reuse or renumber them; a new one is the highest so far plus one.
         - Its UI file (*.ui.yaml) says how entities look (features, lists, forms, lookups, menus); workflows, rules and events
           have files of their own (*.workflows.yaml, *.rules.yaml, *.events.yaml), laid out like the UI file. A higher layer
-          overlays what a lower one says; only the project's own layers are changed.
+          overlays what a lower one says. Only editable layers are changed (project_summary: editable): the project's own and
+          those of modules it refers to by a path without git; such a module must hold on its own, too.
         - A class of a lower layer is never changed itself: a higher layer adds properties to it with an entry in its own
           'extensions' (add_properties does that) and associations with add_association. No interface or derived class is needed.
         Start with project_summary, read with get_model and get_ui, change with add_class, add_properties, add_association and
@@ -84,7 +85,7 @@ public sealed class NotTools
     public static string Validate([Description(ProjectHelp)] string project) => Serialize(ProjectCheck.Check(project));
 
     [McpServerTool(Name = "get_model", ReadOnly = true, Idempotent = true)]
-    [Description("The merged model: every layer's classes with their properties, interfaces and associations, and the view models (no entities: what a workflow's editForm step edits); 'own' has what the project's own layers declare (extensions: what they add to classes of lower layers), as their files have it.")]
+    [Description("The merged model: every layer's classes with their properties, interfaces and associations, and the view models (no entities: what a workflow's editForm step edits); 'own' has what the editable layers declare (extensions: what they add to classes of lower layers), as their files have it.")]
     public static string GetModel([Description(ProjectHelp)] string project) => Answer(() =>
     {
         var view = ModelDesign.Load(project);
@@ -95,7 +96,7 @@ public sealed class NotTools
     [Description("A layer's UI, workflow, rule or event file per entity: 'below' is what the lower layers say, 'own' what the layer's file sets (as the file writes it), 'members' the entity's features.")]
     public static string GetUi([Description(ProjectHelp)] string project,
         [Description("ui (default), workflows, rules or events.")] string? kind = null,
-        [Description("One of the project's own layers; default: its top layer.")] string? layer = null)
+        [Description("One of the editable layers; default: the project's top layer.")] string? layer = null)
         => Answer(() => UiDesign.Load(project, layer, kind));
 
     [McpServerTool(Name = "get_schema", ReadOnly = true, Idempotent = true)]
@@ -104,9 +105,9 @@ public sealed class NotTools
         => Answer(() => NotJsonSchema.Generate(NotJsonSchema.Kind(kind)));
 
     [McpServerTool(Name = "add_class", Destructive = false)]
-    [Description("Adds a class to one of the project's own layers, with a new cid and its properties; the whole model is checked before the file is written.")]
+    [Description("Adds a class to one of the editable layers, with a new cid and its properties; the whole model is checked before the file is written.")]
     public static string AddClass([Description(ProjectHelp)] string project,
-        [Description("The layer, one of the project's own (project_summary lists them).")] string layer,
+        [Description("The layer, an editable one (project_summary lists them: editable).")] string layer,
         [Description("The class name, e.g. Customer.")] string name,
         [Description("Default: the layer's namespace.")] string? @namespace = null,
         [Description("The base class, by its full name or as the layer sees it; none: a root class.")] string? @base = null,
@@ -122,7 +123,7 @@ public sealed class NotTools
     [McpServerTool(Name = "add_properties", Destructive = false)]
     [Description("Adds properties to a class, each with a new id: to one the layer declares, or to one of a lower layer (e.g. User of Security), which the layer then extends. The whole model is checked before the file is written.")]
     public static string AddProperties([Description(ProjectHelp)] string project,
-        [Description("The layer the properties go to, one of the project's own: the one that declares the class, or a higher one.")] string layer,
+        [Description("The layer the properties go to, an editable one: the one that declares the class, or a higher one.")] string layer,
         [Description("The class's name, or its full name where another class has the same.")] string @class,
         NewProperty[] properties)
         => Change(project, layer, (view, own) =>
@@ -148,7 +149,7 @@ public sealed class NotTools
         });
 
     [McpServerTool(Name = "add_association", Destructive = false)]
-    [Description("Adds an association between two classes to one of the project's own layers: a navigation property on each end. Multiplicity: how many of the other side the property holds, 0..1, 1 or *.")]
+    [Description("Adds an association between two classes to one of the editable layers: a navigation property on each end. Multiplicity: how many of the other side the property holds, 0..1, 1 or *.")]
     public static string AddAssociation([Description(ProjectHelp)] string project, string layer,
         [Description("The source end: class, property (its navigation property) and multiplicity.")] AssociationEndDefinition source,
         [Description("The target end: class, property and multiplicity.")] AssociationEndDefinition target)
@@ -163,7 +164,7 @@ public sealed class NotTools
     public static string SaveUi([Description(ProjectHelp)] string project,
         [Description("By the entity's full name, e.g. Shop.Customer: what the file sets for it, in the file's own keys.")] Dictionary<string, JsonObject?> entities,
         [Description("ui (default), workflows, rules or events.")] string? kind = null,
-        [Description("One of the project's own layers; default: its top layer.")] string? layer = null)
+        [Description("One of the editable layers; default: the project's top layer.")] string? layer = null)
         => Answer(() =>
         {
             var view = UiDesign.Load(project, layer, kind);
@@ -173,12 +174,12 @@ public sealed class NotTools
 
     // ── Changes of the model ──────────────────────────────────────────────────
 
-    /// <summary>Changes what an own layer declares and saves it (with its sheets as they are), as the designer does.</summary>
+    /// <summary>Changes what an editable layer declares and saves it (with its sheets as they are), as the designer does.</summary>
     private static string Change(string project, string layer, Func<ModelView, OwnLayerView, OwnLayerView> change) => Answer(() =>
     {
         var view = ModelDesign.Load(project);
         var own = view.Own.GetValueOrDefault(layer)
-            ?? throw new ArgumentException($"'{layer}' is none of the project's own layers ({string.Join(", ", view.Own.Keys)}).");
+            ?? throw new ArgumentException($"'{layer}' is none of the layers to edit ({string.Join(", ", view.Own.Keys)}).");
         var changed = change(view, own);
         var (_, written) = ModelDesign.Save(new ModelChange(project, view.Version, [new LayerChange(layer, changed.Classes, changed.Interfaces, changed.Associations,
             changed.Extensions, changed.ViewModels, view.Sheets.GetValueOrDefault(layer) ?? new SheetsDefinition())]), Store);

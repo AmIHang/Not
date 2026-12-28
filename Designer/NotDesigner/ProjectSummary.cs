@@ -29,7 +29,7 @@ public sealed record ProjectSummary(string Name, string Kind, string? Version, s
                 select new ModuleSummary(layer.Name, used.Definition.Name, used.Definition.Version, used.Path, used.Source,
                     used.Source == ReferenceSource.Git ? used.Reference.Branch : null, used.By == project.Definition.Name ? null : used.By,
                     used.Definition.Identity, ModuleRemoval.IsRemovable(project.Definition, used))],
-            [.. project.Layers.Select(l => new LayerSummary(l.Name, l.Definitions.Select(d => d.Namespace).FirstOrDefault(n => n != "") ?? "", l.Own,
+            [.. project.Layers.Select(l => new LayerSummary(l.Name, l.Definitions.Select(d => d.Namespace).FirstOrDefault(n => n != "") ?? "", l.Own, l.Editable,
                 [.. l.Files.Model.Concat(l.Files.Ui).Concat(l.Files.Workflows).Concat(l.Files.Rules).Concat(l.Files.Events).Concat(l.Files.Settings).Select(Relative)],
                 [.. l.Definitions.SelectMany(d => d.DependsOn).Distinct()],
                 [.. model.Classes.Where(c => c.Layer == l.Name).Select(c => new ClassSummary(c.Name, c.FullName, c.Base, c.Properties.Count, c.Interfaces))],
@@ -50,8 +50,8 @@ public sealed record ReferenceSummary(Guid? Id, string Name, string? Version, st
 public sealed record ModuleSummary(string Name, string Project, string? Version, string Path, ReferenceSource Source, string? Branch, string? Via,
     string Id, bool Removable);
 
-/// <summary>A layer; <see cref="Extends"/>: classes of lower layers it adds properties to.</summary>
-public sealed record LayerSummary(string Name, string Namespace, bool Own, IReadOnlyList<string> Files, IReadOnlyList<string> DependsOn,
+/// <summary>A layer; <see cref="Editable"/>: own, or of a project reference; <see cref="Extends"/>: classes of lower layers it adds properties to.</summary>
+public sealed record LayerSummary(string Name, string Namespace, bool Own, bool Editable, IReadOnlyList<string> Files, IReadOnlyList<string> DependsOn,
     IReadOnlyList<ClassSummary> Classes, IReadOnlyList<string> Extends);
 
 public sealed record ClassSummary(string Name, string FullName, string? Base, int Properties, IReadOnlyList<string> Interfaces);

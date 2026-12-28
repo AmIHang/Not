@@ -34,7 +34,8 @@ The JSON schemas of every kind of file are in `__Not__/Schemas` (VS Code checks 
 - Ids stay the same for good. This covers `cid` of classes, interfaces and view models, `id` of properties and associations, and
   the layer's `cidPrefix`. Never renumber or reuse an id. A new one is the highest so far plus one. Projects that
   build on the module rely on them.
-- Change only this project's own layers. A class of a lower layer gets properties through an `extensions` entry.
+- Change only this project's own layers and those of modules its project file refers to by a `path` without `git`. A class
+  of any other lower layer gets properties through an `extensions` entry.
 - A released version is not changed. A fix keeps the module compatible; a breaking change needs a new feature or
   major version (`version` in the project file, major.feature.fix).
 - After every change, check the project: `not validate` (or the MCP tool `validate`). It checks what the build checks.
