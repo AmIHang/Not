@@ -35,6 +35,7 @@ Start with the [wiki](docs/wiki/Home.md) for a hands-on tour and guides to appli
 | Configure forms, workflows, or languages | [UI and behaviour](docs/wiki/UI-and-Behaviour.md) |
 | Update a database after changing the model | [Database updates](docs/wiki/Database-Updates.md) |
 | Register services and shared objects | [Module services](docs/wiki/Module-Services.md) |
+| Run the sample as an Android app | [Android app](docs/wiki/Android-App.md) |
 | Build, test, or contribute | [Contributing](docs/wiki/Contributing.md) |
 
 ## Repository layout

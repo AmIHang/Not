@@ -10,6 +10,7 @@ Use these guides to run the sample, understand how a project is assembled, and d
 | [UI and behaviour](UI-and-Behaviour.md) | Forms, lists, workflows, rules, events, themes, and localization |
 | [Database updates](Database-Updates.md) | Generate, review, and apply SQL update scripts |
 | [Module services](Module-Services.md) | Layer registration, service composition, settings, and lifecycle |
+| [Android app](Android-App.md) | Run the sample as an Android app, sign in with tokens, and allow other origins |
 | [Contributing](Contributing.md) | Build, test, regenerate schemas, and open a pull request |
 
 The [README](../../README.md) provides the shortest route to a running sample.
