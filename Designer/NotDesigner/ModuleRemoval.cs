@@ -167,7 +167,7 @@ public static class ModuleRemoval
             if (removed == 0)
                 continue;
             var own = view.Own[layer];
-            ModelDesign.Save(new ModelChange(projectFile, view.Version, layer, own.Classes, own.Interfaces, own.Associations, sheets), store);
+            ModelDesign.Save(new ModelChange(projectFile, view.Version, [new LayerChange(layer, own.Classes, own.Interfaces, own.Associations, own.Extensions, sheets)]), store);
             changed.Add(layer);
         }
         return changed;

@@ -464,7 +464,7 @@ public static partial class UiDesign
             yaml.WrapItem(At(e.Entity), e.Section, IndexOf(e), $"BEGIN Override of {e.Layer}", $"END Override of {e.Layer}");
     }
 
-    private static (string Ns, string Name) Split(string full)
+    internal static (string Ns, string Name) Split(string full)
     {
         var dot = full.LastIndexOf('.');
         if (dot <= 0)
@@ -473,7 +473,7 @@ public static partial class UiDesign
     }
 
     /// <summary>An entity's part of the file as given, or none.</summary>
-    private static void Put(YamlText yaml, string full, JsonObject? entity)
+    internal static void Put(YamlText yaml, string full, JsonObject? entity)
     {
         var (ns, name) = Split(full);
         static YamlMappingNode? Map(YamlNode? node) => node as YamlMappingNode;

@@ -5,12 +5,12 @@ import {
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import { ActionIcon, Alert, Badge, Button, Group, Menu, Modal, NavLink, ScrollArea, Text, Textarea, TextInput, Tooltip } from '@mantine/core';
-import { model as modelApi, type AssociationDefinition, type ModelView, type Multiplicity, type Sheet, type SheetAssociation, type SheetComment, type SheetEnd, type Sheets } from './api';
-import { AssociationDialog, EntityDialog, ForeignDialog, InterfaceDialog, typeText, type EntityAssociation } from './ModelDialogs';
+import { model as modelApi, type AssociationDefinition, type ModelView, type Multiplicity, type PropertyDefinition, type Sheet, type SheetAssociation, type SheetComment, type SheetEnd, type Sheets } from './api';
+import { AssociationDialog, EntityDialog, ForeignDialog, InterfaceDialog, typeText, type EntityAssociation, type Extension } from './ModelDialogs';
 import { OutdatedNotice, useFollowedView, useOutdated, useUnsaved } from './files';
 import type { UpdateScripts } from './UpdateScripts';
 import {
-  associationKey, ASSOCIATIONS, AUTO, boxes, COUNT_TEXT, COUNT_WORDS, drafts, find, free, keyOf, type Count, nameFrom, nextAssociationId, nextCid, plural, removeAssociations, removeBox, renameBox, resolveKey,
+  associationKey, ASSOCIATIONS, AUTO, boxes, COUNT_TEXT, COUNT_WORDS, drafts, editExtension, extensionsOf, find, free, keyOf, type Count, nameFrom, nextAssociationId, nextCid, plural, removeAssociations, removeBox, renameBox, resolveKey,
   type Box, type Drafts, type Kind,
 } from './modelState';
 
@@ -133,18 +133,12 @@ function Designer({ path, view, latest, onSaved, shown, scripts }: {
     setSaving(true); setProblem(null);
     let modelSaved = false;
     try {
-      let version = view.version;
-      let latest: ModelView | null = null;
-      for (const layer of ownLayers)
-        if (JSON.stringify(current[layer]) !== JSON.stringify(saved[layer])) {
-          const { sheets, ...own } = current[layer];
-          const result = await modelApi.save(path, version, layer, own, sheets);
-          latest = result.model;
-          version = result.model.version;
-          // Moving boxes changes the sheets only, not the schema.
-          modelSaved ||= result.written.some(f => !f.endsWith('.sheets.yaml') && !f.endsWith('.notproject'));
-        }
-      if (latest) onSaved(latest);
+      // Together: a layer may name what another one renames or adds.
+      const changed = ownLayers.filter(layer => JSON.stringify(current[layer]) !== JSON.stringify(saved[layer]));
+      const result = await modelApi.save(path, view.version, changed.map(layer => ({ layer, ...current[layer] })));
+      // Moving boxes changes the sheets only, not the schema.
+      modelSaved = result.written.some(f => !f.endsWith('.sheets.yaml') && !f.endsWith('.notproject'));
+      onSaved(result.model);
     } catch (e) {
       setProblem((e as Error).message);
     } finally {
@@ -345,6 +339,21 @@ function Designer({ path, view, latest, onSaved, shown, scripts }: {
     onOpen: (id: string) => setDialog({ box: id }),
   });
 
+  /** What the own layers add to an entity, or can: those above its layer (one at least per layer, empty until something is added). */
+  const extensionsTo = (box: Box): Extension[] => {
+    const layers = view.layers.map(l => l.name);
+    return box.kind !== 'entity' ? [] : ownLayers.flatMap(layer => {
+      const has = extensionsOf(current, all, layer, layerNs[layer], box);
+      const lists = has.length || layers.indexOf(layer) <= layers.indexOf(box.layer) ? has.map(e => e.properties) : [[]];
+      const declared = box.layer === layer ? current[layer].classes.find(c => c.cid === box.cid)!.properties : [];
+      const used = [...lists.flat(), ...declared].map(p => p.id);
+      return lists.map((properties, at) => ({
+        key: `${layer}:${at}`, layer, properties, used,
+        onEdit: (step: (list: PropertyDefinition[]) => void) => change(d => editExtension(d, all, layer, layerNs[layer], box, at, step)),
+      }));
+    });
+  };
+
   /** An entity's associations: those of the own layers as they are being edited, the others from the model. */
   const associationsOf = (box: Box): EntityAssociation[] => {
     const result: EntityAssociation[] = [];
@@ -434,11 +443,11 @@ function Designer({ path, view, latest, onSaved, shown, scripts }: {
 
       <Modal opened={!!dialogBox || !!dialogAssociation} onClose={() => setDialog(null)} size="xl"
         title={dialogBox ? dialogBox.fullName : dialogAssociation ? `${dialogAssociation.source.class} – ${dialogAssociation.target.class}` : ''}>
-        {dialogBox && !dialogBox.editable && <ForeignDialog box={dialogBox} />}
+        {dialogBox && !dialogBox.editable && <ForeignDialog box={dialogBox} types={view.types} extensions={extensionsTo(dialogBox)} />}
         {dialogBox?.editable && dialogBox.kind === 'entity' && (
           <EntityDialog key={dialogBox.id} box={dialogBox} all={all} types={view.types} layerNamespace={layerNs[dialogBox.layer]}
             interfaces={all.filter(b => b.kind === 'interface').map(b => b.fullName).sort()}
-            associations={associationsOf(dialogBox)} derived={all.filter(b => b.base === dialogBox.fullName)}
+            extensions={extensionsTo(dialogBox)} associations={associationsOf(dialogBox)} derived={all.filter(b => b.base === dialogBox.fullName)}
             onOpenAssociation={(layer, id) => setDialog({ layer, association: id })}
             onRemoveAssociation={(layer, id) => change(d => removeAssociations(d, layer, a => a.id === id))}
             onAddAssociation={(other, left, right) => addAssociation(dialogBox.layer, dialogBox, all.find(b => b.id === other)!, left, right)}
