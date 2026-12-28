@@ -267,6 +267,87 @@ public sealed class SecurityTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task AuditedObjects_KnowWhoCreatedAndChangedThem()
+    {
+        var started = DateTime.UtcNow;
+        var (admin, me) = await SignIn("admin", "secret");
+        await admin.PostAsJsonAsync("/ui/auth/tenant", new { tenant = (int)me["tenants"]!.AsArray().Single(t => (string?)t!["name"] == "Süd")!["oid"]! });
+        var added = await admin.PostAsJsonAsync("/ui/form/Contact/new", new { Name = "Ada" });
+        var oid = (int)(await added.Content.ReadFromJsonAsync<JsonNode>())!["oid"]!;
+
+        using var session = _app.Services.GetRequiredService<ISessionFactory>().Create();
+        Assert.Empty(session.Query<AuditEntry>());   // creating is recorded on the object
+        Assert.Equal(HttpStatusCode.OK, (await admin.PostAsJsonAsync($"/ui/form/Contact/{oid}", new { Name = "Ada L." })).StatusCode);
+
+        var contact = session.Query<Sample.Base.Contact>().Single();
+        Assert.Equal("admin", contact.CreatedBy!.Username);
+        Assert.InRange(contact.CreatedAt!.Value, started, DateTime.UtcNow);
+        var entry = session.Query<AuditEntry>().Single();
+        Assert.Equal(("Sample.Base.Contact", oid, "Name", "Ada", "Ada L."), (entry.EntityName, entry.ObjectOid, entry.Property, entry.OldValue, entry.NewValue));
+        Assert.Equal(("admin", "S"), (entry.CreatedBy!.Username, entry.Tenant!.ShortName));
+        Assert.InRange(entry.CreatedAt!.Value, contact.CreatedAt.Value, DateTime.UtcNow);
+    }
+
+    [Fact]
+    public async Task OfASystemUser_OnlyCreatingIsRecorded()
+    {
+        using var session = _app.Services.GetRequiredService<ISessionFactory>().Create();
+        session.Query<User>().Single(u => u.Username == "admin").IsSystem = true;
+        session.Commit();
+        var (admin, _) = await SignIn("admin", "secret");
+
+        var added = await admin.PostAsJsonAsync("/ui/form/Contact/new", new { Name = "Ada" });
+        var oid = (int)(await added.Content.ReadFromJsonAsync<JsonNode>())!["oid"]!;
+        Assert.Equal(HttpStatusCode.OK, (await admin.PostAsJsonAsync($"/ui/form/Contact/{oid}", new { Name = "Ada L." })).StatusCode);
+        var contact = session.Query<Sample.Base.Contact>().Single();
+        Assert.Equal(("Ada L.", "admin"), (contact.Name, contact.CreatedBy!.Username));
+        Assert.Equal(HttpStatusCode.NoContent, (await admin.DeleteAsync($"/ui/form/Contact/{oid}")).StatusCode);
+
+        Assert.Empty(session.Query<AuditEntry>());
+    }
+
+    [Fact]
+    public void AuditEntries_HaveWhatEventsLanguagesAndDeletesChange()
+    {
+        using var session = _app.Services.GetRequiredService<ISessionFactory>().Create();
+        var station = session.Broker.Create<Station>().Set(s => s.Code = "S1");
+        var contact = session.Broker.Create<Sample.Base.Contact>().Set(c => (c.Name, c.Active, c.HomeStation) = ("Ada", true, station));
+        var region = session.Broker.Create<Region>().Set(r => r.Name = "North");
+        region.Description[""] = "Sea";
+        session.Commit();
+        Assert.Null(contact.CreatedBy);   // the system
+
+        contact.Active = false;           // the event NoStationWhenInactive also takes the station
+        region.Description["de"] = "Meer";
+        session.Commit();
+        session.Broker.Delete(region);
+        contact.HomeStation = session.Broker.Create<Station>().Set(s => s.Code = "S2");
+        session.Commit();
+
+        Assert.Equal(
+            [("Contact", "Active", "True", "False"), ("Contact", "HomeStation", $"{station.OID}", null), ("Contact", "HomeStation", null, "new"),
+             ("Region", "Description:de", "", "Meer"), ("Region", null, null, null)],
+            session.Query<AuditEntry>().AsEnumerable().OrderBy(e => e.EntityName).ThenBy(e => e.OID)
+                .Select(e => (e.EntityName.Split('.')[^1], e.Property, e.OldValue, e.NewValue)));
+    }
+
+    [Fact]
+    public void ACommitTriedAgain_RecordsAChangeOnce()
+    {
+        using var session = _app.Services.GetRequiredService<ISessionFactory>().Create();
+        var contact = session.Broker.Create<Sample.Base.Contact>().Set(c => c.Name = "Ada");
+        session.Commit();
+
+        (contact.Name, contact.Phone) = (null!, "123");
+        Assert.ThrowsAny<Exception>(session.Commit);
+        contact.Name = "Ada";
+        session.Commit();
+
+        var entry = session.Query<AuditEntry>().Single();
+        Assert.Equal(("Phone", null, "123"), (entry.Property, entry.OldValue, entry.NewValue));
+    }
+
+    [Fact]
     public async Task AWorkflow_GoesOnOnlyForTheUserWhoStartedIt()
     {
         var (admin, _) = await SignIn("admin", "secret");

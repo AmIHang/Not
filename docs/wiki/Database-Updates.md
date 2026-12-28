@@ -17,6 +17,10 @@ The table of every root class has a column `@Version`, which [detects that two p
 
 The script only adds the column. Existing rows keep their data and start with version 0. SQL that inserts rows can leave the column out. SQL that updates rows does not raise the version by itself; add `"@Version" = "@Version" + 1` if users may have forms of these objects open.
 
+## Add the audit table to an existing database
+
+The Security layer has a table `SecurityAuditEntry` for [recorded changes](UI-and-Behaviour.md#record-who-changed-an-object). A project made with a framework from before it needs an update script after it takes the new framework, and another one whenever a class takes on `IAudit`: use **Update schema** in the **Model** tab. Objects that exist already have no `CreatedAt` and `CreatedBy`.
+
 ## Review localization changes
 
 Removing a non-invariant language drops its localized columns and the texts they contain. Changing the first language in the list reinterprets the existing main column as the new invariant language. The generated update drops the former secondary column for that language when it exists. If its translations must survive, explicitly move the relevant values in SQL before dropping the column.

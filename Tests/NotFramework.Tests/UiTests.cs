@@ -843,7 +843,7 @@ public sealed class UiTests : IAsyncLifetime
         Assert.Equal("Really, for Ada L. (West)?", (string?)asked["ask"]!["text"]);                  // paused again, still nothing saved
         var told = await Answer(client, asked, true);
         Assert.Equal("Ada L. moved; there were 2, now 3.", (string?)told["ask"]!["text"]);           // the first count did not run again
-        Assert.Equal(["Region", "Station", "Contact"], watch.New);                                    // nor did the created events
+        Assert.Equal(["Region", "Station", "Contact"], watch.New.Where(name => name != "AuditEntry"));   // nor did the created events
         var sessions = watch.Sessions.Count;
         Assert.Equal((true, true), ((bool)(await Answer(client, told, null))["done"]!, watch.AllClosed));
         Assert.Equal(sessions, watch.Sessions.Count);                                                // nothing left to do: no session for it

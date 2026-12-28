@@ -124,6 +124,38 @@ The endpoints take the version as the query parameter `version` and answer a con
 
 Existing databases need an [update script](Database-Updates.md#add-the-version-column-to-an-existing-database) for the version.
 
+## Record who changed an object
+
+A class that takes on the interface `IAudit` of the Security layer keeps its history:
+
+```yaml
+classes:
+  - cid: 1
+    name: Order
+    interfaces: [Not.Modules.Security.IAudit]
+```
+
+A class of a lower layer gets it with an extension (`extensions: [{ class: ..., interfaces: [Not.Modules.Security.IAudit] }]`). Any commit of a session records, whether it comes from a form, a workflow, an event, or code:
+
+- **Created:** `CreatedAt` (UTC) and `CreatedBy` of the object are set when it is saved for the first time.
+- **Changed:** each changed property or reference writes an `AuditEntry` with the class (`EntityName`), the `ObjectOid`, the `Property`, its `OldValue` and `NewValue`, and when and by whom (`CreatedAt`, `CreatedBy`). Values are text, a reference is the OID it points to, or `new` if the same commit adds that object. A localized text has an entry per language, such as `Description:de`.
+- **Deleted:** one `AuditEntry` without a `Property`.
+
+Of a user with `IsSystem`, only what they create is recorded, not what they change or delete. An entry without a user comes from code that runs without one, for example at startup or in a job. Entries belong to the tenant of the object. That a user's password changed is recorded, but not its hash.
+
+```csharp
+var history = session.Query<AuditEntry>().Where(e => e.EntityName == typeof(Order).FullName && e.ObjectOid == order.OID).OrderBy(e => e.OID);
+```
+
+Keep in mind:
+
+- The framework declares no list or form for `AuditEntry`, so the UI endpoints do not serve it. Declare them in a UI file to show the history. Where a form shows `CreatedAt` or `CreatedBy`, set `edit: none` on these features.
+- A user whom an object or an entry names cannot be deleted. Clear `IsActive` instead.
+- SQL and cascades in the database are not recorded.
+- Renaming a class or moving it to another namespace leaves the old name in its entries. Correct `EntityName` in the update script.
+
+Existing databases need an [update script](Database-Updates.md#add-the-audit-table-to-an-existing-database).
+
 ## Themes
 
 Set the accent in a layer's UI file or in the designer under **Overview**: **Default** is the accent for every theme, **Dark** the one for the dark theme.
