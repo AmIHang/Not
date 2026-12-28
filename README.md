@@ -150,12 +150,17 @@ not mcp                  # MCP-Server für KI-Agenten (Claude Code, Copilot, ...
 not schemas [ordner]     # JSON-Schemas der Projektdateien (im Repo: Schemas/)
 ```
 
+Ohne Installation, direkt aus dem Framework-Ordner (z.B. dem Submodul eines Projekts): `not.cmd` (Windows) oder
+`./not.sh` (macOS, Linux) tun dasselbe wie `not`, etwa `Not\not.cmd designer .` im Ordner des Projekts. Sie bauen das
+Werkzeug vorher (beim ersten Mal auch seinen Client, dafür braucht es Node.js); nichts muss gehostet oder veröffentlicht
+sein. Die Ausgabe des Builds geht nach stderr, `not.cmd mcp` taugt also auch als MCP-Server.
+
 Mehrere Designer laufen nebeneinander: Der erste nimmt Port 5190, jeder weitere einen freien. Ein Designer zeigt
 mehrere Projekte gleichzeitig, eines pro Browser-Tab (das Projekt steht in der Adresse). Ändert ein Editor, ein
 KI-Agent oder git die Dateien, lädt der Designer sie neu. Hat er selbst ungespeicherte Änderungen, weist er darauf
 hin. Neue Projekte bringen `AGENTS.md`, die MCP-Konfiguration (`.mcp.json`, `.vscode/mcp.json`) und die
 Schema-Zuordnung für VS Code mit. Während der Entwicklung am Framework: `dotnet run --project Designer/NotDesigner`
-(Client vorher in `ClientApp` mit `npm install` und `npm run build`). Nach einer Änderung an den Definitionen in
+(der erste Build baut den Client; nach Änderungen daran in `ClientApp` `npm run build`, oder `npm run dev`). Nach einer Änderung an den Definitionen in
 `Core/NotSchema` die Schemas neu schreiben: `dotnet run --project Designer/NotDesigner -- schemas`.
 
 ## Was ein Layer mitbringt: Module Services

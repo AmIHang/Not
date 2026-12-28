@@ -80,8 +80,9 @@ public static class DesignerHost
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions
         {
             Args = options.HostArgs ?? [],
-            // Installed as a tool, the client and the settings are next to the program, wherever it is started.
-            ContentRootPath = Directory.Exists(Path.Combine(AppContext.BaseDirectory, "wwwroot")) ? AppContext.BaseDirectory : null,
+            // Installed as a tool, the client and the settings are next to the program; run from the framework's folder
+            // (not.cmd, not.sh), they are in its source; either way wherever it is started.
+            ContentRootPath = ClientRoot(),
         });
         if (builder.Configuration["urls"] == null && builder.Configuration["ASPNETCORE_URLS"] == null)
             builder.WebHost.UseUrls($"http://localhost:{options.Port ?? FreePort()}");
@@ -93,6 +94,15 @@ public static class DesignerHost
         Map(app.MapGroup("/api"), builder.Configuration, recent ?? RecentProjects.ForUser(), app.Lifetime);
         app.MapFallbackToFile("index.html");
         return app;
+    }
+
+    /// <summary>The folder with the client (wwwroot): next to the program, else the designer's source in the framework's folder.</summary>
+    private static string? ClientRoot()
+    {
+        if (Directory.Exists(Path.Combine(AppContext.BaseDirectory, "wwwroot")))
+            return AppContext.BaseDirectory;
+        var source = Framework.Root() is { } root ? Path.Combine(root, "Designer", "NotDesigner") : null;
+        return source != null && Directory.Exists(Path.Combine(source, "wwwroot")) ? source : null;
     }
 
     /// <summary><see cref="DefaultPort"/> while it is free, else one the system has free.</summary>
