@@ -194,6 +194,34 @@ public sealed class ModelDesignTests : IDisposable
     }
 
     [Fact]
+    public void Sheets_KeepWhereAssociationsEnd()
+    {
+        var model = Create();
+        var sheet = new SheetDefinition
+        {
+            Name = "Orders",
+            Classes = { ["Order"] = new SheetPlace { X = 0, Y = 0 }, ["Line"] = new SheetPlace { X = 300, Y = 0 } },
+            Associations =
+            {
+                ["1"] = new SheetAssociation { Source = new SheetEnd { Side = SheetSide.Bottom, At = 40 }, Target = new SheetEnd { Side = SheetSide.Left, At = 30 } },
+                ["Base.3"] = new SheetAssociation { Target = new SheetEnd { Side = SheetSide.Top, At = 120 } },
+            },
+        };
+        var store = new Store();
+
+        var (saved, _) = ModelDesign.Save(Change(model, sheets: new SheetsDefinition { Packages = { ["Acme.Shop"] = new SheetsPackage { Sheets = [sheet] } } }), store);
+
+        var text = store.Written[Path.ChangeExtension(ModelFile, ".sheets.yaml")];
+        Assert.Contains(" 1: { source: { side: bottom, at: 40 }, target: { side: left, at: 30 } }\n", text);
+        Assert.Contains(" Base.3: { target: { side: top, at: 120 } }\n", text);
+        var read = saved.Sheets["Shop"].Packages["Acme.Shop"].Sheets[0].Associations;
+        Assert.Equal((SheetSide.Bottom, 40), (read["1"].Source!.Side, read["1"].Source!.At));
+        Assert.Equal((SheetSide.Left, 30), (read["1"].Target!.Side, read["1"].Target!.At));
+        Assert.Null(read["Base.3"].Source);
+        Assert.Equal((SheetSide.Top, 120), (read["Base.3"].Target!.Side, read["Base.3"].Target!.At));
+    }
+
+    [Fact]
     public void Sheets_NeedClassesOfTheModel()
     {
         var model = Create();

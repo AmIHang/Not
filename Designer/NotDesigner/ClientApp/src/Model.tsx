@@ -1,15 +1,15 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   Background, BaseEdge, ConnectionMode, Controls, EdgeLabelRenderer, getSmoothStepPath, Handle, Position, ReactFlow, ReactFlowProvider,
-  useNodesState, useReactFlow, useViewport, type Edge, type EdgeProps, type Node, type NodeProps, type Viewport,
+  useInternalNode, useNodesState, useReactFlow, useViewport, type Edge, type EdgeProps, type InternalNode, type Node, type NodeProps, type Viewport,
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import { ActionIcon, Alert, Badge, Button, Group, Modal, NavLink, ScrollArea, Text, TextInput, Tooltip } from '@mantine/core';
-import { model as modelApi, type AssociationDefinition, type ModelView, type Multiplicity, type Sheet, type Sheets } from './api';
+import { model as modelApi, type AssociationDefinition, type ModelView, type Multiplicity, type Sheet, type SheetAssociation, type SheetEnd, type Sheets } from './api';
 import { AssociationDialog, EntityDialog, ForeignDialog, InterfaceDialog, typeText, type EntityAssociation } from './ModelDialogs';
 import { OutdatedNotice, useFollowedView, useOutdated, useUnsaved } from './files';
 import {
-  ASSOCIATIONS, AUTO, boxes, COUNT_TEXT, COUNT_WORDS, drafts, find, free, keyOf, type Count, nameFrom, nextAssociationId, nextCid, plural, removeBox, renameBox, resolveKey,
+  associationKey, ASSOCIATIONS, AUTO, boxes, COUNT_TEXT, COUNT_WORDS, drafts, find, free, keyOf, type Count, nameFrom, nextAssociationId, nextCid, plural, removeAssociations, removeBox, renameBox, resolveKey,
   type Box, type Drafts, type Kind,
 } from './modelState';
 
@@ -104,7 +104,7 @@ function Designer({ path, view, latest, onSaved, shown }: {
     const sheets = (d[place.layer].sheets.packages[place.pkg] ??= { sheets: [] }).sheets;
     let sheet = place.sheet ? sheets.find(s => s.name === place.sheet) : undefined;
     if (!sheet) {
-      sheet = { name: AUTO, classes: Object.fromEntries(placesOn(place, all, undefined).map(p => [keyOf(place.pkg, p.box), { x: p.x, y: p.y }])) };
+      sheet = { name: AUTO, classes: Object.fromEntries(placesOn(place, all, undefined).map(p => [keyOf(place.pkg, p.box), { x: p.x, y: p.y }])), associations: {} };
       sheets.push(sheet);
       setPlace({ ...place, sheet: AUTO });
     }
@@ -237,18 +237,21 @@ function Designer({ path, view, latest, onSaved, shown }: {
       if (source && target && source.id !== target.id && at.has(source.id) && at.has(target.id))
         result.push({ id, source: source.id, target: target.id, type: 'line', ...sides(source.id, target.id), ...edge });
     };
+    // Where the ends of associations were moved to on this sheet.
+    const moved = (current[place.layer]?.sheets ?? view.sheets[place.layer])?.packages[place.pkg]?.sheets.find(s => s.name === place.sheet)?.associations;
+    const line = (layer: string, id: number): LineData => { const key = associationKey(place.layer, layer, id); return { key, ends: moved?.[key] }; };
     const ends = (source: Multiplicity, target: Multiplicity) => ({ markerStart: marker(target), markerEnd: marker(source) });
     const multiplicity = (m: string): Multiplicity => (m === '*' ? 'Many' : m === '1' ? 'One' : 'ZeroOrOne');
     // Own associations from the drafts (editable), the others from the model; interfaces' references from the interface boxes.
     for (const [layer, draft] of Object.entries(current))
       for (const a of draft.associations)
         add(`a:${layer}:${a.id}`, find(all, a.source.class, layerNs[layer], 'entity'), find(all, a.target.class, layerNs[layer], 'entity'), {
-          className: 'er-association', label: names(a.source.property, a.target.property),
+          className: 'er-association', label: names(a.source.property, a.target.property), data: line(layer, a.id),
           ...ends(multiplicity(a.source.multiplicity), multiplicity(a.target.multiplicity)),
         });
     for (const a of view.associations.filter(a => !current[a.layer] && a.target.property !== ''))
       add(`x:${a.layer}:${a.id}`, all.find(b => b.fullName === a.source.class), all.find(b => b.fullName === a.target.class), {
-        className: 'er-association', label: names(a.source.property, a.target.property), ...ends(a.source.multiplicity, a.target.multiplicity),
+        className: 'er-association', label: names(a.source.property, a.target.property), data: line(a.layer, a.id), ...ends(a.source.multiplicity, a.target.multiplicity),
       });
     for (const { box } of onSheet) {
       for (const r of box.references)
@@ -260,7 +263,15 @@ function Designer({ path, view, latest, onSaved, shown }: {
         add(`i:${box.id}:${i}`, box, all.find(b => b.fullName === i), { className: 'er-implements', markerEnd: 'er-base' });
     }
     return result;
-  }, [onSheet, view, all, current, layerNs]);
+  }, [onSheet, view, all, current, layerNs, place]);
+
+  /** An association's end where it was dragged to; null: placed by the designer again. */
+  const moveEnd: MoveEnd = (key, end, to) => change(d => {
+    const { associations } = sheetIn(d);
+    const ends: SheetAssociation = { ...(associations[key] ?? { source: null, target: null }), [end]: to };
+    if (ends.source || ends.target) associations[key] = ends;
+    else delete associations[key];
+  });
 
   // ── Editing ──
   const editBox = (box: Box) => <T,>(step: (x: T) => void) => change(d => {
@@ -306,7 +317,7 @@ function Designer({ path, view, latest, onSaved, shown }: {
   // ── Sheets ──
   const newSheet = (layer: string, pkg: string) => setNaming({
     title: `New sheet in ${pkg}`, value: '', done: name => {
-      change(d => { (d[layer].sheets.packages[pkg] ??= { sheets: [] }).sheets.push({ name, classes: {} }); });
+      change(d => { (d[layer].sheets.packages[pkg] ??= { sheets: [] }).sheets.push({ name, classes: {}, associations: {} }); });
       setPlace({ layer, pkg, sheet: name });
     },
   });
@@ -341,12 +352,14 @@ function Designer({ path, view, latest, onSaved, shown }: {
         </Group>
         {outdated && latest && <OutdatedNotice onTake={() => onSaved(latest)} />}
         {problem && <Alert color="red" withCloseButton onClose={() => setProblem(null)} m="xs">{problem}</Alert>}
-        <Canvas key={sheetKey(place)} viewport={shown.viewports.get(sheetKey(place))} onViewport={v => { shown.viewports.set(sheetKey(place), v); }} nodes={nodes} edges={edges} onNodesChange={onNodesChange}
-          tool={editable ? tool : 'select'} connecting={connecting}
-          onCreate={create} onConnect={connect} onDrop={drop}
-          onOpen={id => setDialog({ box: id })}
-          onOpenEdge={id => { const [kind, layer, a] = id.split(':'); if (kind === 'a') setDialog({ layer, association: Number(a) }); }}
-          onMoved={(id, x, y) => change(d => { sheetIn(d).classes[keyOf(place.pkg, all.find(b => b.id === id)!)] = { x: Math.round(x), y: Math.round(y) }; })} />
+        <MoveEndContext value={editable && tool === 'select' ? moveEnd : null}>
+          <Canvas key={sheetKey(place)} viewport={shown.viewports.get(sheetKey(place))} onViewport={v => { shown.viewports.set(sheetKey(place), v); }} nodes={nodes} edges={edges} onNodesChange={onNodesChange}
+            tool={editable ? tool : 'select'} connecting={connecting}
+            onCreate={create} onConnect={connect} onDrop={drop}
+            onOpen={id => setDialog({ box: id })}
+            onOpenEdge={id => { const [kind, layer, a] = id.split(':'); if (kind === 'a') setDialog({ layer, association: Number(a) }); }}
+            onMoved={(id, x, y) => change(d => { sheetIn(d).classes[keyOf(place.pkg, all.find(b => b.id === id)!)] = { x: Math.round(x), y: Math.round(y) }; })} />
+        </MoveEndContext>
       </div>
 
       <Tree view={view} all={all} place={place} setPlace={setPlace} sheetsOf={sheetsOf} own={ownLayers}
@@ -360,7 +373,7 @@ function Designer({ path, view, latest, onSaved, shown }: {
             interfaces={all.filter(b => b.kind === 'interface').map(b => b.fullName).sort()}
             associations={associationsOf(dialogBox)} derived={all.filter(b => b.base === dialogBox.fullName)}
             onOpenAssociation={(layer, id) => setDialog({ layer, association: id })}
-            onRemoveAssociation={(layer, id) => change(d => { d[layer].associations = d[layer].associations.filter(a => a.id !== id); })}
+            onRemoveAssociation={(layer, id) => change(d => removeAssociations(d, layer, a => a.id === id))}
             onAddAssociation={(other, left, right) => addAssociation(dialogBox.layer, dialogBox, all.find(b => b.id === other)!, left, right)}
             definition={current[dialogBox.layer].classes.find(c => c.cid === dialogBox.cid)!} onEdit={editBox(dialogBox)} {...boxActions(dialogBox)} />
         )}
@@ -377,7 +390,7 @@ function Designer({ path, view, latest, onSaved, shown }: {
         {dialogAssociation && dialog && 'layer' in dialog && (
           <AssociationDialog key={dialogAssociation.id} association={dialogAssociation}
             onEdit={step => change(d => step(d[dialog.layer].associations.find(a => a.id === dialog.association)!))}
-            onRemove={() => { change(d => { d[dialog.layer].associations = d[dialog.layer].associations.filter((a: AssociationDefinition) => a.id !== dialog.association); }); setDialog(null); }} />
+            onRemove={() => { change(d => removeAssociations(d, dialog.layer, (a: AssociationDefinition) => a.id === dialog.association)); setDialog(null); }} />
         )}
       </Modal>
 
@@ -573,18 +586,107 @@ const nodeTypes = { box: BoxNode };
 /** An association's label: the names of its two ends, one below the other, so it fits between boxes next to each other. */
 const names = (source: string, target: string) => <><div>{source} /</div><div>{target}</div></>;
 
+/** An association's line: its key on the sheet, and its ends that were moved. */
+interface LineData extends Record<string, unknown> { key: string; ends: SheetAssociation | undefined }
+type MoveEnd = (key: string, end: 'source' | 'target', to: SheetEnd | null) => void;
+/** Moves an association's end; null: the sheet is not to be changed now. */
+const MoveEndContext = createContext<MoveEnd | null>(null);
+
+/** Ends move in half steps of the grid, so those of boxes next to each other can be level; they stay clear of the corners. */
+const END_STEP = GRID / 2;
+/** Lines end this far outside of a box, as they do at its handles. */
+const END_GAP = 3;
+const sizeOf = (node: InternalNode) => ({ w: node.measured.width ?? 0, h: node.measured.height ?? 0 });
+const along = (at: number, length: number) => Math.round(Math.max(END_STEP, Math.min(length - END_STEP, at)));
+
+/** Where a moved end is on the sheet: on the box even if that has become smaller. */
+function endPoint(node: InternalNode, { side, at }: SheetEnd) {
+  const { x, y } = node.internals.positionAbsolute, { w, h } = sizeOf(node);
+  switch (side) {
+    case 'Left': return { x: x - END_GAP, y: y + along(at, h), position: Position.Left };
+    case 'Right': return { x: x + w + END_GAP, y: y + along(at, h), position: Position.Right };
+    case 'Top': return { x: x + along(at, w), y: y - END_GAP, position: Position.Top };
+    case 'Bottom': return { x: x + along(at, w), y: y + h + END_GAP, position: Position.Bottom };
+  }
+}
+
+/** The place on a box's border nearest to a point of the sheet. */
+function nearestEnd(node: InternalNode, point: { x: number; y: number }): SheetEnd {
+  const { w, h } = sizeOf(node);
+  const x = point.x - node.internals.positionAbsolute.x, y = point.y - node.internals.positionAbsolute.y;
+  const inX = Math.max(0, Math.min(w, x)), inY = Math.max(0, Math.min(h, y));
+  const step = (at: number, length: number) => along(Math.round(at / END_STEP) * END_STEP, length);
+  const sides: [number, SheetEnd][] = [
+    [Math.hypot(x, y - inY), { side: 'Left', at: step(inY, h) }],
+    [Math.hypot(x - w, y - inY), { side: 'Right', at: step(inY, h) }],
+    [Math.hypot(x - inX, y), { side: 'Top', at: step(inX, w) }],
+    [Math.hypot(x - inX, y - h), { side: 'Bottom', at: step(inX, w) }],
+  ];
+  return sides.reduce((a, b) => (b[0] < a[0] ? b : a))[1];
+}
+
+/** What an association's end is dragged with. */
+function EndGrip({ node, x, y, position, selected, onDrag, onDrop, onReset }: {
+  node: InternalNode; x: number; y: number; position: Position; selected: boolean;
+  onDrag: (to: SheetEnd | null) => void; onDrop: (to: SheetEnd) => void; onReset: () => void;
+}) {
+  const flow = useReactFlow();
+  const [from, setFrom] = useState<{ x: number; y: number } | null>(null);
+  const [to, setTo] = useState<SheetEnd | null>(null);
+  const stop = () => { setFrom(null); setTo(null); onDrag(null); };
+  // Over the line's end, outside of the box.
+  const dx = position === Position.Left ? -6 : position === Position.Right ? 6 : 0, dy = position === Position.Top ? -6 : position === Position.Bottom ? 6 : 0;
+  return (
+    <div className={`er-end nodrag nopan${selected ? ' er-end-selected' : ''}${to ? ' er-end-moving' : ''}`}
+      title="Drag along the box; double-click: placed automatically again"
+      style={{ transform: `translate(-50%, -50%) translate(${x + dx}px, ${y + dy}px)` }}
+      onPointerDown={e => { if (e.button === 0) { e.stopPropagation(); e.currentTarget.setPointerCapture(e.pointerId); setFrom({ x: e.clientX, y: e.clientY }); } }}
+      onPointerMove={e => {
+        // A click that shakes a little is no drag.
+        if (!from || (!to && Math.hypot(e.clientX - from.x, e.clientY - from.y) < 4)) return;
+        const next = nearestEnd(node, flow.screenToFlowPosition({ x: e.clientX, y: e.clientY }, { snapToGrid: false }));
+        setTo(next);
+        onDrag(next);
+      }}
+      onPointerUp={() => { if (to) onDrop(to); stop(); }}
+      onPointerCancel={stop}
+      onDoubleClick={e => { e.stopPropagation(); onReset(); }} />
+  );
+}
+
 /**
- * A line between two boxes; its label is over the line (clear of its ends) and in front of the boxes, so one
+ * A line between two boxes, from side to side or where its ends were moved to; its label is over the line (clear of its ends) and in front of the boxes, so one
  * wider than the gap between them stays readable.
  */
-function LineEdge({ id, sourceX, sourceY, sourcePosition, targetX, targetY, targetPosition, markerStart, markerEnd, label }: EdgeProps) {
-  const [path, x, y] = getSmoothStepPath({ sourceX, sourceY, sourcePosition, targetX, targetY, targetPosition });
+function LineEdge({ id, source, target, sourceX, sourceY, sourcePosition, targetX, targetY, targetPosition, markerStart, markerEnd, label, selected, data }: EdgeProps<Edge<Partial<LineData>>>) {
+  const moveEnd = useContext(MoveEndContext);
+  const [dragged, setDragged] = useState<{ end: 'source' | 'target'; to: SheetEnd } | null>(null);
+  const nodes = { source: useInternalNode(source), target: useInternalNode(target) };
+  const at = (end: 'source' | 'target', x: number, y: number, position: Position) => {
+    const moved = dragged?.end === end ? dragged.to : data?.ends?.[end], node = nodes[end];
+    return moved && node ? endPoint(node, moved) : { x, y, position };
+  };
+  const ends = { source: at('source', sourceX, sourceY, sourcePosition), target: at('target', targetX, targetY, targetPosition) };
+  const [path, x, y] = getSmoothStepPath({
+    sourceX: ends.source.x, sourceY: ends.source.y, sourcePosition: ends.source.position,
+    targetX: ends.target.x, targetY: ends.target.y, targetPosition: ends.target.position,
+  });
+  const key = data?.key;
   return (
     <>
       <BaseEdge id={id} path={path} markerStart={markerStart} markerEnd={markerEnd} />
       {label && (
         <EdgeLabelRenderer>
           <div className="er-edge-label nodrag nopan" style={{ transform: `translate(-50%, -100%) translate(${x}px, ${y - 10}px)` }}>{label}</div>
+        </EdgeLabelRenderer>
+      )}
+      {moveEnd && key && (
+        <EdgeLabelRenderer>
+          {(['source', 'target'] as const).map(end => nodes[end] && (
+            <EndGrip key={end} node={nodes[end]} {...ends[end]} selected={!!selected}
+              onDrag={to => setDragged(to && { end, to })} onDrop={to => moveEnd(key, end, to)}
+              onReset={() => { if (data?.ends?.[end]) moveEnd(key, end, null); }} />
+          ))}
         </EdgeLabelRenderer>
       )}
     </>

@@ -119,8 +119,12 @@ export interface AssociationEndDefinition { class: string; property: string; mul
 export interface AssociationDefinition { id: number; source: AssociationEndDefinition; target: AssociationEndDefinition }
 
 export interface SheetPlace { x: number; y: number }
-/** classes: by name, plain for those of the package, else full. */
-export interface Sheet { name: string; classes: Record<string, SheetPlace> }
+/** Where a line meets a box: at, from the top on the left and right, from the left on the top and bottom. */
+export interface SheetEnd { side: 'Left' | 'Right' | 'Top' | 'Bottom'; at: number }
+/** The ends of an association that were moved; the others are placed by the designer. */
+export interface SheetAssociation { source: SheetEnd | null; target: SheetEnd | null }
+/** classes: by name, plain for those of the package, else full; associations: by id, plain for those of the sheet's layer, else after the layer's name. */
+export interface Sheet { name: string; classes: Record<string, SheetPlace>; associations: Record<string, SheetAssociation> }
 export interface Sheets { packages: Record<string, { sheets: Sheet[] }> }
 
 /** version: of the files a save changes; sheets: by layer. */
