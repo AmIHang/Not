@@ -47,3 +47,5 @@ The JSON schemas of every kind of file are in `__Not__/Schemas` (VS Code checks 
 - Build: `dotnet build`.
 
 The `not` tool: `dotnet tool install -g NotFramework.Tool`, or the install script of the framework's build.
+Without installing it, from the framework's folder: `__Not__/not.cmd designer .` (Windows) or `__Not__/not.sh designer .`
+(macOS, Linux), the same for `validate` and `mcp`. The first run builds it (its client with Node.js).

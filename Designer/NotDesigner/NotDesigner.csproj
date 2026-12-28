@@ -77,6 +77,24 @@
     </ItemGroup>
   </Target>
 
+  <!--
+    The client is built once, by the first build without it, so the designer runs straight from the framework's folder
+    (not.cmd, not.sh, dotnet run) with no install. After changes to it: npm run build in ClientApp (or npm run dev).
+    Its files did not exist when the project was read, so the target adds them for this build.
+  -->
+  <Target Name="BuildClient" BeforeTargets="BeforeBuild" Condition="!Exists('wwwroot/index.html')">
+    <Message Importance="high" Text="Building the designer's client (once; needs Node.js)..." />
+    <Exec Command="npm --version" StandardOutputImportance="low" ContinueOnError="true">
+      <Output TaskParameter="ExitCode" PropertyName="NpmExit" />
+    </Exec>
+    <Error Condition="'$(NpmExit)' != '0'" Text="The designer's client is built with Node.js (npm), which is not on this machine: https://nodejs.org" />
+    <Exec Command="npm ci" WorkingDirectory="ClientApp" Condition="!Exists('ClientApp/node_modules')" />
+    <Exec Command="npm run build" WorkingDirectory="ClientApp" />
+    <ItemGroup>
+      <Content Include="wwwroot/**" />
+    </ItemGroup>
+  </Target>
+
   <!-- A package without the client would start a designer that shows nothing. -->
   <Target Name="RequireClient" BeforeTargets="GenerateNuspec">
     <Error Condition="!Exists('wwwroot/index.html')" Text="The designer's client is not built: in ClientApp, npm install, then npm run build." />
