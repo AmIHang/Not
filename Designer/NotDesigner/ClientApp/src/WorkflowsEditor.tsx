@@ -1,7 +1,8 @@
 // An entity's workflows: steps the server runs for an object when a menu command starts them. A workflow of below
 // can be overridden by one of the same name; the file's own ones are edited here, with a step builder.
 import { useState, type ReactNode } from 'react';
-import { ActionIcon, Alert, Badge, Button, Group, Stack, Text, TextInput, Title, Tooltip } from '@mantine/core';
+import { Alert, Badge, Button, Group, Stack, Text, Title, Tooltip } from '@mantine/core';
+import { AddNamed } from './AddButton';
 import { ui as uiApi, type UiEntity, type UiView, type Yaml, type YamlObject } from './api';
 import { StepBuilder } from './StepBuilder';
 import { ExpressionField } from './uiFields';
@@ -24,7 +25,6 @@ export function WorkflowsEditor({ path, entity, entities, own, languages, saved,
     ...mine.filter(m => !below.some(b => b.id === m.id)).map(m => ({ id: m.id, name: String(m.entry.name), own: m.entry })),
   ];
   const [chosen, setChosen] = useState<string | null>(rows[0]?.id ?? null);
-  const [name, setName] = useState('');
   const [menu, setMenu] = useState<{ ok: boolean; text: string } | null>(null);
   const row = rows.find(r => r.id === chosen);
 
@@ -65,10 +65,12 @@ export function WorkflowsEditor({ path, entity, entities, own, languages, saved,
   };
 
   const names = entity.members.map(m => m.name).concat('context', 'session');
-  const nameError = name && !/^[A-Za-z_][A-Za-z0-9_]*$/.test(name) ? 'Not a name' : rows.some(r => r.name === name) ? 'Taken' : null;
   return (
     <div className="ui-split">
       <Stack gap={0} className="ui-list">
+        <Group mb="xs">
+          <AddNamed label="Add workflow" taken={rows.map(r => r.name)} onAdd={name => { put(`Custom:${name}`, { name, steps: [] }); setChosen(`Custom:${name}`); }} />
+        </Group>
         {rows.map(r => (
           <div key={r.id} className={`rl-row${chosen === r.id ? ' rl-chosen' : ''}`} onClick={() => setChosen(r.id)}>
             <Group gap={4} wrap="nowrap" justify="space-between">
@@ -80,11 +82,6 @@ export function WorkflowsEditor({ path, entity, entities, own, languages, saved,
           </div>
         ))}
         {rows.length === 0 && <Text size="xs" c="dimmed" p="xs">No workflows yet.</Text>}
-        <Group gap={4} mt="xs" wrap="nowrap" align="flex-start">
-          <TextInput size="xs" placeholder="New workflow" value={name} error={nameError} onChange={e => setName(e.currentTarget.value)} style={{ flex: 1 }} />
-          <ActionIcon size="md" variant="light" disabled={!name || !!nameError} title="Add the workflow"
-            onClick={() => { put(`Custom:${name}`, { name, steps: [] }); setChosen(`Custom:${name}`); setName(''); }}>+</ActionIcon>
-        </Group>
       </Stack>
       {row && (() => {
         const workflow = row.own ?? row.below!;

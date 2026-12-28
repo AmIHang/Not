@@ -3,6 +3,7 @@ import {
   ActionIcon, Alert, Anchor, Autocomplete, Badge, Button, Checkbox, ColorSwatch, Group, Modal, MultiSelect, NavLink, NumberInput, ScrollArea, Select, Stack,
   TagsInput, Tabs, Text, TextInput, Title, Tooltip,
 } from '@mantine/core';
+import { AddChoice, AddNamed } from './AddButton';
 import { MenuEditor } from './MenuEditor';
 import { languageTitle, Origin, OtherStyles, TextsField, ValueField, type FieldProps } from './uiFields';
 import { FormBuilder } from './FormBuilder';
@@ -304,19 +305,16 @@ function EntityEditor({ entity, own, languages, entities, layer, onChange, onDif
 
 /** The entity's texts (Plural, messages, ...): one field per text. */
 function EntityTexts({ languages, origin, own, below, onChange }: Omit<FieldProps, 'path'> & { languages: string[]; origin: ReactNode }) {
-  const [name, setName] = useState('');
   const names = [...new Set([...Object.keys((get(below, ['texts']) as YamlObject) ?? {}), ...Object.keys((get(own ?? undefined, ['texts']) as YamlObject) ?? {})])].sort();
   return (
     <div>
-      <Group gap={6} mb={4}><Text size="sm" fw={500}>Texts</Text>{origin}</Group>
+      <Group justify="space-between" mb={4}>
+        <Group gap={6}><Text size="sm" fw={500}>Texts</Text>{origin}</Group>
+        <AddNamed label="Add text" placeholder="Name, e.g. Plural" taken={names} onAdd={name => onChange(o => set(o, ['texts', name], { '': name }))} />
+      </Group>
       <Stack gap="xs">
         {names.map(n => <TextsField key={n} label={n} languages={languages} own={own} below={below} path={['texts', n]} onChange={onChange} />)}
       </Stack>
-      <Group gap="xs" mt={4}>
-        <TextInput size="xs" placeholder="New text, e.g. Plural" value={name} onChange={e => setName(e.currentTarget.value)} />
-        <Button size="xs" variant="light" disabled={!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name) || names.includes(name)}
-          onClick={() => { onChange(o => set(o, ['texts', name], { '': name })); setName(''); }}>Add</Button>
-      </Group>
     </div>
   );
 }
@@ -384,24 +382,20 @@ function CustomFeatures({ entity, languages, origin, own, below, onChange }: Omi
 }) {
   const names = entity.members.filter(m => m.kind === 'custom').map(m => m.name).sort();
   const [chosen, setChosen] = useState<string | null>(names[0] ?? null);
-  const [name, setName] = useState('');
   const field = { own, below, onChange };
   const at = (...rest: string[]) => ['customFeatures', chosen!, ...rest];
-  const taken = entity.members.map(m => m.name);
-  const nameError = name && !/^[A-Za-z_][A-Za-z0-9_]*$/.test(name) ? 'Not a name' : taken.includes(name) ? 'A feature has that name' : null;
   return (
     <div className="ui-split">
       <Stack gap={0} className="ui-list">
+        <Group mb="xs">
+          <AddNamed label="Add custom feature" taken={entity.members.map(m => m.name)}
+            onAdd={name => { onChange(o => set(o, ['customFeatures', name], { expression: '""' })); setChosen(name); }} />
+        </Group>
         {names.map(n => (
           <NavLink key={n} label={n} active={n === chosen} onClick={() => setChosen(n)}
             rightSection={get(own ?? undefined, ['customFeatures', n]) !== undefined && <span className={entity.origins[`customFeatures/${n}`] ? 'ui-set-dot ui-override-dot' : 'ui-set-dot'} />} />
         ))}
         {names.length === 0 && <Text size="xs" c="dimmed" p="xs">None yet.</Text>}
-        <Group gap={4} mt="xs" wrap="nowrap" align="flex-start">
-          <TextInput size="xs" placeholder="New custom feature" value={name} error={nameError} onChange={ev => setName(ev.currentTarget.value)} style={{ flex: 1 }} />
-          <ActionIcon size="md" variant="light" disabled={!name || !!nameError} title="Add the custom feature"
-            onClick={() => { onChange(o => set(o, ['customFeatures', name], { expression: '""' })); setChosen(name); setName(''); }}>+</ActionIcon>
-        </Group>
       </Stack>
       {chosen && names.includes(chosen) && (
         <Stack key={chosen} gap="sm" style={{ flex: 1 }}>
@@ -447,7 +441,6 @@ function Units({ section, noun, entity, own, below, onChange, origin, make, chil
 }) {
   const names = [...new Set([...Object.keys((get(below, [section]) as YamlObject) ?? {}), ...Object.keys((get(own ?? undefined, [section]) as YamlObject) ?? {})])].sort();
   const [chosen, setChosen] = useState<string | null>(names[0] ?? null);
-  const [name, setName] = useState('');
   const e = chosen ? effective(own, below, [section, chosen]) : null;
   const value = (isObject(e?.value) ? e!.value : {}) as YamlObject;
   const edit = (step: (u: YamlObject) => void) => onChange(o => {
@@ -459,16 +452,14 @@ function Units({ section, noun, entity, own, below, onChange, origin, make, chil
   return (
     <div className="ui-split">
       <Stack gap={0} className="ui-list">
+        <Group mb="xs">
+          <AddNamed label={`Add ${noun}`} taken={names} onAdd={name => { onChange(o => set(o, [section, name], make())); setChosen(name); }} />
+        </Group>
         {names.map(n => (
           <NavLink key={n} label={n} active={n === chosen} onClick={() => setChosen(n)}
             rightSection={get(own ?? undefined, [section, n]) !== undefined && <span className={entity.origins[`${section}/${n}`] ? 'ui-set-dot ui-override-dot' : 'ui-set-dot'} />} />
         ))}
         {names.length === 0 && <Text size="xs" c="dimmed" p="xs">None yet.</Text>}
-        <Group gap={4} mt="xs" wrap="nowrap">
-          <TextInput size="xs" placeholder={`New ${noun}`} value={name} onChange={ev => setName(ev.currentTarget.value)} style={{ flex: 1 }} />
-          <ActionIcon size="md" variant="light" disabled={!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name) || names.includes(name)} title={`Add the ${noun}`}
-            onClick={() => { onChange(o => set(o, [section, name], make())); setChosen(name); setName(''); }}>+</ActionIcon>
-        </Group>
       </Stack>
       {chosen && e && (
         <Stack key={chosen} gap="sm" style={{ flex: 1, minWidth: 0 }}>
@@ -490,7 +481,10 @@ function OrderBy({ value, sortable, onChange }: { value: string[]; sortable: str
   const put = (order: string[]) => onChange(order.length ? order : undefined);
   return (
     <div>
-      <Text size="sm" fw={500} mb={4}>Order by</Text>
+      <Group justify="space-between" mb={4}>
+        <Text size="sm" fw={500}>Order by</Text>
+        <AddChoice label="Add sort feature" data={sortable.filter(f => !value.some(o => o.split(' ')[0] === f))} onAdd={v => put([...value, v])} />
+      </Group>
       {value.map((o, i) => {
         const [feature, dir] = o.split(' ');
         return (
@@ -503,8 +497,6 @@ function OrderBy({ value, sortable, onChange }: { value: string[]; sortable: str
           </Group>
         );
       })}
-      <Select size="xs" placeholder="Add a sort feature…" searchable value={null} data={sortable.filter(f => !value.some(o => o.split(' ')[0] === f))}
-        onChange={v => v && put([...value, v])} />
     </div>
   );
 }
@@ -523,7 +515,10 @@ function Lists({ entity, languages, ...props }: Omit<FieldProps, 'path'> & { ent
         return <>
           <TextsField label="Title" languages={languages} path={['style', 'title']} {...field} />
           <div>
-            <Text size="sm" fw={500} mb={4}>Columns</Text>
+            <Group justify="space-between" mb={4}>
+              <Text size="sm" fw={500}>Columns</Text>
+              <AddChoice label="Add column" data={features.filter(f => !columns.some(c => c.name === f))} onAdd={v => edit(l => { l.columns = [...write(columns), v]; })} />
+            </Group>
             {columns.map((c, i) => (
               <Group key={c.name} gap="xs" wrap="nowrap" mb={4}>
                 <Text size="sm" style={{ flex: 1 }}>{c.name}</Text>
@@ -538,8 +533,6 @@ function Lists({ entity, languages, ...props }: Omit<FieldProps, 'path'> & { ent
                 <ActionIcon size="sm" variant="subtle" color="red" title="Remove" onClick={() => edit(l => { l.columns = write(columns.filter((_, j) => j !== i)); })}>✕</ActionIcon>
               </Group>
             ))}
-            <Select size="xs" placeholder="Add a column…" searchable value={null} data={features.filter(f => !columns.some(c => c.name === f))}
-              onChange={v => v && edit(l => { l.columns = [...write(columns), v]; })} />
           </div>
           <OrderBy value={strings(list.orderBy)} sortable={sortable} onChange={o => edit(l => set(l, ['orderBy'], o))} />
           <MultiSelect size="xs" label="Group by" searchable data={features} value={strings(list.groupBy)} onChange={v => edit(l => set(l, ['groupBy'], v.length ? v : undefined))} />
