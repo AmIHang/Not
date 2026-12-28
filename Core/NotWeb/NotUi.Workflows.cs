@@ -14,7 +14,7 @@ using Compiled = System.Func<object?, Not.Core.Persistence.ISession?, object?[],
 namespace Not.Web;
 
 // Workflows: POST workflow/{entity}/{name}?oid= starts one (for the object, or for none); when it asks the user, the
-// answer goes to POST workflow/run/{id} ({ "answer": ... }) and DELETE workflow/run/{id} cancels it.
+// answer goes to POST workflow/run/{id} ({ "step": ..., "answer": ... }) and DELETE workflow/run/{id} cancels it.
 public static partial class NotUi
 {
     private static UiEntityDefinition? RootEntity(UiRepository ui) => ui.Source.Current.ByFullName.GetValueOrDefault(Root);
@@ -54,16 +54,7 @@ public static partial class NotUi
 
             var run = new WorkflowRun(program, session, context);
             session = null;                      // the run owns it until it ends
-            runs.Add(run);
-            await run.Lock.WaitAsync();
-            try
-            {
-                return await Go(run, ui, runs, null);
-            }
-            finally
-            {
-                run.Lock.Release();
-            }
+            return await Go(run, ui, runs);
         }
         finally
         {
@@ -71,15 +62,20 @@ public static partial class NotUi
         }
     }
 
-    private static async Task<IResult> ContinueWorkflow(Guid id, JsonObject? body, HttpContext http, UiRepository ui, UiWorkflowRuns runs)
+    private static async Task<IResult> ContinueWorkflow(Guid id, JsonObject? body, HttpContext http, UiRepository ui, ISessionFactory sessions,
+        UiWorkflowRuns runs)
     {
-        if (runs.Find(id, NotSecurityExtensions.UserOidOf(http.User)) is not { } run)
+        if (Find(id, http, runs) is not { } run)
             return Results.NotFound();
         await run.Lock.WaitAsync();
         try
         {
-            run.Touched = DateTime.UtcNow;
-            return run.Waiting ? await Go(run, ui, runs, body?["answer"]) : Problem(409, "The workflow does not wait for an answer.");
+            if (Find(id, http, runs) == null)    // it ended while this request waited
+                return Results.NotFound();
+            // An answer to an earlier question (sent twice): what the workflow asks now, without taking it for that.
+            if (body?["step"] is JsonValue value && value.TryGetValue(out int step) && step != run.Step)
+                return Results.Ok(run.Asked);
+            return await Answer(run, ui, sessions, runs, body?["answer"]);
         }
         finally
         {
@@ -87,9 +83,12 @@ public static partial class NotUi
         }
     }
 
+    private static WorkflowRun? Find(Guid id, HttpContext http, UiWorkflowRuns runs)
+        => runs.Find(id, NotSecurityExtensions.UserOidOf(http.User), NotSecurityExtensions.TenantOidOf(http.User));
+
     private static async Task<IResult> CancelWorkflow(Guid id, HttpContext http, UiWorkflowRuns runs)
     {
-        if (runs.Find(id, NotSecurityExtensions.UserOidOf(http.User)) is not { } run)
+        if (Find(id, http, runs) is not { } run)
             return Results.NotFound();
         await run.Lock.WaitAsync();
         try
@@ -103,47 +102,66 @@ public static partial class NotUi
         return Results.NoContent();
     }
 
+    /// <summary>Takes the answer the run waits for and goes on in a new session, if there is anything left to do.</summary>
+    private static async Task<IResult> Answer(WorkflowRun run, UiRepository ui, ISessionFactory sessions, UiWorkflowRuns runs, JsonNode? answer)
+    {
+        var op = run.Program.Ops[run.Position];
+        var kind = answer?.GetValueKind();
+        switch (op)
+        {
+            case QuestionOp when kind is not (JsonValueKind.True or JsonValueKind.False):
+                return Problem(400, "The answer to a question is true or false.");
+            case QuestionOp { Variable: null } when kind == JsonValueKind.False:
+            case SelectOp when answer == null:
+                return Ended(run, runs, cancelled: true);
+            case SelectOp when kind != JsonValueKind.Number:
+                return Problem(400, "The answer to a selection is the OID of the chosen object, or null.");
+        }
+        if (run.Program.EndsAfter(run.Position))
+            return Ended(run, runs);
+
+        try
+        {
+            if (!await run.ResumeAsync(sessions.Create()))
+            {
+                runs.End(run);
+                return Stopped(409, ui.GetMessage(UiMessages.WorkflowObjectDeleted));
+            }
+            if (op is QuestionOp { Variable: { } variable })
+                run.Values[variable] = answer!.GetValue<bool>();
+            else if (op is SelectOp select)
+            {
+                var oid = answer!.GetValue<int>();
+                var lookup = ui.GetEntity(select.Type).Lookups[select.Lookup ?? UiNames.DefaultLookup];
+                var chosen = await run.Model.PassesAsync(select.Type, oid, Filter(ui, select.Type, lookup),
+                    Condition(ui, run.Model, select.Type, lookup.FilterExpression))
+                    ? await run.Model.FindAsync(select.Type, oid, []) : null;
+                if (chosen == null)
+                {
+                    run.Dispose();   // it waits still
+                    return Problem(400, ui.GetMessage(UiMessages.NotAChoice, $"{select.Type.Name} {oid}"));
+                }
+                run.Values[select.Variable] = chosen;
+            }
+            run.Position++;
+        }
+        catch (Exception e)
+        {
+            return Failed(run, runs, e);
+        }
+        return await Go(run, ui, runs);
+    }
+
     /// <summary>
-    /// Runs the workflow on from where it is, first taking the answer it waits for: until it asks the user again, or
-    /// to its end. An error ends it; what it did not save is gone.
+    /// Runs the workflow on from where it is: until it asks the user, which closes its session, or to its end. An error
+    /// ends it; what it did not save is gone.
     /// </summary>
-    private static async Task<IResult> Go(WorkflowRun run, UiRepository ui, UiWorkflowRuns runs, JsonNode? answer)
+    private static async Task<IResult> Go(WorkflowRun run, UiRepository ui, UiWorkflowRuns runs)
     {
         var ops = run.Program.Ops;
         object? Eval(Compiled compiled) => compiled(run.Context, run.Session, run.Values);
         try
         {
-            if (run.Waiting)
-            {
-                switch (ops[run.Position])
-                {
-                    case QuestionOp question:
-                        if (answer?.GetValueKind() is not (JsonValueKind.True or JsonValueKind.False))
-                            return Problem(400, "The answer to a question is true or false.");
-                        if (question.Variable is { } variable)
-                            run.Values[variable] = answer.GetValue<bool>();
-                        else if (!answer.GetValue<bool>())
-                            return Ended(run, runs, cancelled: true);
-                        break;
-                    case SelectOp select:
-                        if (answer == null)
-                            return Ended(run, runs, cancelled: true);
-                        if (answer.GetValueKind() != JsonValueKind.Number)
-                            return Problem(400, "The answer to a selection is the OID of the chosen object, or null.");
-                        var oid = answer.GetValue<int>();
-                        var lookup = ui.GetEntity(select.Type).Lookups[select.Lookup ?? UiNames.DefaultLookup];
-                        var chosen = await run.Model.PassesAsync(select.Type, oid, Filter(ui, select.Type, lookup),
-                            Condition(ui, run.Model, select.Type, lookup.FilterExpression))
-                            ? await run.Model.FindAsync(select.Type, oid, []) : null;
-                        if (chosen == null)
-                            return Problem(400, ui.GetMessage(UiMessages.NotAChoice, $"{select.Type.Name} {oid}"));
-                        run.Values[select.Variable] = chosen;
-                        break;
-                }
-                run.Waiting = false;
-                run.Position++;
-            }
-
             while (run.Position < ops.Count)
             {
                 var op = ops[run.Position];
@@ -156,8 +174,9 @@ public static partial class NotUi
                         run.Saved = true;
                         break;
                     case MessageOp or QuestionOp or SelectOp:
-                        run.Waiting = true;
-                        return Results.Ok(new JsonObject { ["run"] = run.Id, ["ask"] = Ask(ui, run, op) });
+                        var asked = run.Pause(Ask(ui, run, op));
+                        runs.Wait(run);
+                        return Results.Ok(asked);
                     case ShowFormOp show:
                         run.Show = ((show.Target == null ? run.Context : Eval(show.Target)) as BusinessObject
                             ?? throw new InvalidOperationException("there is no object to show."), show.Form);
@@ -171,28 +190,32 @@ public static partial class NotUi
 
             if (run.Show is { Item.OID: 0 })
                 throw new InvalidOperationException("the object to show is not saved; save it first.");
-            var navigate = run.Show is var (item, form)
+            return Ended(run, runs, navigate: run.Show is var (item, form)
                 ? new JsonObject { ["entity"] = run.Model.ClassOf(item).Type.FullName, ["oid"] = item.OID, ["form"] = form }
-                : null;
-            var saved = run.Saved;
-            runs.End(run);
-            return Results.Ok(new JsonObject { ["done"] = true, ["saved"] = saved, ["navigate"] = navigate });
+                : null);
         }
-        catch (Exception e) when (e is not OperationCanceledException)
+        // Also a cancellation, e.g. an API that did not answer in time: the run must not wait at the question before it again.
+        catch (Exception e)
         {
-            runs.End(run);
-            var cause = e is TargetInvocationException { InnerException: { } inner } ? inner : e;
-            // "ended": the run is gone (unlike a refused answer, after which it still waits).
-            return Results.Problem($"Workflow '{run.Program.Name}' stopped: {(cause as DbUpdateException)?.InnerException?.Message ?? cause.Message}",
-                statusCode: 400, extensions: new Dictionary<string, object?> { ["ended"] = true });
+            return Failed(run, runs, e);
         }
     }
 
-    private static IResult Ended(WorkflowRun run, UiWorkflowRuns runs, bool cancelled)
+    private static IResult Failed(WorkflowRun run, UiWorkflowRuns runs, Exception e)
     {
-        var saved = run.Saved;
         runs.End(run);
-        return Results.Ok(new JsonObject { ["done"] = true, ["saved"] = saved, ["cancelled"] = cancelled });
+        var cause = e is TargetInvocationException { InnerException: { } inner } ? inner : e;
+        return Stopped(400, $"Workflow '{run.Program.Name}' stopped: {(cause as DbUpdateException)?.InnerException?.Message ?? cause.Message}");
+    }
+
+    /// <summary>"ended": the run is gone (unlike a refused answer, after which it still waits).</summary>
+    private static IResult Stopped(int status, string message)
+        => Results.Problem(message, statusCode: status, extensions: new Dictionary<string, object?> { ["ended"] = true });
+
+    private static IResult Ended(WorkflowRun run, UiWorkflowRuns runs, bool cancelled = false, JsonObject? navigate = null)
+    {
+        runs.End(run);
+        return Results.Ok(new JsonObject { ["done"] = true, ["saved"] = run.Saved, ["cancelled"] = cancelled, ["navigate"] = navigate });
     }
 
     /// <summary>What the client shows to get an answer: a message, a question or a lookup to choose from.</summary>

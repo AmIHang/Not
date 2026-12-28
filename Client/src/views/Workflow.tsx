@@ -12,7 +12,7 @@ type Done = Extract<WorkflowStep, { done: true }>;
  * form it names or reports to onDone (e.g. to load what it saved).
  */
 export function useWorkflows(onDone?: (done: Done) => void): { start: (command: CustomCommand, oid?: number) => void; dialog: ReactNode } {
-  const [asked, setAsked] = useState<{ run: string; ask: Ask } | null>(null);
+  const [asked, setAsked] = useState<{ run: string; step: number; ask: Ask } | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -35,7 +35,7 @@ export function useWorkflows(onDone?: (done: Done) => void): { start: (command: 
   };
 
   const start = (command: CustomCommand, oid?: number) => go(api.workflow(command.run.entity, command.run.workflow, command.run.forObject ? oid : undefined));
-  const answer = (value: unknown) => go(api.answer(asked!.run, value));
+  const answer = (value: unknown) => go(api.answer(asked!.run, asked!.step, value));
   const cancel = () => {
     if (asked) api.cancelWorkflow(asked.run).catch(() => {});
     setAsked(null);
