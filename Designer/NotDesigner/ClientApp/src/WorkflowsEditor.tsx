@@ -13,7 +13,7 @@ interface Row { id: string; name: string; below?: YamlObject; own?: YamlObject }
 const ROOT = 'System.Object';
 
 export function WorkflowsEditor({ path, entity, entities, own, languages, saved, origin, onChange }: {
-  path: string; entity: UiEntity; entities: string[]; own: YamlObject | null; languages: string[];
+  path: string; entity: UiEntity; entities: UiEntity[]; own: YamlObject | null; languages: string[];
   /** Whether what the file sets for the entity is saved (a command may start only a saved workflow). */
   saved: boolean;
   origin: (unit: string) => ReactNode; onChange: (step: (own: YamlObject) => void) => void;

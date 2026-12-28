@@ -158,7 +158,9 @@ export type MenuCommand =
 export type Ask =
   | { kind: 'message'; text: string; severity: 'info' | 'warning' | 'error'; buttons: { ok: string } }
   | { kind: 'question'; text: string; buttons: { yes: string; no: string } }
-  | { kind: 'selectObject'; entity: string; lookup: string; list: string | null; title: string; buttons: { ok: string; cancel: string } };
+  | { kind: 'selectObject'; entity: string; lookup: string; list: string | null; title: string; buttons: { ok: string; cancel: string } }
+  /** A form of an entity or view model to fill in; the answer is its changed values. */
+  | { kind: 'editForm'; form: FormView; buttons: { ok: string; cancel: string } };
 
 /** Who is signed in and how one signs in; security false: the server has no sign-in. */
 export interface Me {
@@ -384,8 +386,16 @@ export const api = {
   workflow: (entity: string, name: string, oid?: number) =>
     call<WorkflowStep>('POST', `/workflow/${at(entity)}/${encodeURIComponent(name)}${query({ oid })}`),
 
-  /** Answers what a running workflow asks: true or false, the OID of the chosen object, or null (OK, or cancel a selection). */
-  answer: (run: string, step: number, answer: unknown) => call<WorkflowStep>('POST', `/workflow/run/${run}`, { step, answer }),
+  /**
+   * Answers what a running workflow asks: true or false, the OID of the chosen object, the values of a form, or null (OK, or
+   * cancel a selection or form). acceptWarnings: the user confirmed the warnings of a form's rules (see useWarnings).
+   */
+  answer: (run: string, step: number, answer: unknown, acceptWarnings?: boolean) =>
+    call<WorkflowStep>('POST', `/workflow/run/${run}`, { step, answer, acceptWarnings }),
+
+  /** The form a workflow shows in its dialog as it would be with the values set. */
+  evaluateAnswer: (run: string, step: number, values: Record<string, unknown>) =>
+    call<FormView>('POST', `/workflow/run/${run}/evaluate`, { step, values }),
 
   cancelWorkflow: (run: string) => call<void>('DELETE', `/workflow/run/${run}`),
 };

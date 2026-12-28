@@ -393,6 +393,7 @@ public class UiWorkflowStep
     public UiMessageStep? Message { get; set; }
     public UiQuestionStep? Question { get; set; }
     public UiSelectObjectStep? SelectObject { get; set; }
+    public UiEditFormStep? EditForm { get; set; }
     public UiShowFormStep? ShowForm { get; set; }
     public UiServiceStep? Service { get; set; }
 }
@@ -406,7 +407,7 @@ public class UiSetStep
     public string Value { get; set; } = "";
 }
 
-/// <summary>Creates a new object of <see cref="Entity"/> (full name) as <see cref="Variable"/>.</summary>
+/// <summary>Creates a new object of <see cref="Entity"/> (an entity or view model, full name) as <see cref="Variable"/>.</summary>
 public class UiCreateStep
 {
     public string Entity { get; set; } = "";
@@ -459,6 +460,17 @@ public class UiSelectObjectStep
     public string? Lookup { get; set; }
     public string? List { get; set; }
     public object? Title { get; set; }
+}
+
+/// <summary>
+/// Shows a form of <see cref="Object"/> (an entity or view model; default: the context) in a dialog and waits until the user
+/// confirms it; then the object has the values, which only a save step keeps. Cancelling ends the workflow.
+/// </summary>
+public class UiEditFormStep
+{
+    public string? Object { get; set; }
+    /// <summary>Default: the form "default".</summary>
+    public string? Form { get; set; }
 }
 
 /// <summary>Opens a form of <see cref="Object"/> (default: the context) once the workflow is done; the object must be saved.</summary>

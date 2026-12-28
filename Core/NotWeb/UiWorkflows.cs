@@ -27,6 +27,7 @@ internal sealed record JumpOp(int Target) : Op;
 internal sealed record MessageOp(object? Text, Compiled[] Args, string Severity) : Op;
 internal sealed record QuestionOp(object? Text, Compiled[] Args, int? Variable) : Op;
 internal sealed record SelectOp(Type Type, string Entity, string? Lookup, string? List, object? Title, int Variable) : Op;
+internal sealed record EditFormOp(Compiled? Target, string Form) : Op;
 internal sealed record ShowFormOp(Compiled? Target, string? Form) : Op;
 internal sealed record ServiceOp(Type Type, int Variable) : Op;
 
@@ -41,10 +42,12 @@ internal sealed class WorkflowProgram(string name, Type type, Compiled? conditio
 
     /// <summary>
     /// Whether the workflow is over once the user answered at <paramref name="position"/>: nothing to run or to open then,
-    /// so nothing needs to be kept while it waits.
+    /// so nothing needs to be kept while it waits. Not after a form: its values are checked first.
     /// </summary>
     public bool EndsAfter(int position)
     {
+        if (Ops[position] is EditFormOp)
+            return false;
         position++;
         while (position < Ops.Count && Ops[position] is JumpOp jump)
             position = jump.Target;
@@ -101,7 +104,7 @@ internal static class UiWorkflows
                     set.Property.SetValue(target, value);
                 break;
             case CreateOp create:
-                run.Values[create.Variable] = run.Model.Create(create.Type);
+                run.Values[create.Variable] = typeof(IViewModel).IsAssignableFrom(create.Type) ? Activator.CreateInstance(create.Type) : run.Model.Create(create.Type);
                 break;
             case DeleteOp delete:
                 run.Session.Broker.Delete((delete.Target == null ? run.Context : Eval(delete.Target)) as BusinessObject
@@ -132,13 +135,13 @@ internal static class UiWorkflows
     public static WorkflowProgram Program(UiDefinition definition, UiEntityDefinition owner, UiWorkflow workflow, Func<string, Type?> typeOf,
         Func<string, Type?> classOf, Func<string, Type?> serviceOf)
         => Prepared.GetValue(definition, static _ => new())
-            .GetOrAdd((owner.FullName, workflow.Name), _ => Prepare(owner, workflow, typeOf, classOf, serviceOf));
+            .GetOrAdd((owner.FullName, workflow.Name), _ => Prepare(definition, owner, workflow, typeOf, classOf, serviceOf));
 
     /// <summary>
     /// Compiles every expression of the workflow against the entity's type and the variables of the steps before it,
     /// and checks what the UI files alone cannot: features to set, entities to create, module services to get.
     /// </summary>
-    private static WorkflowProgram Prepare(UiEntityDefinition owner, UiWorkflow workflow, Func<string, Type?> typeOf, Func<string, Type?> classOf,
+    private static WorkflowProgram Prepare(UiDefinition definition, UiEntityDefinition owner, UiWorkflow workflow, Func<string, Type?> typeOf, Func<string, Type?> classOf,
         Func<string, Type?> serviceOf)
     {
         var where = $"Workflow '{workflow.Name}' of '{owner.FullName}'";
@@ -159,13 +162,13 @@ internal static class UiWorkflows
             }
         }
         Compiled Value(string expression, Type? result, string at) => Compile(expression, result, at, out _);
-        Compiled? Target(string? expression, string at, out Type targetType)
+        Compiled? Target(string? expression, string at, out Type targetType, bool viewModels = false)
         {
             targetType = type;
             if (expression == null)
                 return null;
             var target = Compile(expression, null, at, out targetType);
-            if (!typeof(BusinessObject).IsAssignableFrom(targetType))
+            if (!typeof(BusinessObject).IsAssignableFrom(targetType) && !(viewModels && typeof(IViewModel).IsAssignableFrom(targetType)))
                 throw new ModelDefinitionException($"{at}: '{expression}' is no object of the model.");
             return target;
         }
@@ -197,7 +200,7 @@ internal static class UiWorkflows
                         ops.Add(new ScriptOp(Value(script, null, here)));
                         break;
                     case { Set: { Feature: { } feature } set }:
-                        var target = Target(set.Object, here, out var targetType);
+                        var target = Target(set.Object, here, out var targetType, viewModels: true);
                         var property = targetType.GetProperty(feature);
                         if (property is not { CanWrite: true } && property?.PropertyType != typeof(LocalizedString))
                             throw new ModelDefinitionException($"{here}: '{targetType.Name}' has no feature '{feature}' to set.");
@@ -245,6 +248,15 @@ internal static class UiWorkflows
                         var selected = Class(select.Entity, here);
                         ops.Add(new SelectOp(selected, select.Entity, select.Lookup, select.List, select.Title, Declare(select.Variable, selected, here)));
                         break;
+                    case { EditForm: { } edit }:
+                        var edited = Target(edit.Object, here, out var editedType, viewModels: true);
+                        var form = edit.Form ?? UiNames.DefaultForm;
+                        if (definition.AllEntities().FirstOrDefault(e => e.FullName == editedType.FullName)?.Forms.ContainsKey(form) != true)
+                            throw new ModelDefinitionException($"{here}: '{editedType.Name}' has no form '{form}' to edit.");
+                        if (!CanKeep(editedType))
+                            throw new ModelDefinitionException($"{here}: {NotKept(edit.Object ?? "context", editedType)}");
+                        ops.Add(new EditFormOp(edited, form));
+                        break;
                     case { ShowForm: { } show }:
                         ops.Add(new ShowFormOp(Target(show.Object, here, out _), show.Form));
                         break;
@@ -261,16 +273,25 @@ internal static class UiWorkflows
         var program = new WorkflowProgram(workflow.Name, type, condition, ops, variables);
         // Steps only go forward: what is set before the last wait that goes on may have to be kept.
         var lastWait = ops.Count - 1;
-        while (lastWait >= 0 && (ops[lastWait] is not (MessageOp or QuestionOp or SelectOp) || program.EndsAfter(lastWait)))
+        while (lastWait >= 0 && (ops[lastWait] is not (MessageOp or QuestionOp or SelectOp or EditFormOp) || program.EndsAfter(lastWait)))
             lastWait--;
-        foreach (var set in ops.Take(Math.Max(lastWait, 0)).OfType<SetVariableOp>())
-            if (variables[set.Variable] is var (name, held) && !typeof(BusinessObject).IsAssignableFrom(held) && NeedsSession(held))
+        foreach (var variable in ops.Take(Math.Max(lastWait, 0)).Select(op => op is SetVariableOp set ? set.Variable : op is CreateOp create ? create.Variable : (int?)null).OfType<int>())
+            if (variables[variable] is var (name, held) && !CanKeep(held))
                 throw new ModelDefinitionException($"{where}: {NotKept(name, held)}");
         return program;
     }
 
     public static string NotKept(string variable, Type type)
         => $"variable '{variable}' holds a {type.Name}, which cannot be kept while the workflow waits for the user (its session is closed then). Keep a single object or plain values.";
+
+    /// <summary>
+    /// Whether a variable of the type can be kept while the workflow waits: an object of the model, plain values, and a
+    /// view model of both (<see cref="SuspendedSession"/> loads what it refers to again).
+    /// </summary>
+    public static bool CanKeep(Type type)
+        => typeof(BusinessObject).IsAssignableFrom(type) || (typeof(IViewModel).IsAssignableFrom(type)
+            ? SuspendedSession.Fields(type).All(f => typeof(BusinessObject).IsAssignableFrom(f.FieldType) || !NeedsSession(f.FieldType))
+            : !NeedsSession(type));
 
     private static readonly ConcurrentDictionary<Type, bool> SessionTypes = new();
 
@@ -322,6 +343,8 @@ internal sealed class WorkflowRun(WorkflowProgram program, ISession session, obj
     public int Step { get; private set; }
     public bool Saved { get; set; }
     public (BusinessObject Item, string? Form)? Show { get; set; }
+    /// <summary>What the dialog the run waits at edits (an entity or view model).</summary>
+    public object? Edited { get; set; }
     public DateTimeOffset Touched { get; set; }
     /// <summary>One request at a time works on a run.</summary>
     public SemaphoreSlim Lock { get; } = new(1, 1);
@@ -333,10 +356,10 @@ internal sealed class WorkflowRun(WorkflowProgram program, ISession session, obj
         if (!Program.EndsAfter(Position))
         {
             for (var i = 0; i < _values.Length; i++)
-                if (_values[i] is { } value and not BusinessObject && !Program.Ops.Any(op => op is ServiceOp service && service.Variable == i)
-                    && UiWorkflows.NeedsSession(value.GetType()))
+                if (_values[i] is { } value && !Program.Ops.Any(op => op is ServiceOp service && service.Variable == i)
+                    && !UiWorkflows.CanKeep(value.GetType()))
                     throw new InvalidOperationException(UiWorkflows.NotKept(Program.Variables[i].Name, value.GetType()));
-            _suspended = new SuspendedSession(Session.GetService<DatabaseContext>()!, [Context, Show?.Item, .. _values]);
+            _suspended = new SuspendedSession(Session.GetService<DatabaseContext>()!, [Context, Show?.Item, Edited, .. _values]);
         }
         _showForm = Show?.Form;
         Asked = new JsonObject { ["run"] = Id, ["step"] = ++Step, ["ask"] = ask };
@@ -348,10 +371,11 @@ internal sealed class WorkflowRun(WorkflowProgram program, ISession session, obj
     public async Task<bool> ResumeAsync(ISession session)
     {
         _session = session;
-        if (await _suspended!.RestoreAsync(session.GetService<DatabaseContext>()!) is not [var context, var show, .. var values])
+        if (await _suspended!.RestoreAsync(session.GetService<DatabaseContext>()!) is not [var context, var show, var edited, .. var values])
             return false;
         Context = context;
         Show = show is BusinessObject item ? (item, _showForm) : null;
+        Edited = edited;
         _values = values;
         return true;
     }
@@ -360,7 +384,7 @@ internal sealed class WorkflowRun(WorkflowProgram program, ISession session, obj
     public void Dispose()
     {
         _session?.Dispose();
-        (_session, _model, Context, Show, _values) = (null, null, null, null, []);
+        (_session, _model, Context, Show, Edited, _values) = (null, null, null, null, null, []);
     }
 }
 

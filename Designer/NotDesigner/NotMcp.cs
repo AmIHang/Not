@@ -84,11 +84,11 @@ public sealed class NotTools
     public static string Validate([Description(ProjectHelp)] string project) => Serialize(ProjectCheck.Check(project));
 
     [McpServerTool(Name = "get_model", ReadOnly = true, Idempotent = true)]
-    [Description("The merged model: every layer's classes with their properties, interfaces and associations; 'own' has what the project's own layers declare (extensions: what they add to classes of lower layers), as their files have it.")]
+    [Description("The merged model: every layer's classes with their properties, interfaces and associations, and the view models (no entities: what a workflow's editForm step edits); 'own' has what the project's own layers declare (extensions: what they add to classes of lower layers), as their files have it.")]
     public static string GetModel([Description(ProjectHelp)] string project) => Answer(() =>
     {
         var view = ModelDesign.Load(project);
-        return new { view.Types, view.Layers, view.Classes, view.Interfaces, view.Associations, view.Own };
+        return new { view.Types, view.Layers, view.Classes, view.Interfaces, view.ViewModels, view.Associations, view.Own };
     });
 
     [McpServerTool(Name = "get_ui", ReadOnly = true, Idempotent = true)]
@@ -113,7 +113,7 @@ public sealed class NotTools
         NewProperty[]? properties = null)
         => Change(project, layer, (_, own) =>
         {
-            var cid = own.Classes.Select(c => c.Cid).Concat(own.Interfaces.Select(i => i.Cid)).DefaultIfEmpty(0).Max() + 1;
+            var cid = own.Classes.Select(c => c.Cid).Concat(own.Interfaces.Select(i => i.Cid)).Concat(own.ViewModels.Select(v => v.Cid)).DefaultIfEmpty(0).Max() + 1;
             var added = new ClassDefinition { Cid = cid, Name = name, Namespace = @namespace, Base = @base };
             Add(added.Properties, properties ?? [], []);
             return own with { Classes = [.. own.Classes, added] };
@@ -181,7 +181,7 @@ public sealed class NotTools
             ?? throw new ArgumentException($"'{layer}' is none of the project's own layers ({string.Join(", ", view.Own.Keys)}).");
         var changed = change(view, own);
         var (_, written) = ModelDesign.Save(new ModelChange(project, view.Version, [new LayerChange(layer, changed.Classes, changed.Interfaces, changed.Associations,
-            changed.Extensions, view.Sheets.GetValueOrDefault(layer) ?? new SheetsDefinition())]), Store);
+            changed.Extensions, changed.ViewModels, view.Sheets.GetValueOrDefault(layer) ?? new SheetsDefinition())]), Store);
         return new { written, check = ProjectCheck.Check(project) };
     });
 

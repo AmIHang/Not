@@ -21,7 +21,7 @@ Keep model identifiers stable when renaming a class, property, or association. T
 
 | Layer entry | Purpose |
 | --- | --- |
-| `model` | Classes, properties, extensions, and associations |
+| `model` | Classes, properties, extensions, associations, and [view models](UI-and-Behaviour.md#ask-for-input-with-a-view-model) |
 | `ui` | Navigation, entity views, lookups, commands, and texts |
 | `workflows` | Named sequences of steps the server can run |
 | `rules` | Declarative rules |

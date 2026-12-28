@@ -10,8 +10,9 @@ public class MergedModel
     public required string Namespace { get; init; }
     public required IReadOnlyList<ModelInterface> Interfaces { get; init; }
     public required IReadOnlyList<ModelClass> Classes { get; init; }
+    public required IReadOnlyList<ModelViewModel> ViewModels { get; init; }
     public required IReadOnlyList<ModelAssociation> Associations { get; init; }
-    /// <summary>UI of all layers merged, with an entry (defaults filled in) for every class.</summary>
+    /// <summary>UI of all layers merged, with an entry (defaults filled in) for every class and view model.</summary>
     public required UiDefinition Ui { get; init; }
 
     /// <summary>A class by its full name, or by its plain name while that is unique.</summary>
@@ -45,6 +46,15 @@ public record ModelInterface(string Layer, int Cid, InterfaceDefinition Definiti
 {
     public string FullName => ModelMerger.FullName(Namespace, Definition.Name);
     /// <summary>Full name of the class each of <see cref="InterfaceDefinition.References"/> points to, by reference name.</summary>
+    public Dictionary<string, string> ReferenceTargets { get; } = [];
+}
+
+/// <summary>A view model: no class of the database, only what a dialog edits. Cid is the full cid including the layer prefix.</summary>
+public record ModelViewModel(string Layer, int Cid, ViewModelDefinition Definition, string Namespace)
+{
+    public string Name => Definition.Name;
+    public string FullName => ModelMerger.FullName(Namespace, Name);
+    /// <summary>Full name of the class each of <see cref="ViewModelDefinition.References"/> points to, by reference name.</summary>
     public Dictionary<string, string> ReferenceTargets { get; } = [];
 }
 

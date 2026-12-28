@@ -99,12 +99,12 @@ public sealed class UiRepository(UiSource source, LookupFilters filters, ModuleS
         return args.Length == 0 ? text : string.Format(CultureInfo.CurrentCulture, text, args);
     }
 
-    /// <summary>How an object shows in lists and reference fields: its text feature, or "#oid" if it has none or it is empty.</summary>
-    public string GetDisplayText(BusinessObject item)
+    /// <summary>How an object shows in lists and reference fields: its text feature, or "#oid" if it has none or it is empty (a view model: its title).</summary>
+    public string GetDisplayText(object item)
     {
         var textFeature = GetEntity(item.GetType()).Style.GetValueOrDefault(UiStyles.Text) as string;
         var value = textFeature == null ? null : item.GetType().GetProperty(textFeature)!.GetValue(item);
-        return Format(value, null) is { Length: > 0 } text ? text : $"#{item.OID}";
+        return Format(value, null) is { Length: > 0 } text ? text : item is BusinessObject entity ? $"#{entity.OID}" : GetTitle(item.GetType());
     }
 
     /// <summary>

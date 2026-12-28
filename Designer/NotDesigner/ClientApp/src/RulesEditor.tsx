@@ -11,6 +11,9 @@ import { MessageField } from './uiFields';
 
 type Kind = (typeof RULE_KINDS)[number];
 
+/** What a view model can have: nothing about other objects, saving or deleting. */
+const VIEW_MODEL_KINDS: Kind[] = ['required', 'range', 'length', 'regex', 'expression', 'fail'];
+
 const KIND_TEXT: Record<Kind, string> = {
   unique: 'Unique: no other object has the same values', required: 'Required: has a value', range: 'Range: between min and max',
   length: 'Length: of a text', regex: 'Format: matches a pattern', noCycle: 'No cycle: a reference never comes back',
@@ -85,7 +88,7 @@ export function RulesEditor({ entity, own, languages, origin, onChange }: {
   return (
     <div className="ui-split">
       <Stack gap={0} className="ui-list" style={{ width: 280 }}>
-        <Group mb="xs"><AddChoice label="Add rule" data={[...RULE_KINDS]} onAdd={kind => add(kind as Kind)} /></Group>
+        <Group mb="xs"><AddChoice label="Add rule" data={entity.viewModel ? VIEW_MODEL_KINDS : [...RULE_KINDS]} onAdd={kind => add(kind as Kind)} /></Group>
         {rows.map(r => {
           const s = status(r);
           const rule = r.own && !s.switched ? r.own : r.below ?? r.own!;
@@ -201,8 +204,8 @@ function RuleForm({ rule, entity, languages, onChange }: { rule: YamlObject; ent
         </Stack>
       </Paper>
       <Group grow align="flex-start">
-        <Select size="xs" label="When" clearable placeholder={kind === 'emptyOnDelete' ? 'delete' : 'save (new and changed)'} data={['save', 'add', 'delete']}
-          value={str(value(['when'])) || null} onChange={v => put(['when'], v ?? undefined)} />
+        {!entity.viewModel && <Select size="xs" label="When" clearable placeholder={kind === 'emptyOnDelete' ? 'delete' : 'save (new and changed)'} data={['save', 'add', 'delete']}
+          value={str(value(['when'])) || null} onChange={v => put(['when'], v ?? undefined)} />}
         {/* error is the default: chosen, the file needs no severity. */}
         <Select size="xs" label="Severity" allowDeselect={false} data={['error', 'warning']} value={str(value(['severity'])) || 'error'}
           onChange={v => put(['severity'], v === 'error' ? undefined : v ?? undefined)} />

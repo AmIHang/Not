@@ -11,6 +11,11 @@ packages:
         rules:
           # A region with stations cannot be deleted.
           - emptyOnDelete: Stations
+      # Checked when the dialog is confirmed.
+      ResidentsMove:
+        rules:
+          - { name: SameStation, fail: From == To, features: [To], text: { ref: ResidentsMove/SameStation } }
+          - { name: NoRegion, severity: warning, fail: To.Region == null, features: [To], text: { ref: ResidentsMove/NoRegion } }
   Sample.Base:
     entities:
       Contact:

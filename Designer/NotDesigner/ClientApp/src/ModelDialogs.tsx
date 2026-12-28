@@ -2,8 +2,8 @@
 import { useState } from 'react';
 import { ActionIcon, Badge, Button, Checkbox, Group, NumberInput, Select, Stack, Tabs, Text, TextInput, Title, Tooltip } from '@mantine/core';
 import { AddChoice, AddForm } from './AddButton';
-import type { AssociationDefinition, ClassDefinition, InterfaceDefinition, PropertyDefinition } from './api';
-import { ASSOCIATIONS, COUNT_TEXT, find, fullName, identifier, nameFrom, yamlType, type Box, type Count } from './modelState';
+import type { AssociationDefinition, ClassDefinition, InterfaceDefinition, InterfaceReference, PropertyDefinition, ViewModelDefinition } from './api';
+import { ASSOCIATIONS, COUNT_TEXT, find, free, fullName, identifier, nameFrom, yamlType, type Box, type Count } from './modelState';
 
 const typeText = (p: { type: string; maxLength: number | null; precision: number | null; scale: number | null }) =>
   yamlType(p.type) + (p.maxLength ? `(${p.maxLength})` : p.precision ? `(${p.precision}${p.scale != null ? `,${p.scale}` : ''})` : '');
@@ -257,12 +257,58 @@ export function EntityDialog({ box, all, types, interfaces, definition, extensio
   );
 }
 
+/** References to entities, without a property on the other side: those of an interface or view model. */
+function References({ references, all, namespace: ns, hint, onEdit }: {
+  references: InterfaceReference[]; all: Box[]; namespace: string; hint: string; onEdit: (step: (list: InterfaceReference[]) => void) => void;
+}) {
+  const entities = all.filter(b => b.kind === 'entity').map(b => b.fullName).sort();
+  return (
+    <Stack gap={6}>
+      <Group justify="space-between">
+        <Text size="xs" c="dimmed">{hint}</Text>
+        <Button size="compact-xs" variant="light" onClick={() => onEdit(list => {
+          list.push({ id: Math.max(0, ...list.map(r => r.id)) + 1, name: free('Reference', list.map(r => r.name)), class: entities[0] ?? '', required: false });
+        })}>Add</Button>
+      </Group>
+      {references.map(r => (
+        <Group key={r.id} gap={6} wrap="nowrap">
+          <TextInput size="xs" style={{ flex: 1 }} defaultValue={r.name} aria-label="Name" error={identifier.test(r.name) ? null : 'Not a name'}
+            onBlur={e => { const v = e.currentTarget.value; if (v !== r.name) onEdit(list => { list.find(o => o.id === r.id)!.name = v; }); }} />
+          <Select size="xs" style={{ flex: 1 }} searchable data={entities} aria-label="Entity" allowDeselect={false}
+            value={find(all, r.class, ns, 'entity')?.fullName ?? null}
+            onChange={v => v && onEdit(list => { list.find(o => o.id === r.id)!.class = nameFrom(ns, all.find(b => b.fullName === v)!); })} />
+          <Tooltip label="Required"><Checkbox size="xs" checked={r.required} aria-label="Required"
+            onChange={e => { const v = e.currentTarget.checked; onEdit(list => { list.find(o => o.id === r.id)!.required = v; }); }} /></Tooltip>
+          <ActionIcon size="sm" variant="subtle" color="red" title="Delete" onClick={() => onEdit(list => { list.splice(list.findIndex(o => o.id === r.id), 1); })}>✕</ActionIcon>
+        </Group>
+      ))}
+    </Stack>
+  );
+}
+
+/** A view model: what a workflow's dialog edits. It is no entity: no table, base, interfaces or associations. */
+export function ViewModelDialog({ box, all, types, definition, layerNamespace, onEdit, ...actions }: BoxActions & {
+  box: Box; all: Box[]; types: string[]; definition: ViewModelDefinition; layerNamespace: string; onEdit: (step: (v: ViewModelDefinition) => void) => void;
+}) {
+  return (
+    <Stack gap="sm">
+      <Group justify="space-between"><Title order={5}>View model</Title><Badge variant="light" color="violet" size="sm" title="Id within the layer (shared with classes and interfaces)">cid {definition.cid}</Badge></Group>
+      <Text size="xs" c="dimmed">No entity: it has no table and is never saved. A workflow creates it and edits it in a dialog (steps Create and Edit form).</Text>
+      <NameFields box={box} all={all} layerNamespace={layerNamespace} namespace={definition.namespace} onRename={actions.onRename} />
+      <Properties properties={definition.properties} types={types} onEdit={step => onEdit(v => step(v.properties))} />
+      <Text fw={500} size="sm">References</Text>
+      <References references={definition.references} all={all} namespace={definition.namespace || layerNamespace} onEdit={step => onEdit(v => step(v.references))}
+        hint="To entities, which know nothing of the view model." />
+      <Footer {...actions} what="view model" />
+    </Stack>
+  );
+}
+
 export function InterfaceDialog({ box, all, types, definition, layerNamespace, implementers, onEdit, onAddImplementer, onRemoveImplementer, ...actions }: BoxActions & {
   box: Box; all: Box[]; types: string[]; definition: InterfaceDefinition; layerNamespace: string; implementers: Box[];
   onEdit: (step: (i: InterfaceDefinition) => void) => void; onAddImplementer: (id: string) => void; onRemoveImplementer: (box: Box) => void;
 }) {
   const ns = definition.namespace || layerNamespace;
-  const entities = all.filter(b => b.kind === 'entity').map(b => b.fullName).sort();
   const candidates = all.filter(b => b.kind === 'entity' && b.editable && !implementers.includes(b));
   return (
     <Stack gap="sm">
@@ -280,26 +326,8 @@ export function InterfaceDialog({ box, all, types, definition, layerNamespace, i
           <Properties properties={definition.properties} types={types} onEdit={step => onEdit(i => step(i.properties))} />
         </Tabs.Panel>
         <Tabs.Panel value="references" pt="sm">
-          <Stack gap={6}>
-            <Group justify="space-between">
-              <Text size="xs" c="dimmed">Every entity with the interface gets them; the entity referred to has no collection of them.</Text>
-              <Button size="compact-xs" variant="light" onClick={() => onEdit(i => {
-                i.references.push({ id: Math.max(0, ...i.references.map(r => r.id)) + 1, name: 'Reference', class: entities[0] ?? '', required: false });
-              })}>Add</Button>
-            </Group>
-            {definition.references.map(r => (
-              <Group key={r.id} gap={6} wrap="nowrap">
-                <TextInput size="xs" style={{ flex: 1 }} defaultValue={r.name} aria-label="Name" error={identifier.test(r.name) ? null : 'Not a name'}
-                  onBlur={e => { const v = e.currentTarget.value; if (v !== r.name) onEdit(i => { i.references.find(o => o.id === r.id)!.name = v; }); }} />
-                <Select size="xs" style={{ flex: 1 }} searchable data={entities} aria-label="Entity" allowDeselect={false}
-                  value={find(all, r.class, ns, 'entity')?.fullName ?? null}
-                  onChange={v => v && onEdit(i => { i.references.find(o => o.id === r.id)!.class = nameFrom(ns, all.find(b => b.fullName === v)!); })} />
-                <Tooltip label="Required"><Checkbox size="xs" checked={r.required} aria-label="Required"
-                  onChange={e => { const v = e.currentTarget.checked; onEdit(i => { i.references.find(o => o.id === r.id)!.required = v; }); }} /></Tooltip>
-                <ActionIcon size="sm" variant="subtle" color="red" title="Delete" onClick={() => onEdit(i => { i.references = i.references.filter(o => o.id !== r.id); })}>✕</ActionIcon>
-              </Group>
-            ))}
-          </Stack>
+          <References references={definition.references} all={all} namespace={ns} onEdit={step => onEdit(i => step(i.references))}
+            hint="Every entity with the interface gets them; the entity referred to has no collection of them." />
         </Tabs.Panel>
         <Tabs.Panel value="implementers" pt="sm">
           <Stack gap="xs">

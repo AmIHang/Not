@@ -94,15 +94,15 @@ namespace Not.Core.Model.Metadata
             {
                 if (_properties == null)
                 {
-                    _properties = Type.GetFields()
-                        .Where(x => x.DeclaringType == Type)
-                        .Select(x => x.GetValue(null) as Property.PropertyInfo)
-                        .Where(x => x != null)
-                        .ToList()!;
+                    _properties = PropertiesOf(Type);
                 }
                 return _properties;
             }
         }
+
+        /// <summary>The property metadata a generated class declares itself, in its order (also of a <see cref="IViewModel"/>).</summary>
+        public static IReadOnlyList<Property.PropertyInfo> PropertiesOf(Type type)
+            => type.GetFields().Where(x => x.IsStatic && x.DeclaringType == type).Select(x => x.GetValue(null)).OfType<Property.PropertyInfo>().ToList();
 
         private static ClassInfo ClassInfoOf(Type type)
             => type.GetField("ClassInfo", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.Public)?.GetValue(null) as ClassInfo

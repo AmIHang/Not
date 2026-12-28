@@ -21,6 +21,7 @@ public class LayerDefinition
     public List<string> DependsOn { get; set; } = [];
     public List<InterfaceDefinition> Interfaces { get; set; } = [];
     public List<ClassDefinition> Classes { get; set; } = [];
+    public List<ViewModelDefinition> ViewModels { get; set; } = [];
     public List<ExtensionDefinition> Extensions { get; set; } = [];
     public List<AssociationDefinition> Associations { get; set; } = [];
 
@@ -62,6 +63,30 @@ public class InterfaceDefinition
     public List<InterfaceReferenceDefinition> References { get; set; } = [];
 }
 
+/// <summary>
+/// What a dialog of a workflow edits that is no entity: it has no table and nobody saves it. It may refer to entities;
+/// an entity never refers to it.
+/// </summary>
+public class ViewModelDefinition
+{
+    /// <summary>Shares the id space with classes and interfaces, see <see cref="ClassDefinition.Cid"/>.</summary>
+    public int Cid { get; set; }
+    public string Name { get; set; } = "";
+    /// <summary>Defaults to the layer's namespace.</summary>
+    public string? Namespace { get; set; }
+    public List<ValuePropertyDefinition> Properties { get; set; } = [];
+    public List<ViewModelReferenceDefinition> References { get; set; } = [];
+}
+
+/// <summary>A reference of a view model to an entity.</summary>
+public class ViewModelReferenceDefinition
+{
+    public string Name { get; set; } = "";
+    /// <summary>The class it points to, as the view model's layer sees it.</summary>
+    public string Class { get; set; } = "";
+    public bool Required { get; set; }
+}
+
 /// <summary>A reference of an interface, e.g. Tenant of ITenantObject.</summary>
 public class InterfaceReferenceDefinition
 {
@@ -73,16 +98,21 @@ public class InterfaceReferenceDefinition
     public bool Required { get; set; }
 }
 
-public record PropertyDefinition
+/// <summary>A property that is no column, so it needs no id (of a view model).</summary>
+public record ValuePropertyDefinition
 {
-    /// <summary>Property id, unique per class within the declaring layer. Stays stable on rename.</summary>
-    public int Id { get; set; }
     public string Name { get; set; } = "";
     public PropertyType Type { get; set; }
     public bool Required { get; set; }
     public int? MaxLength { get; set; }
     public int? Precision { get; set; }
     public int? Scale { get; set; }
+}
+
+public record PropertyDefinition : ValuePropertyDefinition
+{
+    /// <summary>Property id, unique per class within the declaring layer. Stays stable on rename.</summary>
+    public int Id { get; set; }
 }
 
 /// <summary>Adds properties and interfaces to a class declared in a lower layer.</summary>

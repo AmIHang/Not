@@ -32,10 +32,11 @@ public sealed record AccentChange(JsonNode? Value);
 
 /// <summary>
 /// An entity: <see cref="Below"/> the UI without the edited file, <see cref="Own"/> what the file sets for it (null: nothing),
-/// <see cref="Origins"/> per unit (style, texts, features/Name, lists/complete, ...) the highest layer below whose UI file sets it.
+/// <see cref="Origins"/> per unit (style, texts, features/Name, lists/complete, ...) the highest layer below whose UI file sets it;
+/// <see cref="ViewModel"/>: it is one, without lists, lookups, menus, workflows and events.
 /// </summary>
 public sealed record UiEntityView(string FullName, string? Layer, IReadOnlyList<UiMember> Members, JsonObject Below, JsonObject? Own,
-    IReadOnlyDictionary<string, string> Origins);
+    IReadOnlyDictionary<string, string> Origins, bool ViewModel);
 
 /// <summary>A property, reference, collection or custom feature of an entity; type: of a property, or the class referred to.</summary>
 public sealed record UiMember(string Name, string Kind, string? Type);
@@ -110,12 +111,13 @@ public static partial class UiDesign
         var own = EntitiesIn(file);
         var model = project.Merge();
         var classes = model.Classes.ToDictionary(c => c.FullName);
+        var viewModels = model.ViewModels.ToDictionary(v => v.FullName);
         var origins = Origins(project, layer, kind, edited);
         var entities = below.AllEntities().OrderBy(e => e.FullName, StringComparer.Ordinal).Select(e =>
         {
             var json = Json(e, kind);
-            return new UiEntityView(e.FullName, classes.GetValueOrDefault(e.FullName)?.Layer, Members(model, e, classes), json, own.GetValueOrDefault(e.FullName),
-                origins.GetValueOrDefault(e.FullName) ?? []);
+            return new UiEntityView(e.FullName, classes.GetValueOrDefault(e.FullName)?.Layer ?? viewModels.GetValueOrDefault(e.FullName)?.Layer, Members(model, e, classes), json, own.GetValueOrDefault(e.FullName),
+                origins.GetValueOrDefault(e.FullName) ?? [], viewModels.ContainsKey(e.FullName));
         }).ToList();
         var used = new SortedSet<string>(StringComparer.Ordinal);
         foreach (var e in entities)
@@ -306,6 +308,11 @@ public static partial class UiDesign
                 foreach (var (mine, other) in new[] { (a.Source, a.Target), (a.Target, a.Source) })
                     if (mine.Class == c.FullName && mine.Property != "")
                         result.Add(new UiMember(mine.Property, mine.Multiplicity == Multiplicity.Many ? "collection" : "reference", other.Class));
+        }
+        if (model.ViewModels.FirstOrDefault(v => v.FullName == entity.FullName) is { } viewModel)
+        {
+            result.AddRange(viewModel.Definition.Properties.Select(p => new UiMember(p.Name, "property", p.Type.ToString())));
+            result.AddRange(viewModel.Definition.References.Select(r => new UiMember(r.Name, "reference", viewModel.ReferenceTargets[r.Name])));
         }
         result.AddRange(entity.CustomFeatures.Select(f => new UiMember(f.Key, "custom", f.Value.DataType)));
         return [.. result.DistinctBy(m => m.Name)];

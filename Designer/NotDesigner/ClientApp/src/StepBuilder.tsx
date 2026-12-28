@@ -6,18 +6,19 @@ import type { UiEntity, Yaml, YamlObject } from './api';
 import { ExpressionField, MessageField } from './uiFields';
 import { get, isObject, set, textOf } from './uiState';
 
-type Kind = 'script' | 'set' | 'create' | 'save' | 'delete' | 'if' | 'message' | 'question' | 'selectObject' | 'showForm' | 'service';
+type Kind = 'script' | 'set' | 'create' | 'save' | 'delete' | 'if' | 'message' | 'question' | 'selectObject' | 'editForm' | 'showForm' | 'service';
 
 const KINDS: { kind: Kind; label: string; hint: string; make: (first: string) => Yaml }[] = [
   { kind: 'script', label: 'Script', hint: 'An expression run for what it does, e.g. context.Approve()', make: () => 'context.Method()' },
   { kind: 'set', label: 'Set', hint: 'A feature of the object, or a variable, to a value', make: first => ({ feature: first, value: '""' }) },
-  { kind: 'create', label: 'Create', hint: 'A new object of an entity, as a variable', make: () => ({ entity: '', variable: 'created' }) },
+  { kind: 'create', label: 'Create', hint: 'A new object of an entity, or a view model, as a variable', make: () => ({ entity: '', variable: 'created' }) },
   { kind: 'save', label: 'Save', hint: 'Keeps what the workflow changed so far', make: () => ({}) },
   { kind: 'delete', label: 'Delete', hint: 'An object (default: the context)', make: () => ({}) },
   { kind: 'if', label: 'If', hint: 'Then or else, as a test is true or not', make: () => ({ test: 'true', then: [] }) },
   { kind: 'message', label: 'Message', hint: 'Shows a text and waits until the user confirms it', make: () => ({ text: { '': 'Done.' } }) },
   { kind: 'question', label: 'Question', hint: 'Asks yes or no; without a variable, no ends the workflow', make: () => ({ text: { '': 'Sure?' } }) },
   { kind: 'selectObject', label: 'Select object', hint: 'Lets the user choose an object of an entity', make: () => ({ entity: '', variable: 'chosen' }) },
+  { kind: 'editForm', label: 'Edit form', hint: 'Shows a form of an object or view model in a dialog; what the user confirms goes to the object, a Save step keeps it', make: () => ({}) },
   { kind: 'showForm', label: 'Show form', hint: 'Opens a form of an object when the workflow is done', make: () => ({}) },
   { kind: 'service', label: 'Service', hint: 'A module service as a variable, to call its methods in later steps', make: () => ({ type: '', variable: 'service' }) },
 ];
@@ -75,6 +76,7 @@ function summary(step: Step, language: string): string {
     case 'message': return `“${text(get(b, ['text']))}”`;
     case 'question': return `“${text(get(b, ['text']))}”${get(b, ['variable']) ? ` → ${str(get(b, ['variable']))}` : ' (no ends it)'}`;
     case 'selectObject': return `${str(get(b, ['variable']))} = choose ${str(get(b, ['entity'])).split('.').pop()}`;
+    case 'editForm': return `edit ${str(get(b, ['object'])) || 'the object'} in ${str(get(b, ['form'])) || 'its form'}`;
     case 'showForm': return `show ${str(get(b, ['form'])) || 'the form'} of ${str(get(b, ['object'])) || 'the object'}`;
     case 'service': return `${str(get(b, ['variable']))} = service ${str(get(b, ['type'])).split('.').pop()}`;
   }
@@ -104,7 +106,7 @@ function place(root: Step[], drag: Drag, to: StepAt): boolean {
 }
 
 export function StepBuilder({ steps, kinds, entity, entities, languages, onChange }: {
-  steps: Step[]; kinds?: Kind[]; entity: UiEntity; entities: string[]; languages: string[];
+  steps: Step[]; kinds?: Kind[]; entity: UiEntity; entities: UiEntity[]; languages: string[];
   /** Changes the steps (a copy of them: the step changes it). */
   onChange: (step: (steps: Step[]) => void) => void;
 }) {
@@ -147,7 +149,7 @@ export function StepBuilder({ steps, kinds, entity, entities, languages, onChang
               onDragEnd={() => { dragging = null; setOver(null); }}
               onClick={e => { e.stopPropagation(); setChosen(here); }}>
               <Group gap={6} wrap="nowrap">
-                <Badge size="xs" variant="light" color={kind === 'if' ? 'grape' : ['message', 'question', 'selectObject', 'showForm'].includes(kind) ? 'teal' : kind === 'save' ? 'green' : 'blue'}>
+                <Badge size="xs" variant="light" color={kind === 'if' ? 'grape' : ['message', 'question', 'selectObject', 'editForm', 'showForm'].includes(kind) ? 'teal' : kind === 'save' ? 'green' : 'blue'}>
                   {KINDS.find(k => k.kind === kind)!.label}</Badge>
                 <Text size="sm" ff={['script', 'set', 'if'].includes(kind) ? 'monospace' : undefined} truncate>{summary(step, language)}</Text>
               </Group>
@@ -202,7 +204,7 @@ export function StepBuilder({ steps, kinds, entity, entities, languages, onChang
 }
 
 function StepSettings({ step, entity, entities, languages, names, onChange, onRemove }: {
-  step: Step; entity: UiEntity; entities: string[]; languages: string[]; names: string[];
+  step: Step; entity: UiEntity; entities: UiEntity[]; languages: string[]; names: string[];
   onChange: (step: Step) => void; onRemove: () => void;
 }) {
   const kind = kindOf(step);
@@ -222,8 +224,8 @@ function StepSettings({ step, entity, entities, languages, names, onChange, onRe
     <TextInput key={`variable:${str(value(['variable']))}`} size="xs" label={label} defaultValue={str(value(['variable']))}
       onBlur={e => { const v = e.currentTarget.value.trim(); if (v !== str(value(['variable']))) put(['variable'], v); }} />
   );
-  const entitySelect = (label: string) => (
-    <Select size="xs" label={label} searchable data={entities} value={str(value(['entity'])) || null} onChange={v => put(['entity'], v ?? undefined)} />
+  const entitySelect = (label: string, viewModels = false) => (
+    <Select size="xs" label={label} searchable data={entities.filter(e => viewModels || !e.viewModel).map(e => e.fullName)} value={str(value(['entity'])) || null} onChange={v => put(['entity'], v ?? undefined)} />
   );
   const texts = Object.keys((get(entity.below, ['texts']) as YamlObject) ?? {});
   const message = (
@@ -253,7 +255,7 @@ function StepSettings({ step, entity, entities, languages, names, onChange, onRe
           {!value(['variable']) && expr('Of the object (default: the context)', ['object'], 'e.g. chosen')}
           {expr('Value (expression)', ['value'], 'e.g. "text", 5, true, null, station')}
         </>}
-        {kind === 'create' && <>{entitySelect('Entity')}{variable('As the variable')}</>}
+        {kind === 'create' && <>{entitySelect('Entity or view model', true)}{variable('As the variable')}</>}
         {kind === 'delete' && expr('Object (default: the context)', ['object'])}
         {kind === 'if' && <>
           {expr('Test', ['test'], 'e.g. sure')}
@@ -275,6 +277,7 @@ function StepSettings({ step, entity, entities, languages, names, onChange, onRe
           </Group>
           <MessageField label="Title" value={value(['title'])} entity={entity.fullName} texts={texts} languages={languages} onChange={v => put(['title'], v)} />
         </>}
+        {kind === 'editForm' && <>{expr('Object (default: the context)', ['object'], 'e.g. created')}{expr('Form', ['form'], 'default')}</>}
         {kind === 'showForm' && <>{expr('Object (default: the context)', ['object'])}{expr('Form', ['form'], 'default')}</>}
         {kind === 'service' && <>
           <TextInput key={`type:${str(value(['type']))}`} size="xs" label="Service (full name of its class, e.g. Shop.Base.DocumentService)" defaultValue={str(value(['type']))}

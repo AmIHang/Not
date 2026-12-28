@@ -14,6 +14,15 @@ classes:
       - { id: 1, name: Name, type: string, required: true }
       # Kept in every language of the LocalizationConfig: the form edits them in tabs.
       - { id: 2, name: Description, type: localizedString, maxLength: 200 }
+# No entity: what the dialog of the workflow moveResidents edits. It has no table and is never saved.
+viewModels:
+  - cid: 3
+    name: ResidentsMove
+    properties:
+      - { name: OnlyActive, type: bool, required: true }
+    references:
+      - { name: From, class: Station, required: true }
+      - { name: To, class: Station, required: true }
 extensions:
   - class: Contact
     properties:

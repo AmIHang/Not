@@ -69,6 +69,23 @@ public static class CSharpGenerator
             sb.Append($"        public override string TableMappingStrategy => \"{c.Mapping}\";\n    }}\n}}\n");
         }
 
+        foreach (var v in model.ViewModels)
+        {
+            var m = new ClassMembers();
+            foreach (var p in v.Definition.Properties)
+                AddProperty(m, v.Name, p, null);
+            foreach (var r in v.Definition.References)
+            {
+                var target = TypeName(classes, v.ReferenceTargets[r.Name]);
+                m.Members.Add($"public {target}? {r.Name} {{ get; set; }}");
+                m.Infos.Add($"public static readonly {Property}.ReferencePropertyInfo<{v.Name}, {target}> {r.Name}Info = new(\"{r.Name}\"){(r.Required ? " { IsRequired = true }" : "")};");
+            }
+            sb.Append($"\nnamespace {v.Namespace}\n{{\n    /// <summary>A view model: edited in dialogs, never saved.</summary>\n    public partial class {v.Name} : {Model}.IViewModel\n    {{\n");
+            foreach (var line in m.Members.Concat(m.Infos))
+                sb.Append($"        {line}\n");
+            sb.Append("    }\n}\n");
+        }
+
         var top = model.Layers[^1];
         sb.Append($"\nnamespace {model.Namespace}\n{{\n");
         sb.Append($"    public partial class {ModelDefinitionName(top)} : global::Not.Core.EF.Persistence.Model.ModelDefinition\n    {{\n");
@@ -77,7 +94,10 @@ public static class CSharpGenerator
         foreach (var c in model.Classes)
             sb.Append($"            yield return {TypeName(classes, c.FullName)}.ClassInfo;\n");
         // An iterator also when there are no classes yet (a new module on System alone).
-        sb.Append("            yield break;\n        }\n    }\n\n");
+        sb.Append("            yield break;\n        }\n");
+        if (model.ViewModels.Count > 0)
+            sb.Append($"\n        protected override global::System.Collections.Generic.IEnumerable<global::System.Type> GetViewModels() => [{string.Join(", ", model.ViewModels.Select(v => $"typeof(global::{v.FullName})"))}];\n");
+        sb.Append("    }\n\n");
 
         // The merged UI travels as JSON, so the model assembly needs no UI dependency.
         sb.Append($"    public static class {UiName(top)}\n    {{\n");
@@ -161,19 +181,21 @@ public static class CSharpGenerator
             : p.Layer == c.Layer ? $"{c.Cid:X}:{p.Definition.Id}"
             : $"{c.Cid:X}:{p.Layer}:{p.Definition.Id}";
 
-    private static void AddProperty(ClassMembers m, string owner, PropertyDefinition p, string id)
+    /// <param name="id">Null for a property that is no column.</param>
+    private static void AddProperty(ClassMembers m, string owner, ValuePropertyDefinition p, string? id)
     {
         var initializer = p.Type == PropertyType.LocalizedString ? " = new();"
             : p.Type == PropertyType.String && p.Required ? " = \"\";"
             : "";
         m.Members.Add($"public {ClrType(p)} {p.Name} {{ get; set; }}{initializer}");
 
-        var settings = new List<string> { $"ModelId = \"{id}\"" };
+        var settings = new List<string>();
+        if (id != null) settings.Add($"ModelId = \"{id}\"");
         if (p.Required) settings.Add("IsRequired = true");
         if (p.MaxLength != null) settings.Add($"MaxLength = {p.MaxLength}");
         if (p.Precision != null) settings.Add($"Precision = {p.Precision}");
         if (p.Scale != null) settings.Add($"Scale = {p.Scale}");
-        var init = $" {{ {string.Join(", ", settings)} }}";
+        var init = settings.Count == 0 ? "" : $" {{ {string.Join(", ", settings)} }}";
         m.Infos.Add($"public static readonly {Property}.{p.Type}PropertyInfo<{owner}> {p.Name}Info = new(\"{p.Name}\"){init};");
     }
 
@@ -226,7 +248,7 @@ public static class CSharpGenerator
 
     private static string TypeName(Dictionary<string, ModelClass> classes, string fullName) => $"global::{classes[fullName].FullName}";
 
-    private static string ClrType(PropertyDefinition p) => p.Type switch
+    private static string ClrType(ValuePropertyDefinition p) => p.Type switch
     {
         PropertyType.String => p.Required ? "string" : "string?",
         PropertyType.LocalizedString => $"{Model}.Localization.LocalizedString",

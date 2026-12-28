@@ -3,7 +3,7 @@ using Not.Core.Model.Localization;
 namespace Not.Core.Model.Metadata.Property
 {
     public class LocalizedStringPropertyInfo<BO> : PropertyInfo<BO, LocalizedString>, IMaxLengthProperty
-        where BO : BusinessObject
+        where BO : class
     {
         public int MaxLength { get; set; }
 

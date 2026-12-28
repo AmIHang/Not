@@ -32,6 +32,12 @@
         "$ref": "#/definitions/ClassDefinition"
       }
     },
+    "viewModels": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/ViewModelDefinition"
+      }
+    },
     "extensions": {
       "type": "array",
       "items": {
@@ -266,6 +272,105 @@
             "integer",
             "null"
           ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "ValuePropertyDefinition": {
+      "type": "object",
+      "description": "A property that is no column, so it needs no id (of a view model).",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "type": {
+          "type": "string",
+          "enum": [
+            "string",
+            "localizedString",
+            "bool",
+            "byte",
+            "char",
+            "short",
+            "int",
+            "long",
+            "float",
+            "double",
+            "decimal",
+            "dateTime",
+            "guid"
+          ]
+        },
+        "required": {
+          "type": "boolean"
+        },
+        "maxLength": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "precision": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "scale": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "ViewModelDefinition": {
+      "type": "object",
+      "description": "What a dialog of a workflow edits that is no entity: it has no table and nobody saves it. It may refer to entities; an entity never refers to it.",
+      "properties": {
+        "cid": {
+          "type": "integer",
+          "description": "Shares the id space with classes and interfaces, see Cid."
+        },
+        "name": {
+          "type": "string"
+        },
+        "namespace": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Defaults to the layer\u0027s namespace."
+        },
+        "properties": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/ValuePropertyDefinition"
+          }
+        },
+        "references": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/ViewModelReferenceDefinition"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "ViewModelReferenceDefinition": {
+      "type": "object",
+      "description": "A reference of a view model to an entity.",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "class": {
+          "type": "string",
+          "description": "The class it points to, as the view model\u0027s layer sees it."
+        },
+        "required": {
+          "type": "boolean"
         }
       },
       "additionalProperties": false

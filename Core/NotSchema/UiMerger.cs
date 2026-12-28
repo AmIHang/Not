@@ -19,8 +19,15 @@ internal static partial class UiMerger
 
     /// <summary>Merges the UI files, in their configured order, over the model.</summary>
     public static UiDefinition Merge(IEnumerable<UiDefinition> files, IReadOnlyList<ModelClass> classes,
-        IReadOnlyList<ModelAssociation> associations)
+        IReadOnlyList<ModelAssociation> associations, IReadOnlyList<ModelViewModel> viewModels)
     {
+        // Here a view model is a class whose references have no other end; what only entities have is refused below.
+        var noEntities = viewModels.Select(v => v.FullName).ToHashSet();
+        classes = [.. classes, .. viewModels.Select(AsClass)];
+        associations = [.. associations, .. viewModels.SelectMany(v => v.Definition.References.Select(r => new ModelAssociation(v.Layer, 0,
+            new ModelAssociationEnd(v.FullName, r.Name, r.Required ? Multiplicity.One : Multiplicity.ZeroOrOne),
+            new ModelAssociationEnd(v.ReferenceTargets[r.Name], "", Multiplicity.Many))))];
+
         var declared = new UiDefinition();
         foreach (var file in files)
             Overlay(declared, file);
@@ -69,7 +76,9 @@ internal static partial class UiMerger
                     $"UI of '{c.FullName}': custom feature '{name}' has unknown data-type '{feature.DataType}' (use string, int, decimal, bool, dateTime, ...).");
                 membersOf[c.FullName][name] = MemberKind.Computed;
             }
-            generated[c.FullName] = Complete(ui, membersOf[c.FullName]);
+            if (noEntities.Contains(c.FullName))
+                CheckViewModel(ui);
+            generated[c.FullName] = Complete(ui, membersOf[c.FullName], isEntity: !noEntities.Contains(c.FullName));
             merged[c.FullName] = ui;
         }
 
@@ -98,13 +107,32 @@ internal static partial class UiMerger
             Require(entity.Events.Count == 0, $"Events of '{entity.FullName}': only model classes have events.");
         foreach (var entity in external)
             Check(entity, null, Targets);
-        var menus = new MenuResolver(all, merged);
+        var menus = new MenuResolver(all, merged, noEntities);
         foreach (var entity in all)
         {
             CheckMenus(entity, menus);
             CheckWorkflows(entity, menus);
         }
         return result;
+    }
+
+    private static ModelClass AsClass(ModelViewModel v)
+    {
+        var c = new ModelClass(v.Layer, v.Cid, new ClassDefinition { Cid = v.Definition.Cid, Name = v.Name }, v.Namespace);
+        c.Properties.AddRange(v.Definition.Properties.Select(p => new ModelProperty(v.Layer, null, new PropertyDefinition { Name = p.Name, Type = p.Type })));
+        return c;
+    }
+
+    /// <summary>A view model has forms and texts, but nothing that needs objects in the database: nobody lists, finds or saves it.</summary>
+    private static void CheckViewModel(UiEntityDefinition ui)
+    {
+        foreach (var (what, some) in new[] { ("lists", ui.Lists.Count > 0), ("lookups", ui.Lookups.Count > 0), ("menus", ui.Menus.Count > 0), ("workflows", ui.Workflows.Count > 0), ("events", ui.Events.Count > 0) })
+            Require(!some, $"UI of '{ui.FullName}': a view model has no {what}.");
+        foreach (var rule in ui.Rules)
+        {
+            Require(rule.Unique == null && rule.NoCycle == null && rule.EmptyOnDelete == null, $"Rule '{rule.Name}' of '{ui.FullName}': a view model is not saved, so it has no rules of the kinds unique, noCycle and emptyOnDelete.");
+            Require(rule.When is null or "save", $"Rule '{rule.Name}' of '{ui.FullName}': a view model's rules are checked when its dialog is confirmed; leave out when.");
+        }
     }
 
     /// <summary>Overlays the UI file <paramref name="file"/> onto <paramref name="target"/>.</summary>
@@ -434,13 +462,13 @@ internal static partial class UiMerger
     /// <summary>
     /// Defaults: the class name as title (and plural), a string property as text, a "complete" list with every
     /// property and reference, a "short" list with the text, a "default" form with every property and reference
-    /// and a "default" lookup searching the text. Returns what was generated.
+    /// and a "default" lookup searching the text (a view model has no plural, lists and lookups). Returns what was generated.
     /// </summary>
-    private static HashSet<string> Complete(UiEntityDefinition ui, Dictionary<string, MemberKind> members)
+    private static HashSet<string> Complete(UiEntityDefinition ui, Dictionary<string, MemberKind> members, bool isEntity)
     {
         if (!ui.Style.ContainsKey(UiStyles.Title))
             ui.Style[UiStyles.Title] = new Dictionary<string, object?> { [""] = ui.Name };
-        if (!ui.Texts.ContainsKey(UiNames.Plural))
+        if (isEntity && !ui.Texts.ContainsKey(UiNames.Plural))
             ui.Texts[UiNames.Plural] = Copy(ui.Style[UiStyles.Title]);
         if (!ui.Style.ContainsKey(UiStyles.Text)
             && members.FirstOrDefault(m => m.Value is MemberKind.Text or MemberKind.LocalizedText).Key is { } text)
@@ -449,14 +477,14 @@ internal static partial class UiMerger
 
         var generated = new HashSet<string>();
         var features = members.Where(m => m.Value is not (MemberKind.Collection or MemberKind.Computed)).Select(m => m.Key).ToList();
-        if (ui.Lists.TryAdd(UiNames.CompleteList, new UiListDefinition { Columns = features }))
+        if (isEntity && ui.Lists.TryAdd(UiNames.CompleteList, new UiListDefinition { Columns = features }))
             generated.Add($"lists/{UiNames.CompleteList}");
-        if (ui.Lists.TryAdd(UiNames.ShortList, new UiListDefinition { Columns = textFeature == null ? [] : [textFeature] }))
+        if (isEntity && ui.Lists.TryAdd(UiNames.ShortList, new UiListDefinition { Columns = textFeature == null ? [] : [textFeature] }))
             generated.Add($"lists/{UiNames.ShortList}");
         if (ui.Forms.TryAdd(UiNames.DefaultForm, new UiFormDefinition { Items = [.. features.Select(f => new UiFormItem { Feature = f })] }))
             generated.Add($"forms/{UiNames.DefaultForm}");
         var searchable = textFeature != null && members.GetValueOrDefault(textFeature) == MemberKind.Text;
-        if (ui.Lookups.TryAdd(UiNames.DefaultLookup, new UiLookupDefinition { TextFilter = searchable ? [textFeature!] : [] }))
+        if (isEntity && ui.Lookups.TryAdd(UiNames.DefaultLookup, new UiLookupDefinition { TextFilter = searchable ? [textFeature!] : [] }))
             generated.Add($"lookups/{UiNames.DefaultLookup}");
         return generated;
     }
@@ -702,7 +730,7 @@ internal static partial class UiMerger
     {
         foreach (var step in steps)
         {
-            Require(step.Message == null && step.Question == null && step.SelectObject == null && step.ShowForm == null && step.Save == null,
+            Require(step.Message == null && step.Question == null && step.SelectObject == null && step.EditForm == null && step.ShowForm == null && step.Save == null,
                 $"{at}: an event asks nothing and saves nothing (the commit it runs in saves); use script, set, create, delete, if or service.");
             if (step.If is { } branch)
             {
@@ -730,11 +758,12 @@ internal static partial class UiMerger
         void Variable(string? name, string at)
             => Require(name is { Length: > 0 } && (char.IsLetter(name[0]) || name[0] == '_') && name.All(c => char.IsLetterOrDigit(c) || c == '_')
                        && !Reserved.Contains(name), $"{at}: '{name}' is no name for a variable (letters, digits, _; not {string.Join(", ", Reserved)}).");
-        UiEntityDefinition Model(string entity, string at)
+        UiEntityDefinition Model(string entity, string at, bool viewModels = false)
         {
             var ui = menus.Models.GetValueOrDefault(entity);
             var plain = ui == null ? menus.Models.Values.Where(e => e.Name == entity).Select(e => e.FullName).ToList() : [];
             Require(ui != null, $"{at}: unknown entity '{entity}'" + (plain.Count > 0 ? $"; use the full name ({string.Join(" or ", plain)})." : "."));
+            Require(viewModels || !menus.ViewModels.Contains(ui!.FullName), $"{at}: '{entity}' is a view model; there are no objects of it to choose.");
             return ui!;
         }
 
@@ -745,10 +774,10 @@ internal static partial class UiMerger
             {
                 ("script", step.Script), ("set", step.Set), ("create", step.Create), ("save", step.Save), ("delete", step.Delete),
                 ("if", step.If), ("message", step.Message), ("question", step.Question), ("selectObject", step.SelectObject),
-                ("showForm", step.ShowForm), ("service", step.Service),
+                ("editForm", step.EditForm), ("showForm", step.ShowForm), ("service", step.Service),
             }.Where(k => k.Value != null).Select(k => k.Kind).ToList();
             var at = $"{where}, step {i + 1}";
-            Require(kinds.Count == 1, $"{at}: a step is exactly one of script, set, create, save, delete, if, message, question, selectObject, showForm or service.");
+            Require(kinds.Count == 1, $"{at}: a step is exactly one of script, set, create, save, delete, if, message, question, selectObject, editForm, showForm or service.");
             at = $"{at} ({kinds[0]})";
             switch (step)
             {
@@ -766,7 +795,7 @@ internal static partial class UiMerger
                     if (set.Variable != null) Variable(set.Variable, at);
                     break;
                 case { Create: { } create }:
-                    Model(create.Entity, at);
+                    Model(create.Entity, at, viewModels: true);
                     Variable(create.Variable, at);
                     break;
                 case { If: { } branch }:
@@ -821,6 +850,7 @@ internal static partial class UiMerger
                 var plain = ui == null ? menus.Models.Values.Where(e => e.Name == command.WorkflowEntity).Select(e => e.FullName).ToList() : [];
                 Require(ui != null, $"{at}: unknown workflowEntity '{command.WorkflowEntity}'" +
                     (plain.Count > 0 ? $"; use the full name ({string.Join(" or ", plain)})." : "."));
+                Require(!menus.ViewModels.Contains(ui!.FullName), $"{at}: '{ui.FullName}' is a view model; only a workflow opens its form (editForm).");
                 foreach (var (key, names) in new (string, IEnumerable<string>)[] { (UiStyles.List, ui!.Lists.Keys), (UiStyles.Lookup, ui.Lookups.Keys), (UiStyles.FormName, ui.Forms.Keys) })
                     if (command.Style.GetValueOrDefault(key) is { } name)
                         Require(names.Contains(name.ToString()), $"{at}: '{ui.Name}' has no {key.Replace("-name", "")} '{name}'.");
@@ -847,8 +877,11 @@ internal static partial class UiMerger
         => items.SelectMany(i => i.Reference != null ? [i.Reference] : References(i.Group?.Items ?? []));
 
     /// <summary>Finds menus as the server does: of the entity, else of its base entities, else of System.Object.</summary>
-    private sealed class MenuResolver(List<UiEntityDefinition> all, Dictionary<string, UiEntityDefinition> models)
+    private sealed class MenuResolver(List<UiEntityDefinition> all, Dictionary<string, UiEntityDefinition> models, HashSet<string> viewModels)
     {
+        /// <summary>The full names of those of <see cref="Models"/> that are no entities.</summary>
+        public HashSet<string> ViewModels { get; } = viewModels;
+
         public Dictionary<string, UiEntityDefinition> Models { get; } = models;
 
         /// <summary>A model entity by its full name, or by its plain name while that is unique.</summary>

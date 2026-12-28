@@ -25,7 +25,7 @@ function summary(e: YamlObject) {
 }
 
 export function EventsEditor({ entity, entities, own, languages, origin, onChange }: {
-  entity: UiEntity; entities: string[]; own: YamlObject | null; languages: string[];
+  entity: UiEntity; entities: UiEntity[]; own: YamlObject | null; languages: string[];
   origin: (unit: string) => ReactNode; onChange: (step: (own: YamlObject) => void) => void;
 }) {
   const below = entriesOf(entity.below, 'events');
@@ -112,7 +112,7 @@ export function EventsEditor({ entity, entities, own, languages, origin, onChang
 }
 
 function EventForm({ event, entity, entities, languages, onChange }: {
-  event: YamlObject; entity: UiEntity; entities: string[]; languages: string[]; onChange: (event: YamlObject) => void;
+  event: YamlObject; entity: UiEntity; entities: UiEntity[]; languages: string[]; onChange: (event: YamlObject) => void;
 }) {
   const edit = (step: (e: YamlObject) => void) => { const next = structuredClone(event); step(next); onChange(next); };
   const cascade = event.cascadeDelete !== undefined;

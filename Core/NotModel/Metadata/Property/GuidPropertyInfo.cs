@@ -1,7 +1,7 @@
 namespace Not.Core.Model.Metadata.Property
 {
     public class GuidPropertyInfo<BO> : PropertyInfo<BO, Guid>
-        where BO : BusinessObject
+        where BO : class
     {
         public GuidPropertyInfo(string propertyName)
             : base(propertyName) { }

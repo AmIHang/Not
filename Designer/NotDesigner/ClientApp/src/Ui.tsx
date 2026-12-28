@@ -111,7 +111,7 @@ function Editor({ path, view, latest, onSaved, chosen, setChosen }: {
               ? <EntityEditor key={entity.fullName} entity={entity} own={current[entity.fullName]} languages={view.languages}
                   entities={view.entities} onChange={step => change(entity.fullName, step)} onDiff={setDiff} />
               : <LogicEntity key={entity.fullName} kind={view.kind} entity={entity} own={current[entity.fullName]} languages={view.languages}
-                  path={path} entities={view.entities.map(e => e.fullName)} saved={!changed.includes(entity.fullName)}
+                  path={path} entities={view.entities} saved={!changed.includes(entity.fullName)}
                   onChange={step => change(entity.fullName, step)} onDiff={setDiff} />
             : <Text c="dimmed" size="sm" p="md">Choose an entity on the right.</Text>}
         </ScrollArea>
@@ -154,14 +154,15 @@ function EntityTree({ view, own, chosen, onChoose }: { view: UiView; own: Drafts
       {n.children.sort((a, b) => a.name.localeCompare(b.name)).map(render)}
       {n.entities.sort((a, b) => a.fullName.localeCompare(b.fullName)).map(e => (
         <NavLink key={e.fullName} label={nameOf(e.fullName)} active={chosen === e.fullName} onClick={() => onChoose(e.fullName)}
-          leftSection={<span className="er-tree-icon">▭</span>} title={e.layer ? `${e.fullName}, declared in ${e.layer}` : `${e.fullName}, a platform type`}
+          leftSection={<span className="er-tree-icon">{e.viewModel ? '▢' : '▭'}</span>} title={e.layer ? `${e.fullName}, declared in ${e.layer}` : `${e.fullName}, a platform type`}
           rightSection={<SetDot entity={e} own={own[e.fullName]} />} />
       ))}
     </NavLink>
   );
 
   // No layers here: every entity's UI is set in this layer's file, for one of a lower layer as an override.
-  const nodes = tree(view.entities);
+  // View models have no workflows and events.
+  const nodes = tree(view.entities.filter(e => !e.viewModel || view.kind === 'ui' || view.kind === 'rules'));
   return (
     <div className="er-tree">
       <TextInput size="xs" m="xs" placeholder="Filter: namespace, entity…" value={filter} onChange={e => setFilter(e.currentTarget.value)}
@@ -268,10 +269,10 @@ function EntityEditor({ entity, own, languages, entities, onChange, onDiff }: {
           <Tabs.Tab value="general">General</Tabs.Tab>
           {declared.length > 0 && <Tabs.Tab value="features">Features ({declared.length})</Tabs.Tab>}
           {entity.layer && <Tabs.Tab value="custom">Custom features ({shown.members.length - declared.length})</Tabs.Tab>}
-          {entity.layer && <Tabs.Tab value="lists">Lists</Tabs.Tab>}
+          {entity.layer && !entity.viewModel && <Tabs.Tab value="lists">Lists</Tabs.Tab>}
           {entity.layer && <Tabs.Tab value="forms">Forms</Tabs.Tab>}
-          {entity.layer && <Tabs.Tab value="lookups">Lookups</Tabs.Tab>}
-          <Tabs.Tab value="menus">Menus</Tabs.Tab>
+          {entity.layer && !entity.viewModel && <Tabs.Tab value="lookups">Lookups</Tabs.Tab>}
+          {!entity.viewModel && <Tabs.Tab value="menus">Menus</Tabs.Tab>}
         </Tabs.List>
         <Tabs.Panel value="general" pt="sm">
           <Stack gap="sm">
@@ -608,10 +609,12 @@ function Lookups({ entity, ...props }: Omit<FieldProps, 'path'> & { entity: UiEn
 // ── Workflows, rules and events ───────────────────────────────────────────────
 
 function LogicEntity({ kind, entity, own, languages, path, entities, saved, onChange, onDiff }: {
-  kind: UiKind; entity: UiEntity; own: YamlObject | null; languages: string[]; path: string; entities: string[]; saved: boolean;
+  kind: UiKind; entity: UiEntity; own: YamlObject | null; languages: string[]; path: string; entities: UiEntity[]; saved: boolean;
   onChange: (step: (own: YamlObject) => void) => void; onDiff: (unit: string) => void;
 }) {
   const origin = (unit: string) => <UnitOrigin unit={unit} entity={entity} own={own} onDiff={onDiff} />;
+  if (entity.viewModel && kind !== 'rules')
+    return <Text c="dimmed" size="sm" p="md">{entity.fullName} is a view model and has no {kind}. Choose an entity on the right.</Text>;
   return (
     <Stack p="md" gap="sm">
       <div>

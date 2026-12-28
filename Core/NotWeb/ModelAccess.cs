@@ -22,6 +22,8 @@ internal sealed class ModelAccess
     private readonly DbContext _context;
     private readonly Dictionary<string, ClassInfo> _byName;
     private readonly Dictionary<Type, ClassInfo> _byType;
+    private readonly IReadOnlyList<Type> _viewModels;
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<Type, IReadOnlyList<MetaProperty>> ViewModelProperties = new();
 
     public ISession Session => _session;
 
@@ -29,9 +31,10 @@ internal sealed class ModelAccess
     {
         _session = session;
         _context = (DbContext)session.GetRequiredService(typeof(DatabaseContext));
-        var classes = (_context as ModelDefinition
-                ?? throw new InvalidOperationException($"The registered context must be a {nameof(ModelDefinition)}."))
-            .ClassInfos;
+        var definition = _context as ModelDefinition
+            ?? throw new InvalidOperationException($"The registered context must be a {nameof(ModelDefinition)}.");
+        var classes = definition.ClassInfos;
+        _viewModels = definition.ViewModels;
         // By full name, and by plain name where only one class has it.
         _byName = classes.ToDictionary(c => c.Type.FullName!);
         foreach (var group in classes.GroupBy(c => c.ClassName).Where(g => g.Count() == 1))
@@ -42,10 +45,13 @@ internal sealed class ModelAccess
     /// <summary>A class by its full name, or by its plain name while that is unique.</summary>
     public ClassInfo? FindClass(string name) => _byName.GetValueOrDefault(name);
 
+    /// <summary>The type of a class (see <see cref="FindClass"/>) or, by its full name, of a view model.</summary>
+    public Type? TypeOf(string name) => FindClass(name)?.Type ?? _viewModels.FirstOrDefault(t => t.FullName == name);
+
     public ClassInfo ClassOf(BusinessObject item) => _byType[item.GetType()];
 
-    /// <summary>The classes of the model.</summary>
-    public IEnumerable<Type> Types => _byType.Keys;
+    /// <summary>The classes and view models of the model.</summary>
+    public IEnumerable<Type> Types => _byType.Keys.Concat(_viewModels);
 
     /// <summary>Creates an object that the next commit saves.</summary>
     public BusinessObject Create(Type type) => (BusinessObject)_session.Broker.Create(type);
@@ -72,6 +78,8 @@ internal sealed class ModelAccess
     /// <summary>Own and inherited properties, base class first.</summary>
     public IEnumerable<MetaProperty> PropertiesOf(Type type)
     {
+        if (typeof(IViewModel).IsAssignableFrom(type))
+            return ViewModelProperties.GetOrAdd(type, ClassInfo.PropertiesOf);
         var levels = new List<ClassInfo>();
         for (var t = type; t != null && _byType.TryGetValue(t, out var ci); t = t.BaseType)
             levels.Insert(0, ci);
@@ -238,7 +246,7 @@ internal sealed class ModelAccess
 
     // ── Values ────────────────────────────────────────────────────────────────
 
-    public static object? Value(BusinessObject item, MetaProperty p) => item.GetType().GetProperty(p.PropertyName)!.GetValue(item);
+    public static object? Value(object item, MetaProperty p) => item.GetType().GetProperty(p.PropertyName)!.GetValue(item);
 
     public static JsonNode? ScalarToJson(object? value)
         => value is LocalizedString text ? text.Value : JsonSerializer.SerializeToNode(value);
@@ -247,7 +255,7 @@ internal sealed class ModelAccess
     /// Sets a property from JSON; a reference takes the target's OID (or an object with an "oid"). Returns an error or
     /// null; <paramref name="notFound"/> is the message for a missing target ({0}: entity, {1}: OID).
     /// </summary>
-    public string? SetValue(BusinessObject item, MetaProperty p, JsonNode? value, string notFound = "{0} {1} does not exist.")
+    public string? SetValue(object item, MetaProperty p, JsonNode? value, string notFound = "{0} {1} does not exist.")
     {
         var clr = item.GetType().GetProperty(p.PropertyName)!;
         try

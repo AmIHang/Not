@@ -4,16 +4,16 @@ using YamlDotNet.RepresentationModel;
 namespace Not.Designer;
 
 /// <summary>
-/// The classes of a project's layers by name, each with an identity that stays when it is renamed (its layer and cid):
+/// The classes and view models of a project's layers by name, each with an identity that stays when it is renamed (its layer and cid):
 /// as the files have them, or as they are after a save.
 /// </summary>
 internal sealed class ClassNames
 {
     private readonly List<string> _layers = [];
     private readonly Dictionary<string, string> _namespaces = [];
-    private readonly List<(int Layer, string Full, string Id)> _classes = [];
+    private readonly List<(int Layer, string Full, string Id, bool Entity)> _classes = [];
 
-    /// <summary>The full names of all classes.</summary>
+    /// <summary>The full names of all classes and view models.</summary>
     public IReadOnlyList<string> All => [.. _classes.Select(c => c.Full)];
 
     /// <summary>The namespace of a layer: the one of its files that names it.</summary>
@@ -26,9 +26,13 @@ internal sealed class ClassNames
         foreach (var layer in project.Layers)
         {
             var ns = NamespaceOf(layer);
-            var classes = changes.FirstOrDefault(c => c.Layer == layer.Name)?.Classes ?? layer.Definitions.SelectMany(d => d.Classes);
-            names._classes.AddRange(classes.Select(c =>
-                (names._layers.Count, ModelMerger.FullName(string.IsNullOrWhiteSpace(c.Namespace) ? ns : c.Namespace.Trim(), c.Name), $"{layer.Name}#{c.Cid}")));
+            var change = changes.FirstOrDefault(c => c.Layer == layer.Name);
+            void Add(string? own, string name, int cid, bool entity)
+                => names._classes.Add((names._layers.Count, ModelMerger.FullName(string.IsNullOrWhiteSpace(own) ? ns : own.Trim(), name), $"{layer.Name}#{cid}", entity));
+            foreach (var c in change?.Classes ?? layer.Definitions.SelectMany(d => d.Classes))
+                Add(c.Namespace, c.Name, c.Cid, true);
+            foreach (var v in change?.ViewModels ?? layer.Definitions.SelectMany(d => d.ViewModels))
+                Add(v.Namespace, v.Name, v.Cid, false);
             names._namespaces[layer.Name] = ns;
             names._layers.Add(layer.Name);
         }
@@ -41,7 +45,7 @@ internal sealed class ClassNames
     /// </summary>
     public string? Find(string layer, string name)
     {
-        var seen = _classes.Where(c => c.Layer <= _layers.IndexOf(layer)).ToList();
+        var seen = _classes.Where(c => c.Entity && c.Layer <= _layers.IndexOf(layer)).ToList();
         string? Exact(string full) => seen.Where(c => c.Full == full).Select(c => c.Id).FirstOrDefault();
         var plain = name.Contains('.') ? [] : seen.Where(c => EntityNames.Plain(c.Full) == name).ToList();
         return Exact(name) ?? Exact(ModelMerger.FullName(_namespaces[layer], name)) ?? (plain.Count == 1 ? plain[0].Id : null);

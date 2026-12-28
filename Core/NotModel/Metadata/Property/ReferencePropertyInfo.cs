@@ -19,7 +19,7 @@ namespace Not.Core.Model.Metadata.Property
     }
 
     public class ReferencePropertyInfo<BO, TargetBO> : ReferencePropertyInfo
-        where BO : BusinessObject
+        where BO : class
         where TargetBO : BusinessObject
     {
         public override Type TargetType => typeof(TargetBO);

@@ -21,6 +21,11 @@ namespace Not.Core.EF.Persistence.Model
 
         protected abstract IEnumerable<ClassInfo> GetClassInfos();
 
+        /// <summary>The view models (<see cref="IViewModel"/>) of the layers; they are no part of the database.</summary>
+        public IReadOnlyList<Type> ViewModels => [.. GetViewModels()];
+
+        protected virtual IEnumerable<Type> GetViewModels() => [];
+
         protected virtual Dictionary<string, IEntityTableMappingStrategy> GetEntityMappingStrategies()
         {
             var tph = new TphEntityTableMappingStrategy();

@@ -748,4 +748,75 @@ public class UiMergeTests
     [InlineData("[{ name: x, on: saving, steps: [{ if: { test: Age > 1, then: [{ question: { text: x } }] } }] }]", "an event asks nothing")]
     public void InvalidEvents_AreRejected(string events, string error)
         => Assert.Contains(error, Assert.Throws<ModelDefinitionException>(() => MergeEvents(Entity($"events: {events}"))).Message);
+
+    // ── View models ───────────────────────────────────────────────────────────
+
+    /// <summary>The model with a layer on top that has a view model, or what <paramref name="viewModels"/> says.</summary>
+    private static MergedModel MergeViewModel(UiDefinition[] ui, string viewModels = "[{ cid: 1, name: Plan, properties: [{ name: Title, type: string }, { name: Days, type: int }], references: [{ name: Owner, class: Contact }] }]")
+        => ModelMerger.Merge([LayerLoader.Parse(ModelYaml), LayerLoader.Parse($"{{ name: Top, namespace: V, cidPrefix: 9, dependsOn: [Base], viewModels: {viewModels} }}")], "Top",
+            [LayerLoader.ParseUi(BaseUiYaml), .. ui]);
+
+    [Fact]
+    public void AViewModel_HasFormsAndTexts_ButNoListsAndLookups()
+    {
+        var model = MergeViewModel([]);
+        var plan = model.Ui.AllEntities().Single(e => e.Name == "Plan");
+
+        Assert.Equal(["Title", "Days", "Owner"], Features(plan.Forms["default"].Items));
+        Assert.Equal((0, 0, false), (plan.Lists.Count, plan.Lookups.Count, plan.Texts.ContainsKey(UiNames.Plural)));
+        Assert.Equal("T.Contact", model.ViewModels.Single().ReferenceTargets["Owner"]);
+        Assert.DoesNotContain(model.Associations, a => a.Source.Class == "V.Plan");
+    }
+
+    [Theory]
+    [InlineData("[{ cid: 1, name: Plan }, { cid: 1, name: Other }]", "Cid 1 of 'Other' is already used by 'Plan'")]
+    [InlineData("[{ cid: 1, name: Plan }, { cid: 2, name: Plan }]", "'V.Plan' is defined twice")]
+    [InlineData("[{ name: Plan }]", "'Plan' needs a cid")]
+    [InlineData("[{ cid: 1, name: Plan, properties: [{ name: A, type: int }], references: [{ name: A, class: Contact }] }]", "has two members 'A'")]
+    [InlineData("[{ cid: 1, name: Plan, references: [{ name: Next, class: Plan }] }]", "View model 'Plan' references unknown class 'Plan'")]
+    public void AnInvalidViewModel_IsRejected(string viewModels, string error)
+        => Assert.Contains(error, Assert.Throws<ModelDefinitionException>(() => MergeViewModel([], viewModels)).Message);
+
+    [Fact]
+    public void AnEntity_NeverRefersToAViewModel()
+    {
+        var layer = LayerLoader.Parse("""
+            name: Top
+            namespace: V
+            cidPrefix: 9
+            dependsOn: [Base]
+            viewModels: [{ cid: 1, name: Plan }]
+            associations:
+              - { id: 1, source: { class: Contact, property: Plan, multiplicity: "0..1" }, target: { class: Plan, property: Contacts, multiplicity: "*" } }
+            """);
+        Assert.Contains("references unknown class 'Plan'", Assert.Throws<ModelDefinitionException>(() => ModelMerger.Merge([LayerLoader.Parse(ModelYaml), layer], "Top")).Message);
+    }
+
+    [Theory]
+    [InlineData("ui", "lists: { short: { columns: [Title] } }", "a view model has no lists")]
+    [InlineData("ui", "lookups: { default: { textFilter: [Title] } }", "a view model has no lookups")]
+    [InlineData("ui", "forms: { default: { items: [{ feature: Nope }] } }", "'Nope' is no property or reference")]
+    [InlineData("workflows", "workflows: [{ name: x, steps: [{ save: {} }] }]", "a view model has no workflows")]
+    [InlineData("rules", "rules: [{ unique: [Title] }]", "a view model is not saved")]
+    [InlineData("rules", "rules: [{ required: Title, when: add }]", "leave out when")]
+    [InlineData("events", "events: [{ name: x, on: saving, steps: [{ script: Title }] }]", "a view model has no events")]
+    public void WhatOnlyEntitiesHave_IsRejectedForAViewModel(string kind, string ui, string error)
+    {
+        var yaml = Entity(ui, "Plan", "V");
+        var file = kind switch { "ui" => LayerLoader.ParseUi(yaml), "workflows" => LayerLoader.ParseWorkflows(yaml), "rules" => LayerLoader.ParseRules(yaml), _ => LayerLoader.ParseEvents(yaml) };
+        Assert.Contains(error, Assert.Throws<ModelDefinitionException>(() => MergeViewModel([file])).Message);
+    }
+
+    [Fact]
+    public void Steps_CreateAndEditAViewModel_ButChooseEntitiesOnly()
+    {
+        UiDefinition Steps(string steps) => LayerLoader.ParseWorkflows(Entity($"workflows: [{{ name: x, steps: [{steps}] }}]"));
+
+        MergeViewModel([Steps("{ create: { entity: V.Plan, variable: plan } }, { editForm: { object: plan } }")]);
+        Assert.Contains("'V.Plan' is a view model; there are no objects of it to choose", Assert.Throws<ModelDefinitionException>(
+            () => MergeViewModel([Steps("{ selectObject: { entity: V.Plan, variable: plan } }")])).Message);
+        Assert.Contains("only a workflow opens its form", Assert.Throws<ModelDefinitionException>(() => MergeViewModel([LayerLoader.ParseUi(
+            Entity("menus: { toolbar: { items: [{ command: { name: x, workflowType: Add, workflowEntity: V.Plan } }] } }"))])).Message);
+        Assert.Contains("an event asks nothing", Assert.Throws<ModelDefinitionException>(() => MergeEvents(Entity("events: [{ name: x, on: saving, steps: [{ editForm: {} }] }]"))).Message);
+    }
 }

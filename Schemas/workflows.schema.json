@@ -23,7 +23,7 @@
   "definitions": {
     "UiCreateStep": {
       "type": "object",
-      "description": "Creates a new object of Entity (full name) as Variable.",
+      "description": "Creates a new object of Entity (an entity or view model, full name) as Variable.",
       "properties": {
         "entity": {
           "type": "string"
@@ -43,6 +43,26 @@
             "string",
             "null"
           ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "UiEditFormStep": {
+      "type": "object",
+      "description": "Shows a form of Object (an entity or view model; default: the context) in a dialog and waits until the user confirms it; then the object has the values, which only a save step keeps. Cancelling ends the workflow.",
+      "properties": {
+        "object": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "form": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Default: the form \u0022default\u0022."
         }
       },
       "additionalProperties": false
@@ -342,6 +362,16 @@
           "anyOf": [
             {
               "$ref": "#/definitions/UiSelectObjectStep"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "editForm": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/UiEditFormStep"
             },
             {
               "type": "null"

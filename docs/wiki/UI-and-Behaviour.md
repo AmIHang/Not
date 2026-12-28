@@ -33,16 +33,50 @@ A layer that declares a list or form again replaces it as a whole, including its
 
 Workflows run on the server and can pause for user input. The [sample workflows](../../Tests/NotFramework.Sample.Model/product.workflows.yaml) show a form command that confirms deactivation, a workflow that lets the user pick a station, and a menu command that calls a module service. For additional declarations, see the sample's [rules](../../Tests/NotFramework.Sample.Model/product.rules.yaml) and [events](../../Tests/NotFramework.Sample.Model/product.events.yaml).
 
+### Ask for input with a view model
+
+A view model is a class that a workflow shows in a dialog, such as the period and depot for generating shifts. It is not an entity: it has no table, no `OID`, and no update scripts, and nothing saves it. Declare it in a model file. Its `cid` shares the number range of the layer's classes and interfaces; its properties and references have no ids. A reference points to an entity, which gets no property for it.
+
+```yaml
+viewModels:
+  - cid: 3
+    name: ResidentsMove
+    properties:
+      - { name: OnlyActive, type: bool, required: true }
+    references:
+      - { name: To, class: Station, required: true }
+```
+
+The generator writes a partial class, so you can add methods in C#. In a UI file, a view model has a style, texts, features, custom features, and forms like an entity. A workflow creates it, shows its form with `editForm`, and passes it to your code:
+
+```yaml
+steps:
+  - create: { entity: Sample.Product.ResidentsMove, variable: move }
+  - editForm: { object: move, form: default }
+  - set: { variable: count, value: move.Apply(session) }
+  - save: {}
+```
+
+- To fill a view model from an object, give it a constructor in C# and call it by the class's name instead of the `create` step: `set: { variable: move, value: ResidentsMove(context) }`. It needs a public constructor without parameters as well.
+- Only what the YAML declares can be shown in a form. The class can have more fields and properties of its own.
+- `form` is optional; the default is the form `default`. Cancelling the dialog ends the workflow without saving.
+- The dialog checks required values, lengths, and lookups, and the view model's own rules. A view model can have `required`, `range`, `length`, `regex`, `expression`, and `fail` rules; warnings can be confirmed.
+- `editForm` also edits an entity, by default the workflow's object. The values stay unsaved until a `save` step, which is also when the entity's rules run. A broken rule then stops the workflow, so ask for what the rules need in the form.
+- A dialog shows collections without commands to add, open, or delete, and it ignores `mobile-alternative`.
+- A view model has no lists, lookups, menus, workflows, or events, and no menu command opens it directly.
+
+The sample's `moveResidents` workflow uses [ResidentsMove](../../Tests/NotFramework.Sample.Model/ResidentsMove.Logic.cs). In the designer, draw a view model with its own tool on the model sheet, set its form under **UI**, and add the **Edit form** step under **Logic → Workflows**.
+
 ### While a workflow waits for the user
 
-At a `message`, `question`, or `selectObject` step the server closes the workflow's session. It keeps only the position, the variables, and the changes that are not saved yet, so a waiting workflow holds no database connection and locks no objects. The answer continues the workflow in a new session at the next step:
+At a `message`, `question`, `selectObject`, or `editForm` step the server closes the workflow's session. It keeps only the position, the variables, and the changes that are not saved yet, so a waiting workflow holds no database connection and locks no objects. The answer continues the workflow in a new session at the next step:
 
 - **No step runs twice.** A call to an external API before a question is not repeated after the answer, and its result stays in its variable. New objects do not run their `created` events again.
 - **Objects are read again.** The workflow sees what others saved in the meantime and writes only the properties it changed itself. If both changed the same property, the workflow wins.
 - **An object that was deleted in the meantime ends the workflow** with a message. This applies to the workflow's object, its changed objects, and the objects in its variables.
 - **A workflow nobody answers ends after 15 minutes.** Restarting the server also ends the workflows that wait. What they did not save is lost.
 
-A variable can hold a single object, a module service, or plain values such as numbers, texts, and classes made of them. It cannot hold a query, a list of objects, or a class with objects of the model if the workflow goes on after a wait; startup rejects such a workflow. Store what you need from it instead, such as a count. C# fields and properties that are not part of the model are not kept for changed or new objects.
+A variable can hold a single object, a view model, a module service, or plain values such as numbers, texts, and classes made of them. It cannot hold a query, a list of objects, or a class with objects of the model if the workflow goes on after a wait; startup rejects such a workflow. A view model is kept with everything in it, including private fields and what its constructor set; the objects it refers to are read again, and its constructor does not run again. The same limits apply to its fields. Store what you need from it instead, such as a count. C# fields and properties that are not part of the model are not kept for changed or new objects.
 
 A `save` step and an external call cannot be undone together. Save first and call the external system afterwards. An error or timeout in a step ends the workflow, and nothing is repeated automatically.
 

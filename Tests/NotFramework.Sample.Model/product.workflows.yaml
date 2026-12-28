@@ -32,6 +32,16 @@ packages:
     entities:
       Object:
         workflows:
+          # A dialog on a view model: what the user enters there is input for the code, not an object to save.
+          - name: moveResidents
+            steps:
+              - create: { entity: Sample.Product.ResidentsMove, variable: move }
+              - editForm: { object: move }
+              - question: { text: { ref: Sample.Product.ResidentsMove/ReallyMove }, args: [move.Count(), move.From, move.To] }
+              # A method of the view model (ResidentsMove.Logic.cs).
+              - set: { variable: count, value: move.Apply(session) }
+              - save: {}
+              - message: { text: { ref: Sample.Product.ResidentsMove/Moved }, args: [count, move.To] }
           # For no object: started from the main menu.
           - name: countContacts
             steps:
