@@ -221,22 +221,34 @@ export interface TokenStore {
   set(refreshToken: string | null): Promise<void>;
 }
 
+/** Signs in with a provider in the system's browser, for an app: providers such as Google refuse a web view. */
+export interface AppBrowser {
+  /** The app's address the sign-in goes back to, one of the server's AppReturnUrls. */
+  returnUrl: string;
+  /** Opens the address in the system's browser and answers with the address the app was opened with then. */
+  open(url: string): Promise<string>;
+}
+
 interface Tokens { accessToken: string; refreshToken: string }
 
 let server = '';
 let tokens: TokenStore | undefined;
+let browser: AppBrowser | undefined;
 let access: string | null = null;   // only in memory
 let refreshing: Promise<boolean> | null = null;
 
 /**
  * For an app that does not come from the server itself, before the first render. server: where it is, without a slash at
  * the end (default: the origin of the page). tokens: sign in with tokens instead of the cookie, which other origins do
- * not get.
+ * not get. browser: with tokens, also sign in with the server's providers; without it, their buttons are not shown.
  */
-export function configureApi(options: { server?: string; tokens?: TokenStore }) {
+export function configureApi(options: { server?: string; tokens?: TokenStore; browser?: AppBrowser }) {
   server = options.server ?? '';
   tokens = options.tokens;
+  browser = options.browser;
 }
+
+const base64Url = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes)).replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '');
 
 const send = (method: string, path: string, body?: unknown) => fetch(`${server}/ui${path}`, {
   method,
@@ -326,8 +338,8 @@ export const api = {
   remove: (entity: string, oid: number, parent?: Parent, acceptWarnings?: boolean) =>
     call<void>('DELETE', `/form/${at(entity)}/${oid}${query({ ...parentQuery(parent), acceptWarnings: acceptWarnings ? 'true' : undefined })}`),
 
-  /** With tokens there are no providers: their sign-in ends in a cookie. */
-  me: () => call<Me>('GET', '/auth/me').then(me => (tokens ? { ...me, providers: [] } : me)),
+  /** With tokens there are providers only with a browser to sign in with: on the page, their sign-in ends in a cookie. */
+  me: () => call<Me>('GET', '/auth/me').then(me => (tokens && !browser ? { ...me, providers: [] } : me)),
   login: (username: string, password: string) =>
     tokens ? renewed('/auth/token', { username, password }) : call<Me>('POST', '/auth/login', { username, password }),
   logout: async () => {
@@ -338,6 +350,19 @@ export const api = {
   },
   /** Where signing in with a provider starts; it comes back to `returnUrl` (a path of the server's site). */
   externalLogin: (provider: string, returnUrl: string) => `${server}/ui/auth/external/${encodeURIComponent(provider)}?returnUrl=${encodeURIComponent(returnUrl)}`,
+  /** Whether signing in with a provider takes externalSignIn instead of following externalLogin. */
+  signsInOutside: () => !!tokens && !!browser,
+  /**
+   * Signs in with a provider in the system's browser. It comes back with a code that only the secret made here turns into
+   * tokens. If the user closes the browser instead, this never answers.
+   */
+  externalSignIn: async (provider: string) => {
+    const secret = base64Url(crypto.getRandomValues(new Uint8Array(32)));
+    const challenge = base64Url(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(secret))));
+    const back = await browser!.open(`${api.externalLogin(provider, browser!.returnUrl)}&challenge=${challenge}`);
+    // Without a code (?signInFailed) the server refuses, too, and says why.
+    return renewed('/auth/external/token', { code: new URL(back).searchParams.get('code'), secret });
+  },
   /** The tenant to work in, one of me.tenants. */
   tenant: (oid: number) => (tokens ? renewed('/auth/tenant', { tenant: oid }) : call<Me>('POST', '/auth/tenant', { tenant: oid })),
   /** A new password; a wrong current one or a too short new one is a ValidationError (current, password). */

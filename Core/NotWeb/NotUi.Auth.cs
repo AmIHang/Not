@@ -21,7 +21,9 @@ namespace Not.Web;
 // Signing in: GET auth/me says who is signed in and how one signs in; POST auth/login (username and password),
 // POST auth/logout, POST auth/tenant (the tenant to work in), POST auth/password (a new password) and GET auth/external/<provider> (sign in with a provider). Without AddNotSecurity, me says so and nothing else exists.
 // With TokenLogin also POST auth/token (username and password) and POST auth/refresh (a refresh token): both answer with
-// an access and a refresh token, and so do tenant and password when the request came with a token.
+// an access and a refresh token, and so do tenant and password when the request came with a token. An app signs in with a
+// provider in the system browser: auth/external/<provider> with a challenge goes back to the app (AppReturnUrls) with a
+// code instead of setting the cookie, and POST auth/external/token (code and secret) answers with the tokens.
 public static partial class NotUi
 {
     private static void MapAuth(IEndpointRouteBuilder app, string prefix, NotSecurityOptions? security)
@@ -38,9 +40,10 @@ public static partial class NotUi
         {
             auth.MapPost("/token", TokenLogin);
             auth.MapPost("/refresh", Refresh);
+            auth.MapPost("/external/token", ExternalToken);
         }
         auth.MapGet("/external/done", ExternalDone);
-        auth.MapGet("/external/{provider}", (string provider, string? returnUrl, NotSecurityOptions options) => External(provider, returnUrl, options, prefix));
+        auth.MapGet("/external/{provider}", (string provider, string? returnUrl, string? challenge, NotSecurityOptions options) => External(provider, returnUrl, challenge, options, prefix));
     }
 
     /// <summary>With security, every other UI endpoint needs a signed-in user.</summary>
@@ -146,24 +149,33 @@ public static partial class NotUi
         return Results.Ok(SignedOut(options, ui));
     }
 
-    /// <summary>Starts signing in with a provider; it comes back to auth/external/done, which goes on to <paramref name="returnUrl"/>.</summary>
-    private static IResult External(string provider, string? returnUrl, NotSecurityOptions options, string prefix)
+    /// <summary>
+    /// Starts signing in with a provider; it comes back to auth/external/done, which goes on to <paramref name="returnUrl"/>.
+    /// With a <paramref name="challenge"/>, that is the address of an app.
+    /// </summary>
+    private static IResult External(string provider, string? returnUrl, string? challenge, NotSecurityOptions options, string prefix)
     {
         if (!options.Providers.ContainsKey(provider))
             return Results.NotFound();
-        var done = $"{prefix}/auth/external/done?returnUrl={Uri.EscapeDataString(Local(returnUrl))}";
+        if (challenge != null && !IsApp(returnUrl, options))
+            return Results.Problem(statusCode: 400);
+        var done = challenge == null
+            ? $"{prefix}/auth/external/done?returnUrl={Uri.EscapeDataString(Local(returnUrl))}"
+            : $"{prefix}/auth/external/done?returnUrl={Uri.EscapeDataString(returnUrl!)}&challenge={Uri.EscapeDataString(challenge)}";
         return Results.Challenge(new AuthenticationProperties { RedirectUri = done }, [options.Providers.Keys.First(k => string.Equals(k, provider, StringComparison.OrdinalIgnoreCase))]);
     }
 
     /// <summary>
     /// The provider's sign-in is back (in the external cookie): signs in its user and goes on to <paramref name="returnUrl"/>,
-    /// with ?signInFailed when there is no active user for it.
+    /// with ?signInFailed when there is no active user for it. An app (<paramref name="challenge"/>) gets a code instead of the cookie.
     /// </summary>
-    private static async Task<IResult> ExternalDone(string? returnUrl, HttpContext http, ISessionFactory sessions, NotSecurityOptions options)
+    private static async Task<IResult> ExternalDone(string? returnUrl, string? challenge, HttpContext http, ISessionFactory sessions, NotSecurityOptions options, SignInCodes codes)
     {
         if (options.Providers.Count == 0)
             return Results.NotFound();
-        var back = Local(returnUrl);
+        if (challenge != null && !IsApp(returnUrl, options))
+            return Results.Problem(statusCode: 400);
+        var back = challenge == null ? Local(returnUrl) : returnUrl!;
         var external = await http.AuthenticateAsync(NotSecurityExtensions.ExternalScheme);
         await http.SignOutAsync(NotSecurityExtensions.ExternalScheme);
         // The provider is the scheme that signed in, not something the request says.
@@ -173,18 +185,38 @@ public static partial class NotUi
         using var session = sessions.Create();
         if (ExternalUsers.SignIn(session, name, provider, external.Principal) is not { } user)
             return Results.Redirect(Failed(back));
+        if (challenge != null)
+            return Results.Redirect(With(back, "code=" + codes.Create(user.OID, challenge)));
         var principal = Principal(user.OID, Value<string>(user, "Username")!, Tenants(session, new ModelAccess(session), user.OID).FirstOrDefault()?.OID);
         await http.SignInAsync(CookieAuthenticationDefaults.AuthenticationScheme, principal);
         return Results.Redirect(back);
     }
 
+    private sealed record CodeRequest(string? Code, string? Secret);
+
+    /// <summary>Tokens for the code an app got from a provider's sign-in and the secret it started with.</summary>
+    private static async Task<IResult> ExternalToken(CodeRequest request, ISessionFactory sessions, SignInCodes codes, UiRepository ui)
+    {
+        using var session = sessions.Create();
+        var model = new ModelAccess(session);
+        return codes.Redeem(request.Code, request.Secret) is { } oid
+            && await model.FindAsync(Class(model, SecurityKnown.UserClass), oid, []) is { } user && Value<bool?>(user, "IsActive") == true
+            ? Tokens(oid, Value<string>(user, "Username")!, Tenants(session, model, oid).FirstOrDefault()?.OID, PasswordStamp(user))
+            : Problem(401, ui.GetMessage(UiMessages.ExternalLoginFailed));
+    }
+
+    /// <summary>Whether a provider's sign-in may go back to this address with a code.</summary>
+    private static bool IsApp(string? url, NotSecurityOptions options) => options.TokenLogin && url != null && options.AppReturnUrls.Contains(url);
+
     /// <summary>A path of this site, so a sign-in never sends the user elsewhere; otherwise the root.</summary>
     private static string Local(string? url) => url is ['/', not '/' and not '\\', ..] or "/" ? url : "/";
 
-    private static string Failed(string back)
+    private static string Failed(string back) => With(back, "signInFailed");
+
+    private static string With(string back, string query)
     {
         var path = back.Split('#')[0];
-        return path + (path.Contains('?') ? "&" : "?") + "signInFailed";
+        return path + (path.Contains('?') ? "&" : "?") + query;
     }
 
     private sealed record TenantChoice(int Tenant);

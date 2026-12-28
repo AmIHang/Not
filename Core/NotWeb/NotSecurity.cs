@@ -28,6 +28,12 @@ public sealed class NotSecurityOptions
     /// <summary>Other origins whose pages may call this server, e.g. https://localhost for a Capacitor app on Android; none by default. They sign in with a token: the cookie is never sent for them.</summary>
     public List<string> CorsOrigins { get; } = [];
 
+    /// <summary>
+    /// With TokenLogin: addresses of apps that a sign-in with a provider may go back to, each compared as a whole, e.g.
+    /// https://app.example.com/signin (a verified app link) or org.example.app://signin; none by default.
+    /// </summary>
+    public List<string> AppReturnUrls { get; } = [];
+
     /// <summary>The fewest characters a new password needs when a user changes theirs.</summary>
     public int MinPasswordLength { get; set; } = 8;
 
@@ -85,7 +91,7 @@ public static partial class NotSecurityExtensions
     {
         var options = new NotSecurityOptions();
         configure?.Invoke(options);
-        services.AddSingleton(options).AddHttpContextAccessor().AddSingleton<IAuthorizationSource, RequestAuthorization>();
+        services.AddSingleton(options).AddHttpContextAccessor().AddSingleton<IAuthorizationSource, RequestAuthorization>().AddSingleton<SignInCodes>();
         var auth = services.AddAuthentication(options.TokenLogin ? CookieOrTokenScheme : CookieAuthenticationDefaults.AuthenticationScheme).AddCookie(cookie =>
         {
             cookie.Cookie.Name = "not.auth";

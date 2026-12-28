@@ -35,9 +35,18 @@ configureApi({ server: 'https://app.example.com', tokens: { get: readToken, set:
 
 `server` goes in front of `/ui`. `tokens` signs in with tokens instead of the cookie, which such an app does not get: the
 client keeps the access token in memory, renews it when it has expired, and leaves the refresh token to `get` and `set`
-(`null`: forget it). Store it in the device's keystore, not in `localStorage`. Buttons of sign-in providers are not shown
-then. Without the call, everything stays on the page's own origin with the cookie. The server must allow both, see the
+(`null`: forget it). Store it in the device's keystore, not in `localStorage`. Without the call, everything stays on the page's own origin with the cookie. The server must allow both, see the
 [Android app](../docs/wiki/Android-App.md) page of the wiki.
+
+With `tokens`, the buttons of sign-in providers are shown only if the app says how to sign in outside of its page:
+
+```ts
+configureApi({ server, tokens, browser: { returnUrl: 'org.example.app://signin', open: openAndWait } });
+```
+
+`open` gets a URL, opens it in the system's browser and answers with the address the app was opened with afterwards,
+which is `returnUrl` with a query. The server must have `returnUrl` among its `AppReturnUrls`. The sample's
+[app.ts](../Samples/NotFramework.Sample.Web/ClientApp/src/app.ts) does this with Capacitor.
 
 ## Controls
 

@@ -1,9 +1,13 @@
+using System.Collections.Concurrent;
 using System.Linq.Dynamic.Core;
 using System.Net.Http.Headers;
 using System.Security.Claims;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.OAuth;
+using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.DependencyInjection;
 using Not.Core.Model;
 using Not.Core.Persistence;
@@ -124,6 +128,36 @@ public static partial class NotSecurityExtensions
             foreach (var team in (await Get("https://api.github.com/user/teams?per_page=100")).EnumerateArray())
                 identity.AddClaim(new Claim(provider.GroupsClaim, $"{Text(team.GetProperty("organization"), "login")}/{Text(team, "slug")}"));
         };
+    }
+}
+
+/// <summary>
+/// The codes with which a provider's sign-in goes back to an app, which redeems them for tokens: each works once, for a
+/// minute, and only with the secret whose challenge (base64url of its SHA-256) the app started with.
+/// </summary>
+// shortcut: in the memory of this server, use a shared store when several servers answer without sticky sessions.
+internal sealed class SignInCodes(TimeProvider time)
+{
+    private readonly ConcurrentDictionary<string, (int User, string Challenge, DateTimeOffset Expires)> _codes = new();
+
+    public string Create(int user, string challenge)
+    {
+        var now = time.GetUtcNow();
+        foreach (var (old, entry) in _codes)
+            if (now >= entry.Expires)
+                _codes.TryRemove(old, out _);
+        var code = WebEncoders.Base64UrlEncode(RandomNumberGenerator.GetBytes(32));
+        _codes[code] = (user, challenge, now.AddMinutes(1));
+        return code;
+    }
+
+    /// <summary>The user the code is for, null if it does not work; a wrong secret uses it up, too.</summary>
+    public int? Redeem(string? code, string? secret)
+    {
+        if (code == null || secret == null || !_codes.TryRemove(code, out var entry) || time.GetUtcNow() >= entry.Expires)
+            return null;
+        var challenge = WebEncoders.Base64UrlEncode(SHA256.HashData(Encoding.UTF8.GetBytes(secret)));
+        return CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(challenge), Encoding.UTF8.GetBytes(entry.Challenge)) ? entry.User : null;
     }
 }
 

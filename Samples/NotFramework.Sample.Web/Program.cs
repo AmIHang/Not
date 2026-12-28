@@ -33,9 +33,11 @@ builder.Services.AddNotSecurity(o =>
 {
     builder.Configuration.GetSection("Not:Security").Bind(o);
     o.PasswordLogin = true;
-    // For the Android app (ClientApp/android): it signs in with a token, and its pages come from https://localhost.
+    // For the Android app (ClientApp/android): it signs in with a token, its pages come from https://localhost, and a
+    // provider's sign-in in the system browser goes back to it with its own scheme.
     o.TokenLogin = true;
     o.CorsOrigins.Add("https://localhost");
+    o.AppReturnUrls.Add("org.notframework.sample://signin");
     o.Users.Add(new NotSecurityUser("admin", "admin", SecurityKnown.SystemAdministrator));
     o.Users.Add(new NotSecurityUser("anna", "anna", SampleKnown.Dispatcher.ShortName!));
 });

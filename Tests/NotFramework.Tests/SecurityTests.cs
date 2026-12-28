@@ -1,5 +1,7 @@
 using System.Net;
 using System.Security.Claims;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Encodings.Web;
 using System.Net.Http.Json;
 using System.Text.Json.Nodes;
@@ -7,6 +9,7 @@ using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.TestHost;
+using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -24,6 +27,8 @@ namespace Not.Core.Tests;
 /// <summary>Signing in, known objects, and what roles in tenants permit, over the sample model.</summary>
 public sealed class SecurityTests : IAsyncLifetime
 {
+    private const string AppUrl = "org.notframework.sample://signin";
+
     private readonly SqliteMemoryDatabase _db = new();
     private readonly Clock _clock = new();
     private WebApplication _app = null!;
@@ -39,6 +44,7 @@ public sealed class SecurityTests : IAsyncLifetime
             o.PasswordLogin = true;
             o.TokenLogin = true;
             o.CorsOrigins.Add("https://localhost");
+            o.AppReturnUrls.Add(AppUrl);
             o.Users.Add(new NotSecurityUser("admin", "secret", SecurityKnown.SystemAdministrator));
             o.Users.Add(new NotSecurityUser("anna", "anna"));
             o.Users.Add(new NotSecurityUser("otto", "otto", SampleKnown.Dispatcher.ShortName!));   // a role registered later
@@ -412,6 +418,7 @@ public sealed class SecurityTests : IAsyncLifetime
         client.DefaultRequestHeaders.Add("Origin", "https://localhost");
 
         Assert.Equal(HttpStatusCode.NotFound, (await client.PostAsJsonAsync("/ui/auth/token", new { username = "anna", password = "anna" })).StatusCode);
+        Assert.Equal(HttpStatusCode.MethodNotAllowed, (await Redeem(client, "code", "secret")).StatusCode);   // only GET auth/external/<provider>
         Assert.False((await client.GetAsync("/ui/auth/me")).Headers.Contains("Access-Control-Allow-Origin"));
     }
 
@@ -487,6 +494,82 @@ public sealed class SecurityTests : IAsyncLifetime
         Assert.Equal("/", (await SignInWith("closed", "sub=8", "//elsewhere.example")).Back!.OriginalString);
         Assert.Equal("/?signInFailed", (await SignInWith("test", "sub=9")).Back!.OriginalString);   // inactive
         Assert.Equal(HttpStatusCode.NotFound, (await Client().GetAsync("/ui/auth/external/nobody")).StatusCode);
+    }
+
+    private static string Challenge(string secret) => WebEncoders.Base64UrlEncode(SHA256.HashData(Encoding.UTF8.GetBytes(secret)));
+
+    /// <summary>Signs in with a provider as an app does, in a browser of its own, and returns the code it goes back with.</summary>
+    private async Task<string> AppSignIn(string secret, string who = "sub=42&preferred_username=eve")
+    {
+        var (browser, back) = await SignInWith("test", $"{who}&challenge={Challenge(secret)}", AppUrl);
+        Assert.StartsWith(AppUrl + "?code=", back!.OriginalString);
+        Assert.Null((await Get(browser, "/ui/auth/me"))["user"]);   // no cookie: the browser is not signed in
+        return back.OriginalString[(AppUrl + "?code=").Length..];
+    }
+
+    private static Task<HttpResponseMessage> Redeem(HttpClient client, string? code, string? secret)
+        => client.PostAsJsonAsync("/ui/auth/external/token", new { code, secret });
+
+    [Fact]
+    public async Task AnApp_SignsInWithAProvider_WithACodeAndItsSecret()
+    {
+        var client = _app.GetTestClient();
+
+        var refresh = await UseTokens(client, await Redeem(client, await AppSignIn("secret"), "secret"));
+
+        Assert.Equal("eve", (string?)(await Get(client, "/ui/auth/me"))["user"]!["username"]);
+        await UseTokens(client, await Refresh(client, refresh));   // as with a password
+        await Get(client, "/ui/list/Contact");
+    }
+
+    [Fact]
+    public async Task ACode_WorksOnce_WithItsSecret_ForAMinute()
+    {
+        var client = _app.GetTestClient();
+        async Task Refused(string? code, string? secret) => Assert.Equal(HttpStatusCode.Unauthorized, (await Redeem(client, code, secret)).StatusCode);
+
+        var used = await AppSignIn("secret");
+        Assert.Equal(HttpStatusCode.OK, (await Redeem(client, used, "secret")).StatusCode);
+        await Refused(used, "secret");
+
+        var guessed = await AppSignIn("secret");
+        await Refused(guessed, "another");
+        await Refused(guessed, "secret");   // a wrong secret uses it up
+
+        var late = await AppSignIn("secret");
+        _clock.Now += TimeSpan.FromSeconds(61);
+        await Refused(late, "secret");
+
+        await Refused("nonsense", "secret");
+        await Refused(null, null);
+    }
+
+    [Fact]
+    public async Task ACode_DoesNotWork_ForAUserDeactivatedSince()
+    {
+        var code = await AppSignIn("secret");
+        using (var session = _app.Services.GetRequiredService<ISessionFactory>().Create())
+        {
+            session.Query<User>().Single(u => u.Username == "eve").IsActive = false;
+            session.Commit();
+        }
+
+        Assert.Equal(HttpStatusCode.Unauthorized, (await Redeem(_app.GetTestClient(), code, "secret")).StatusCode);
+        // Signing in again fails at the provider's sign-in already; the app hears about it.
+        Assert.Equal(AppUrl + "?signInFailed", (await SignInWith("test", $"sub=42&challenge={Challenge("secret")}", AppUrl)).Back!.OriginalString);
+    }
+
+    [Theory]
+    [InlineData("org.elsewhere.app://signin")]
+    [InlineData(AppUrl + "/more")]
+    [InlineData("/")]
+    [InlineData(null)]
+    public async Task ACode_GoesOnlyToConfiguredAddresses(string? returnUrl)
+    {
+        var query = $"challenge={Challenge("secret")}" + (returnUrl == null ? "" : $"&returnUrl={Uri.EscapeDataString(returnUrl)}");
+
+        Assert.Equal(HttpStatusCode.BadRequest, (await Client().GetAsync($"/ui/auth/external/test?sub=42&{query}")).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await Client().GetAsync($"/ui/auth/external/done?{query}")).StatusCode);
     }
 
     /// <summary>A sign-in provider for tests: signs in whom the query names (sub, preferred_username, name, groups).</summary>
