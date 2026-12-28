@@ -32,6 +32,8 @@ export const fullName = (ns: string, name: string) => (ns ? `${ns}.${name}` : na
 /** A sheet names what belongs to its package plainly, the rest in full. */
 export const keyOf = (pkg: string, box: { namespace: string; name: string; fullName: string }) => (box.namespace === pkg ? box.name : box.fullName);
 export const resolveKey = (pkg: string, key: string) => (key.includes('.') ? key : fullName(pkg, key));
+/** An association on a sheet: its id, after its layer's name if that is not the sheet's. */
+export const associationKey = (sheetLayer: string, layer: string, id: number) => (layer === sheetLayer ? `${id}` : `${layer}.${id}`);
 export const yamlType = (type: string) => type[0].toLowerCase() + type.slice(1);
 export const plural = (name: string) => (/[sxz]$/.test(name) ? `${name}es` : /[^aeiou]y$/.test(name) ? `${name.slice(0, -1)}ies` : `${name}s`);
 
@@ -171,6 +173,15 @@ export function renameBox(d: Drafts, all: Box[], layerNs: Record<string, string>
   declared.namespace = namespace;
 }
 
+/** Deletes associations, and where their ends are on sheets (a later one may get the id). */
+export function removeAssociations(d: Drafts, layer: string, gone: (a: AssociationDefinition) => boolean) {
+  for (const a of d[layer].associations.filter(gone))
+    for (const [sheetLayer, draft] of Object.entries(d))
+      for (const { sheets } of Object.values(draft.sheets.packages))
+        for (const sheet of sheets) delete sheet.associations[associationKey(sheetLayer, layer, a.id)];
+  d[layer].associations = d[layer].associations.filter(a => !gone(a));
+}
+
 /** Deletes a box: and what needs it (its associations, references to it; bases and interfaces naming it are cleared), and its places on sheets. */
 export function removeBox(d: Drafts, all: Box[], layerNs: Record<string, string>, box: Box) {
   const is = (value: string, ownerNs: string) => find(all, value, ownerNs, box.kind)?.id === box.id;
@@ -185,7 +196,7 @@ export function removeBox(d: Drafts, all: Box[], layerNs: Record<string, string>
     }
     if (box.kind === 'entity') {
       for (const i of draft.interfaces) i.references = i.references.filter(r => !is(r.class, i.namespace || layerNs[layer]));
-      draft.associations = draft.associations.filter(a => !is(a.source.class, layerNs[layer]) && !is(a.target.class, layerNs[layer]));
+      removeAssociations(d, layer, a => is(a.source.class, layerNs[layer]) || is(a.target.class, layerNs[layer]));
     }
     for (const [pkg, { sheets }] of Object.entries(draft.sheets.packages))
       for (const sheet of sheets)
