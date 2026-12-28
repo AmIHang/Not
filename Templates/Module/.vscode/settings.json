@@ -6,7 +6,8 @@
     "__Not__/Schemas/ui.schema.json": ["*.ui.yaml"],
     "__Not__/Schemas/workflows.schema.json": ["*.workflows.yaml"],
     "__Not__/Schemas/rules.schema.json": ["*.rules.yaml"],
-    "__Not__/Schemas/events.schema.json": ["*.events.yaml"]
+    "__Not__/Schemas/events.schema.json": ["*.events.yaml"],
+    "__Not__/Schemas/knowns.schema.json": ["*.knowns.yaml"]
   },
   "files.associations": { "*.notproject": "yaml" }
 }

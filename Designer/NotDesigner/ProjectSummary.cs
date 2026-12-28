@@ -30,7 +30,7 @@ public sealed record ProjectSummary(string Name, string Kind, string? Version, s
                     used.Source == ReferenceSource.Git ? used.Reference.Branch : null, used.By == project.Definition.Name ? null : used.By,
                     used.Definition.Identity, ModuleRemoval.IsRemovable(project.Definition, used))],
             [.. project.Layers.Select(l => new LayerSummary(l.Name, l.Definitions.Select(d => d.Namespace).FirstOrDefault(n => n != "") ?? "", l.Own, l.Editable,
-                [.. l.Files.Model.Concat(l.Files.Ui).Concat(l.Files.Workflows).Concat(l.Files.Rules).Concat(l.Files.Events).Concat(l.Files.Settings).Select(Relative)],
+                [.. l.Files.Model.Concat(l.Files.Ui).Concat(l.Files.Workflows).Concat(l.Files.Rules).Concat(l.Files.Events).Concat(l.Files.Knowns).Concat(l.Files.Settings).Select(Relative)],
                 [.. l.Definitions.SelectMany(d => d.DependsOn).Distinct()],
                 [.. model.Classes.Where(c => c.Layer == l.Name).Select(c => new ClassSummary(c.Name, c.FullName, c.Base, c.Properties.Count, c.Interfaces))],
                 [.. model.Classes.SelectMany(c => c.Properties.Where(p => p.Layer == l.Name && p.Interface == null && c.Layer != l.Name).Select(_ => c.FullName)).Distinct()]))],

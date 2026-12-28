@@ -16,7 +16,7 @@ namespace Not.Designer;
 /// <param name="Version">Of the files a save changes.</param>
 /// <param name="File">The layer's UI file the designer edits (relative to the project), null until there is one.</param>
 /// <param name="App">Where the project's app runs while developing (its launch settings), if it has one.</param>
-/// <param name="Kind">Which of the layer's files: ui, workflows, rules or events.</param>
+/// <param name="Kind">Which of the layer's files: ui, workflows, rules, events or knowns.</param>
 /// <param name="Accent">The application's accent colour (of the kind ui only).</param>
 /// <param name="Layers">The layers whose files can be edited, the lowest first: the project's own and those of project references.</param>
 public sealed record UiView(string Version, string Layer, string? File, IReadOnlyList<string> Languages, IReadOnlyList<UiEntityView> Entities, string? App,
@@ -35,10 +35,10 @@ public sealed record AccentChange(JsonNode? Value);
 /// An entity: <see cref="Below"/> the UI without the edited file, <see cref="Own"/> what the file sets for it (null: nothing),
 /// <see cref="Origins"/> per unit (style, texts, features/Name, lists/complete, ...) the highest layer below whose UI file sets it;
 /// <see cref="ViewModel"/>: it is one, without lists, lookups, menus, workflows and events; <see cref="Constructors"/>: its
-/// constructors with parameters, as the model files declare them.
+/// constructors with parameters, as the model files declare them; <see cref="CanBeKnown"/>: its objects can be known objects.
 /// </summary>
 public sealed record UiEntityView(string FullName, string? Layer, IReadOnlyList<UiMember> Members, JsonObject Below, JsonObject? Own,
-    IReadOnlyDictionary<string, string> Origins, bool ViewModel, IReadOnlyList<IReadOnlyList<ParameterDefinition>> Constructors);
+    IReadOnlyDictionary<string, string> Origins, bool ViewModel, IReadOnlyList<IReadOnlyList<ParameterDefinition>> Constructors, bool CanBeKnown);
 
 /// <summary>A property, reference, collection or custom feature of an entity; type: of a property, or the class referred to.</summary>
 public sealed record UiMember(string Name, string Kind, string? Type);
@@ -51,7 +51,7 @@ public sealed record UiChange(string Path, string Version, string Layer, Diction
     AccentChange? Accent = null);
 
 /// <summary>
-/// A kind of a layer's files the designer edits per entity: the UI, or its workflows, rules or events (each in files
+/// A kind of a layer's files the designer edits per entity: the UI, or its workflows, rules, events or known objects (each in files
 /// of their own, laid out like UI files). <see cref="Section"/>: the one section of an entity such files hold (null: the UI's).
 /// </summary>
 internal sealed record FileKind(string Key, string Extension, Func<NotProjectLayer, List<string>> Files, Func<string, UiDefinition> Parse,
@@ -61,15 +61,16 @@ public static partial class UiDesign
 {
     private static readonly FileKind[] Kinds =
     [
-        new("ui", ".ui.yaml", f => f.Ui, LayerLoader.ParseUi, null, ["workflows", "rules", "events", "sheets", "code"]),
-        new("workflows", ".workflows.yaml", f => f.Workflows, LayerLoader.ParseWorkflows, "workflows", ["rules", "events", "sheets", "code"]),
-        new("rules", ".rules.yaml", f => f.Rules, LayerLoader.ParseRules, "rules", ["events", "sheets", "code"]),
-        new("events", ".events.yaml", f => f.Events, LayerLoader.ParseEvents, "events", ["sheets", "code"]),
+        new("ui", ".ui.yaml", f => f.Ui, LayerLoader.ParseUi, null, ["workflows", "rules", "events", "knowns", "sheets", "code"]),
+        new("workflows", ".workflows.yaml", f => f.Workflows, LayerLoader.ParseWorkflows, "workflows", ["rules", "events", "knowns", "sheets", "code"]),
+        new("rules", ".rules.yaml", f => f.Rules, LayerLoader.ParseRules, "rules", ["events", "knowns", "sheets", "code"]),
+        new("events", ".events.yaml", f => f.Events, LayerLoader.ParseEvents, "events", ["knowns", "sheets", "code"]),
+        new("knowns", ".knowns.yaml", f => f.Knowns, text => LayerLoader.ParseKnowns(text), "knowns", ["sheets", "code"]),
     ];
 
     private static FileKind KindOf(string? key) => Kinds.FirstOrDefault(k => k.Key == (key ?? "ui")) ?? throw new ArgumentException($"There are no '{key}' files.");
 
-    /// <summary>The identity of a list's entries: workflows, rules and events by name, as the merger matches them.</summary>
+    /// <summary>The identity of a list's entries: workflows, rules, events and known objects by name, as the merger matches them.</summary>
     private static string? Identity(string list, JsonObject item) => UiIdentity.Of(list, item);
 
     private static readonly ISerializer Serializer = new SerializerBuilder().WithNamingConvention(CamelCaseNamingConvention.Instance)
@@ -95,7 +96,7 @@ public static partial class UiDesign
     /// <summary>The files of a kind of every layer, in their order.</summary>
     private static IEnumerable<string> FilesOf(ResolvedProject project, FileKind kind) => project.Layers.SelectMany(l => kind.Files(l.Files));
 
-    /// <summary>The merged UI with the edited file as given: the UI files, then the workflow, rule and event files.</summary>
+    /// <summary>The merged UI with the edited file as given: the UI files, then the workflow, rule, event and known object files.</summary>
     private static UiDefinition Merge(ResolvedProject project, string edited, string text)
         => ModelMerger.Merge(project.Layers.SelectMany(l => l.Definitions), project.Top,
             Kinds.SelectMany(k => FilesOf(project, k).Select(f => k.Parse(f == edited ? text : File.ReadAllText(f))))).Ui;
@@ -124,7 +125,7 @@ public static partial class UiDesign
             var json = Json(e, kind);
             return new UiEntityView(e.FullName, DeclaredIn(e.FullName), Members(model, e, classes), json, own.GetValueOrDefault(e.FullName),
                 origins.GetValueOrDefault(e.FullName) ?? [], viewModels.ContainsKey(e.FullName),
-                [.. viewModels.GetValueOrDefault(e.FullName)?.Definition.Constructors.Select(c => c.Parameters).Where(p => p.Count > 0) ?? []]);
+                [.. viewModels.GetValueOrDefault(e.FullName)?.Definition.Constructors.Select(c => c.Parameters).Where(p => p.Count > 0) ?? []], KnownMerger.CanBeKnown(e.FullName, classes));
         }).ToList();
         var used = new SortedSet<string>(StringComparer.Ordinal);
         foreach (var e in entities)
@@ -210,6 +211,9 @@ public static partial class UiDesign
     {
         if (kind.Section is { } list)
         {
+            // Nobody overrides a known object: one of the same key is the same object, which the lower layer creates.
+            if (list == "knowns")
+                yield break;
             if (entity[list] is JsonArray entries)
                 foreach (var entry in entries.OfType<JsonObject>())
                     if (Identity(list, entry) is { } id)
@@ -254,8 +258,8 @@ public static partial class UiDesign
     }
 
     /// <summary>
-    /// An entity's merged UI as a file of the kind would write it: for the UI without its workflows, rules and events,
-    /// columns with their styles; for a workflow, rule or event file only that section, the texts too (rules name them).
+    /// An entity's merged UI as a file of the kind would write it: for the UI without its workflows, rules, events and known objects,
+    /// columns with their styles; for one of their files only that section, the texts too (rules name them).
     /// </summary>
     private static JsonObject Json(UiEntityDefinition entity, FileKind kind)
     {
@@ -412,6 +416,7 @@ public static partial class UiDesign
         "workflows" => $"# The workflows of the {layer} layer: steps the server runs when a command starts them.\n",
         "rules" => $"# The rules of the {layer} layer: what objects of its entities must keep.\n",
         "events" => $"# The events of the {layer} layer: steps the server runs when objects are created, saved or deleted.\n",
+        "knowns" => $"# The known objects of the {layer} layer: the server creates those that are missing when it starts.\n",
         _ => $"# The UI of the {layer} layer: how its entities are shown.\n",
     };
 

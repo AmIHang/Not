@@ -96,6 +96,13 @@
             "type": "string"
           }
         },
+        "knowns": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Known objects: the server creates those that are missing when it starts."
+        },
         "settings": {
           "type": "array",
           "items": {

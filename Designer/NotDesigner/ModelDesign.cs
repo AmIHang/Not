@@ -110,7 +110,7 @@ public static class ModelDesign
 
     /// <summary>
     /// Saves what layers declare and their sheets: gives the model as it is then and the files written. A renamed class gets
-    /// its new name in the editable layers' UI, workflow, rule and event files too.
+    /// its new name in the editable layers' UI, workflow, rule, event and known object files too.
     /// </summary>
     public static (ModelView Model, IReadOnlyList<string> Written) Save(ModelChange change, IProjectStore store)
     {
@@ -129,7 +129,7 @@ public static class ModelDesign
                 files[file] = text;
         var renames = before.RenamedIn(after);
         if (renames.Count > 0)
-            foreach (var file in project.Layers.Where(l => l.Editable).SelectMany(l => l.Files.Ui.Concat(l.Files.Workflows).Concat(l.Files.Rules).Concat(l.Files.Events)))
+            foreach (var file in project.Layers.Where(l => l.Editable).SelectMany(l => l.Files.Ui.Concat(l.Files.Workflows).Concat(l.Files.Rules).Concat(l.Files.Events).Concat(l.Files.Knowns)))
             {
                 var text = File.ReadAllText(file);
                 if (EntityNames.Rename(text, renames, before.All, after.All) is var renamed && renamed != text)
@@ -143,7 +143,8 @@ public static class ModelDesign
             var definitions = of.Layers.SelectMany(l => l.Files.Model.Any(files.ContainsKey) ? l.Files.Model.Select(f => LayerLoader.Parse(Text(f))) : l.Definitions).ToList();
             var model = ModelMerger.Merge(definitions, of.Top,
                 of.UiFiles.Select(f => LayerLoader.ParseUi(Text(f))).Concat(of.WorkflowFiles.Select(f => LayerLoader.ParseWorkflows(Text(f))))
-                    .Concat(of.RuleFiles.Select(f => LayerLoader.ParseRules(Text(f)))).Concat(of.EventFiles.Select(f => LayerLoader.ParseEvents(Text(f)))));
+                    .Concat(of.RuleFiles.Select(f => LayerLoader.ParseRules(Text(f)))).Concat(of.EventFiles.Select(f => LayerLoader.ParseEvents(Text(f))))
+                    .Concat(of.KnownFiles.Select(f => LayerLoader.ParseKnowns(Text(f)))));
             var types = model.Classes.Select(c => c.FullName).Concat(model.Interfaces.Select(i => i.FullName)).Concat(model.ViewModels.Select(v => v.FullName)).ToHashSet();
             foreach (var (package, sheets) in change.Layers.Where(c => of.Layers.Any(l => l.Name == c.Layer)).SelectMany(l => l.Sheets.Packages))
                 foreach (var sheet in sheets.Sheets)
@@ -156,7 +157,7 @@ public static class ModelDesign
         }
         Check(project);
         CheckAlone(project.Layers.Where(l => change.Layers.Any(c => c.Layer == l.Name)
-            || l.Files.Ui.Concat(l.Files.Workflows).Concat(l.Files.Rules).Concat(l.Files.Events).Any(files.ContainsKey)), Check);
+            || l.Files.Ui.Concat(l.Files.Workflows).Concat(l.Files.Rules).Concat(l.Files.Events).Concat(l.Files.Knowns).Any(files.ContainsKey)), Check);
 
         foreach (var (layerChange, layer) in layers)
             Sheets(layer, layerChange.Sheets, files);

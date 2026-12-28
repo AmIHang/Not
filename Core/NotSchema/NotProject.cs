@@ -82,6 +82,8 @@ public class NotProjectLayer
     public List<string> Workflows { get; set; } = [];
     public List<string> Rules { get; set; } = [];
     public List<string> Events { get; set; } = [];
+    /// <summary>Known objects: the server creates those that are missing when it starts.</summary>
+    public List<string> Knowns { get; set; } = [];
     /// <summary>Settings of module services (see LayerSettings): over those of lower layers, under the configuration's.</summary>
     public List<string> Settings { get; set; } = [];
     /// <summary>Where the designer draws the layer's classes (sheets of its packages); the build does not read them.</summary>
@@ -156,14 +158,16 @@ public sealed class ResolvedProject(string path, NotProjectDefinition definition
     public IEnumerable<string> WorkflowFiles => Layers.SelectMany(l => l.Files.Workflows);
     public IEnumerable<string> RuleFiles => Layers.SelectMany(l => l.Files.Rules);
     public IEnumerable<string> EventFiles => Layers.SelectMany(l => l.Files.Events);
+    public IEnumerable<string> KnownFiles => Layers.SelectMany(l => l.Files.Knowns);
     public IEnumerable<string> SettingsFiles => Layers.SelectMany(l => l.Files.Settings);
     /// <summary>The C# files of the layers of other projects; the project's own are compiled by its own model project.</summary>
     public IEnumerable<string> ReferencedCodeFiles => Layers.Where(l => !l.Own).SelectMany(l => l.Files.Code);
 
-    /// <summary>The merged model with its UI: every layer, then UI, workflow, rule and event files in layer order.</summary>
+    /// <summary>The merged model with its UI: every layer, then UI, workflow, rule, event and known object files in layer order.</summary>
     public MergedModel Merge() => ModelMerger.Merge(Layers.SelectMany(l => l.Definitions), Top,
         UiFiles.Select(LayerLoader.LoadUi).Concat(WorkflowFiles.Select(LayerLoader.LoadWorkflows))
-            .Concat(RuleFiles.Select(LayerLoader.LoadRules)).Concat(EventFiles.Select(LayerLoader.LoadEvents)));
+            .Concat(RuleFiles.Select(LayerLoader.LoadRules)).Concat(EventFiles.Select(LayerLoader.LoadEvents))
+            .Concat(Layers.SelectMany(l => l.Files.Knowns.Select(f => LayerLoader.LoadKnowns(f, l.Name)))));
 }
 
 public static partial class NotProjectLoader
@@ -362,7 +366,7 @@ public static partial class NotProjectLoader
         List<string> Full(List<string> files) => [.. files.Select(f => System.IO.Path.GetFullPath(System.IO.Path.Combine(folder, f)))];
         var files = new NotProjectLayer
         {
-            Model = Full(layer.Model), Ui = Full(layer.Ui), Workflows = Full(layer.Workflows), Rules = Full(layer.Rules), Events = Full(layer.Events), Settings = Full(layer.Settings), Sheets = Full(layer.Sheets),
+            Model = Full(layer.Model), Ui = Full(layer.Ui), Workflows = Full(layer.Workflows), Rules = Full(layer.Rules), Events = Full(layer.Events), Knowns = Full(layer.Knowns), Settings = Full(layer.Settings), Sheets = Full(layer.Sheets),
             Code = Code(folder, layer.Code),
         };
         Require(files.Model.Count > 0, $"Project '{project}': a layer has no model file.");

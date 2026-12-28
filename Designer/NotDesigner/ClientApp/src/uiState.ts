@@ -73,7 +73,7 @@ export const CONTROLS = ['text', 'multiline', 'number', 'checkbox', 'date', 'col
 /** The sections whose items are each a unit of an override; an entity's style and texts are units of their own. */
 const NAMED = ['features', 'lists', 'forms', 'lookups', 'menus', 'customFeatures'];
 /** The sections that are lists of entries (in files of their own): an entry is a unit, found by its identity. */
-export const LISTS = ['workflows', 'rules', 'events'];
+export const LISTS = ['workflows', 'rules', 'events', 'knowns'];
 
 const text = (v: Yaml | undefined) => (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean' ? String(v) : undefined);
 
@@ -87,11 +87,12 @@ function ruleName(r: YamlObject): string | undefined {
   return undefined;
 }
 
-/** What makes an entry of a list the same one, as the merger matches them: a workflow by type and name, a rule or event by name. */
+/** What makes an entry of a list the same one, as the merger matches them: a workflow by type and name, a rule, event or known object by name. */
 export function identityOf(section: string, entry: YamlObject): string | undefined {
   if (section === 'workflows') return text(entry.name) ? `${text(entry.type) ?? 'Custom'}:${text(entry.name)}` : undefined;
   if (section === 'rules') return text(entry.name) ?? ruleName(entry);
   if (section === 'events') return text(entry.name) ?? (text(entry.cascadeDelete) ? `cascadeDelete:${text(entry.cascadeDelete)}` : undefined);
+  if (section === 'knowns') return text(entry.name);
   return undefined;
 }
 

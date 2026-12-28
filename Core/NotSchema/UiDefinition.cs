@@ -141,6 +141,8 @@ public class UiEntityDefinition
     public List<UiRule> Rules { get; set; } = [];
     /// <summary>Events of the entity, declared in event files; they hold for derived entities too, which may replace or switch them off by name.</summary>
     public List<UiEvent> Events { get; set; } = [];
+    /// <summary>Known objects of the class, declared in known object files; derived classes do not have them, and no layer replaces a lower one's.</summary>
+    public List<UiKnown> Knowns { get; set; } = [];
 
     [YamlIgnore, JsonIgnore] public string FullName => Package == "" ? Name : $"{Package}.{Name}";
 }
@@ -612,4 +614,33 @@ public class UiEvent
 
     /// <summary>Whether the event says what to do; one that does not only switches the event of its name on or off.</summary>
     [YamlIgnore, JsonIgnore] public bool Acts => Steps.Count > 0 || CascadeDelete != null;
+}
+
+// ── Known objects ─────────────────────────────────────────────────────────────
+
+/// <summary>
+/// An object the application relies on, e.g. a permission or a role: found by its key and created when the server starts
+/// if it is missing; what users change later stays. Its class implements Not.Core.Model.IKnown. The generator makes a
+/// field of the layer's class of it, <c>ShopLayer.Dispatcher.Get(session)</c>, unless its name is "#".
+/// </summary>
+public class UiKnown
+{
+    /// <summary>The name of one that code never asks for: it is created, but gets no field. Any number may have it.</summary>
+    public const string Unnamed = "#";
+
+    /// <summary>
+    /// The name code has for it, e.g. Dispatcher: unique in the layer. "#" (in quotes: a # alone starts a comment) for
+    /// one that code never asks for, e.g. a role's permission: it is created all the same.
+    /// </summary>
+    public string Name { get; set; } = "";
+    /// <summary>
+    /// The values it is found by, by property or reference, mostly <c>{ ShortName: Shop.Dispatcher }</c>. A reference
+    /// names another known object by its ShortName, also one declared in code.
+    /// </summary>
+    public Dictionary<string, object?> Key { get; set; } = [];
+    /// <summary>What a new object gets besides, by property or reference; a localized text by culture, "" being the fallback.</summary>
+    public Dictionary<string, object?> Values { get; set; } = [];
+
+    /// <summary>The layer whose file declares it; set when a project's files are read.</summary>
+    [YamlIgnore, JsonIgnore] public string Layer { get; set; } = "";
 }

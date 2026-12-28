@@ -1,0 +1,20 @@
+# The known objects of the Product layer: the server creates those that are missing when it starts. Code has each as a
+# field of the layer's class, e.g. ProductLayer.Dispatcher.Get(session), but those named "#".
+packages:
+  Not.Modules.Security:
+    entities:
+      Permission:
+        knowns:
+          # A permission the UI asks for.
+          - { name: ManageStations, key: { ShortName: Sample.Stations.Manage }, values: { Name: Manage stations } }
+      Role:
+        knowns:
+          - { name: Dispatcher, key: { ShortName: Sample.Dispatcher }, values: { Name: Dispatcher } }
+      RolePermission:
+        knowns:
+          # Found by its role and permission, each named by its ShortName. Code never asks for it, so it has no name.
+          - { name: "#", key: { Role: Sample.Dispatcher, Permission: Sample.Stations.Manage } }
+      Tenant:
+        knowns:
+          - { name: South, key: { ShortName: S }, values: { Name: Süd } }
+          - { name: West, key: { ShortName: W }, values: { Name: West } }

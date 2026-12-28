@@ -11,6 +11,7 @@ import { ui as uiApi, type UiEntity, type UiKind, type UiMember, type UiView, ty
 import { RulesEditor } from './RulesEditor';
 import { WorkflowsEditor } from './WorkflowsEditor';
 import { EventsEditor } from './EventsEditor';
+import { KnownsEditor } from './KnownsEditor';
 import { OutdatedNotice, useFollowedView, useLeave, useOutdated, useUnsaved } from './files';
 import {
   ACCENTS, column, columnOf, CONTROLS, diffLines, unitValue, effective, get, isObject, overridesOf, resultOf, set, textOf, toYaml,
@@ -22,7 +23,7 @@ type Drafts = Record<string, YamlObject | null>;
 const ownOf = (view: UiView): Drafts => Object.fromEntries(view.entities.map(e => [e.fullName, e.own ? structuredClone(e.own) : null]));
 
 /**
- * The entities of one of a layer's files (the UI, or its workflows, rules or events): a tree on the right, the
+ * The entities of one of a layer's files (the UI, or its workflows, rules, events or known objects): a tree on the right, the
  * chosen entity in the middle. chosen and setChosen from outside keep one entity chosen
  * across several of them, layer and setLayer the layer (null: the project's top one).
  */
@@ -113,7 +114,7 @@ function Editor({ path, view, latest, onSaved, setLayer, chosen, setChosen }: {
               ? <EntityEditor key={entity.fullName} entity={entity} own={current[entity.fullName]} languages={view.languages}
                   entities={view.entities} onChange={step => change(entity.fullName, step)} onDiff={setDiff} />
               : <LogicEntity key={entity.fullName} kind={view.kind} entity={entity} own={current[entity.fullName]} languages={view.languages}
-                  path={path} entities={view.entities} saved={!changed.includes(entity.fullName)}
+                  path={path} entities={view.entities.map(e => ({ ...e, own: current[e.fullName] }))} saved={!changed.includes(entity.fullName)}
                   onChange={step => change(entity.fullName, step)} onDiff={setDiff} />
             : <Text c="dimmed" size="sm" p="md">Choose an entity on the right.</Text>}
         </ScrollArea>
@@ -128,6 +129,9 @@ function Editor({ path, view, latest, onSaved, setLayer, chosen, setChosen }: {
 }
 
 // ── The tree ──────────────────────────────────────────────────────────────────
+
+/** View models have no workflows and events; only classes with the interface IKnown have known objects. */
+const hasKind = (e: UiEntity, kind: UiKind) => (kind === 'knowns' ? e.canBeKnown : !e.viewModel || kind === 'ui' || kind === 'rules');
 
 interface NsNode { name: string; ns: string; entities: UiEntity[]; children: NsNode[] }
 
@@ -163,8 +167,7 @@ function EntityTree({ view, own, chosen, onChoose }: { view: UiView; own: Drafts
   );
 
   // No layers here: every entity's UI is set in this layer's file, for one of a lower layer as an override.
-  // View models have no workflows and events.
-  const nodes = tree(view.entities.filter(e => !e.viewModel || view.kind === 'ui' || view.kind === 'rules'));
+  const nodes = tree(view.entities.filter(e => hasKind(e, view.kind)));
   return (
     <div className="er-tree">
       <TextInput size="xs" m="xs" placeholder="Filter: namespace, entity…" value={filter} onChange={e => setFilter(e.currentTarget.value)}
@@ -547,19 +550,22 @@ function Lookups({ entity, ...props }: Omit<FieldProps, 'path'> & { entity: UiEn
   );
 }
 
-// ── Workflows, rules and events ───────────────────────────────────────────────
+// ── Workflows, rules, events and known objects ────────────────────────────────
 
 function LogicEntity({ kind, entity, own, languages, path, entities, saved, onChange, onDiff }: {
   kind: UiKind; entity: UiEntity; own: YamlObject | null; languages: string[]; path: string; entities: UiEntity[]; saved: boolean;
   onChange: (step: (own: YamlObject) => void) => void; onDiff: (unit: string) => void;
 }) {
   const origin = (unit: string) => <UnitOrigin unit={unit} entity={entity} own={own} onDiff={onDiff} />;
-  if (entity.viewModel && kind !== 'rules')
-    return <Text c="dimmed" size="sm" p="md">{entity.fullName} is a view model and has no {kind}. Choose an entity on the right.</Text>;
+  if (!hasKind(entity, kind))
+    return <Text c="dimmed" size="sm" p="md">{kind === 'knowns'
+      ? `Only classes with the interface IKnown have known objects: give it to ${entity.fullName} in the Model tab, or choose an entity on the right.`
+      : `${entity.fullName} is a view model and has no ${kind}. Choose an entity on the right.`}</Text>;
   return (
     <Stack p="md" gap="sm">
       {kind === 'rules' && <RulesEditor entity={entity} own={own} languages={languages} origin={origin} onChange={onChange} />}
       {kind === 'events' && <EventsEditor entity={entity} entities={entities} own={own} languages={languages} origin={origin} onChange={onChange} />}
+      {kind === 'knowns' && <KnownsEditor entity={entity} entities={entities} own={own} languages={languages} onChange={onChange} />}
       {kind === 'workflows' && <WorkflowsEditor path={path} entity={entity} entities={entities} own={own} languages={languages} saved={saved} origin={origin} onChange={onChange} />}
     </Stack>
   );

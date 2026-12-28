@@ -67,7 +67,7 @@ public sealed class ModuleServiceTests : IAsyncLifetime
         public override Task StartAsync(ISession session, CancellationToken cancellationToken)
         {
             // The known objects are there already, and the session is the system's.
-            var tenant = SampleKnown.South.Get(session).Name;
+            var tenant = ProductLayer.South.Get(session).Name;
             journal.Entries.Add($"start {GetType().Name} {tenant} {ReferenceEquals(session.Auth, Authorization.System)}");
             return Task.CompletedTask;
         }
@@ -295,7 +295,7 @@ public sealed class ModuleServiceTests : IAsyncLifetime
         Assert.Equal("System administrator", session.Query<Role>().Single(r => r.ShortName == "Not.SystemAdministrator").Name);   // Security's
         Assert.Equal(["Manage users, roles and tenants", "Reload the UI files"],
             session.Query<Permission>().Where(p => p.ShortName!.StartsWith("Not.")).OrderBy(p => p.ShortName).Select(p => p.Name).ToList());
-        Assert.Equal("Dispatcher", SampleKnown.Dispatcher.Get(session).Name);                                                  // the sample's
+        Assert.Equal("Dispatcher", ProductLayer.Dispatcher.Get(session).Name);                                                  // the sample's
         Assert.Equal("Lower", SameKnown.Higher.Get(session).Name);
         Assert.Same(SameKnown.Lower.Get(session), SameKnown.Higher.Get(session));
     }

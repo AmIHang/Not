@@ -17,17 +17,17 @@ export function AddForm({ label, width = 260, children }: { label: string; width
   );
 }
 
-/** Asks for the new one's name: an identifier (any: whatever text) that is not taken. */
-export function AddNamed({ label, placeholder = 'Name', taken, any, onAdd }: {
-  label: string; placeholder?: string; taken: string[]; any?: boolean; onAdd: (name: string) => void;
+/** Asks for the new one's name: an identifier (any: whatever text) that is not taken, or wildcard, which is never taken. */
+export function AddNamed({ label, placeholder = 'Name', taken, any, wildcard, onAdd }: {
+  label: string; placeholder?: string; taken: string[]; any?: boolean; wildcard?: string; onAdd: (name: string) => void;
 }) {
-  return <AddForm label={label}>{close => <NameForm {...{ placeholder, taken, any }} onAdd={name => { onAdd(name); close(); }} />}</AddForm>;
+  return <AddForm label={label}>{close => <NameForm {...{ placeholder, taken, any, wildcard }} onAdd={name => { onAdd(name); close(); }} />}</AddForm>;
 }
 
-function NameForm({ placeholder, taken, any, onAdd }: { placeholder: string; taken: string[]; any?: boolean; onAdd: (name: string) => void }) {
+function NameForm({ placeholder, taken, any, wildcard, onAdd }: { placeholder: string; taken: string[]; any?: boolean; wildcard?: string; onAdd: (name: string) => void }) {
   const [text, setText] = useState('');
   const name = text.trim();
-  const error = !name ? null : !any && !identifier.test(name) ? 'Not a name' : taken.includes(name) ? 'Taken' : null;
+  const error = !name || name === wildcard ? null : !any && !identifier.test(name) ? 'Not a name' : taken.includes(name) ? 'Taken' : null;
   return (
     <form onSubmit={e => { e.preventDefault(); if (name && !error) onAdd(name); }}>
       <Group gap="xs" wrap="nowrap" align="flex-start">

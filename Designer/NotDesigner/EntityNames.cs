@@ -64,7 +64,7 @@ internal sealed class ClassNames
         => _classes.Join(after._classes, c => c.Id, c => c.Id, (old, now) => (Old: old.Full, New: now.Full)).Where(r => r.Old != r.New).ToDictionary(r => r.Old, r => r.New);
 }
 
-/// <summary>Entities named in UI, workflow, rule and event files: their sections, commands, menus, steps and references to texts.</summary>
+/// <summary>Entities named in UI, workflow, rule, event and known object files: their sections, commands, menus, steps and references to texts.</summary>
 internal static class EntityNames
 {
     public static string Plain(string full) => full[(full.LastIndexOf('.') + 1)..];

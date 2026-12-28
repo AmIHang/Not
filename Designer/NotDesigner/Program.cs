@@ -23,7 +23,7 @@ static int ShowHelp()
             Each run is a designer of its own: on port {DesignerHost.DefaultPort}, or on a free port when that one is taken.
             A designer shows several projects at once, one per browser tab.
         not validate [project]
-            Checks a project (default: the one in this folder) as its build does: the model, its UI, workflows, rules and events.
+            Checks a project (default: the one in this folder) as its build does: the model, its UI, workflows, rules, events and known objects.
         not mcp
             A server for AI agents (Model Context Protocol, over stdin and stdout): reading, checking and changing projects.
         not schemas [folder]

@@ -117,6 +117,7 @@ public static partial class ModelMerger
             .Any(b => associations.Any(x => x.Source.Class == b.FullName && x.Source.Property == a.Source.Property)));
 
         var classList = classes.Values.ToList();
+        var mergedUi = UiMerger.Merge(ui ?? [], classList, associations, viewModels.Values.ToList());
         return new MergedModel
         {
             Layers = order.Select(l => l.Name).ToList(),
@@ -126,7 +127,8 @@ public static partial class ModelMerger
             Classes = classList,
             ViewModels = viewModels.Values.ToList(),
             Associations = associations,
-            Ui = UiMerger.Merge(ui ?? [], classList, associations, viewModels.Values.ToList()),
+            Ui = mergedUi,
+            Knowns = KnownMerger.Merge(mergedUi, classes, associations),
         };
     }
 

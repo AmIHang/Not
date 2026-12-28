@@ -47,7 +47,7 @@ public sealed class SecurityTests : IAsyncLifetime
             o.AppReturnUrls.Add(AppUrl);
             o.Users.Add(new NotSecurityUser("admin", "secret", SecurityKnown.SystemAdministrator));
             o.Users.Add(new NotSecurityUser("anna", "anna"));
-            o.Users.Add(new NotSecurityUser("otto", "otto", SampleKnown.Dispatcher.ShortName!));   // a role registered later
+            o.Users.Add(new NotSecurityUser("otto", "otto", ProductLayer.Dispatcher.ShortName!));   // a role registered later
             o.Providers["test"] = new() { Type = "scheme", Title = "Test", CreateUsers = true };
             o.Providers["closed"] = new() { Type = "scheme", Title = "Closed" };
         });
@@ -65,9 +65,9 @@ public sealed class SecurityTests : IAsyncLifetime
         // Anna dispatches in the south only, and may look at the south and the west.
         using var session = _app.Services.GetRequiredService<ISessionFactory>().Create();
         var anna = session.Query<User>().Single(u => u.Username == "anna");
-        var (south, west) = (SampleKnown.South.Get(session), SampleKnown.West.Get(session));
+        var (south, west) = (ProductLayer.South.Get(session), ProductLayer.West.Get(session));
         var dispatcher = session.Broker.Create<UserRole>();
-        (dispatcher.User, dispatcher.Role) = (anna, SampleKnown.Dispatcher.Get(session));
+        (dispatcher.User, dispatcher.Role) = (anna, ProductLayer.Dispatcher.Get(session));
         session.Broker.Create<UserRoleTenant>().Set(t => (t.UserRole, t.Tenant) = (dispatcher, south));
         var viewer = session.Broker.Create<Role>();
         viewer.Name = "Viewer";
@@ -163,11 +163,11 @@ public sealed class SecurityTests : IAsyncLifetime
         using (var session = _app.Services.GetRequiredService<ISessionFactory>().Create())
         {
             Assert.Equal("System administrator", session.Query<Role>().Single(r => r.ShortName == SecurityKnown.SystemAdministrator).Name);
-            Assert.Equal("Dispatcher", SampleKnown.Dispatcher.Get(session).Name);
-            Assert.Same(SampleKnown.ManageStations.Get(session), SampleKnown.DispatcherManagesStations.Get(session).Permission);
+            Assert.Equal("Dispatcher", ProductLayer.Dispatcher.Get(session).Name);
+            Assert.Same(ProductLayer.ManageStations.Get(session), session.Query<RolePermission>().Single(rp => rp.Role!.ShortName == ProductLayer.Dispatcher.ShortName).Permission);   // a "#"
             var otto = session.Query<UserRole>().Single(ur => ur.User!.Username == "otto");
-            Assert.Same(SampleKnown.Dispatcher.Get(session), otto.Role);                             // as SampleKnown declares it
-            SampleKnown.Dispatcher.Get(session).Name = "Disponent";
+            Assert.Same(ProductLayer.Dispatcher.Get(session), otto.Role);                             // as ProductLayer declares it
+            ProductLayer.Dispatcher.Get(session).Name = "Disponent";
             session.Commit();
         }
 
@@ -175,9 +175,9 @@ public sealed class SecurityTests : IAsyncLifetime
 
         using (var session = _app.Services.GetRequiredService<ISessionFactory>().Create())
         {
-            Assert.Equal("Disponent", SampleKnown.Dispatcher.Get(session).Name);                          // renamed, not reset
-            Assert.Single(session.Query<Role>().Where(r => r.ShortName == SampleKnown.Dispatcher.ShortName));   // not created twice
-            Assert.Single(session.Query<RolePermission>().Where(rp => rp.Role!.ShortName == SampleKnown.Dispatcher.ShortName));   // found by role and permission
+            Assert.Equal("Disponent", ProductLayer.Dispatcher.Get(session).Name);                          // renamed, not reset
+            Assert.Single(session.Query<Role>().Where(r => r.ShortName == ProductLayer.Dispatcher.ShortName));   // not created twice
+            Assert.Single(session.Query<RolePermission>().Where(rp => rp.Role!.ShortName == ProductLayer.Dispatcher.ShortName));   // found by role and permission
             Assert.Single(session.Query<UserRole>().Where(ur => ur.User!.Username == "otto"));
             Assert.Single(session.Query<User>().Where(u => u.Username == "admin"));                // found by username
         }
@@ -238,7 +238,7 @@ public sealed class SecurityTests : IAsyncLifetime
     {
         using (var session = _app.Services.GetRequiredService<ISessionFactory>().Create())
         {
-            foreach (var (name, tenant) in new[] { ("Everywhere", (Tenant?)null), ("South", SampleKnown.South.Get(session)), ("West", SampleKnown.West.Get(session)) })
+            foreach (var (name, tenant) in new[] { ("Everywhere", (Tenant?)null), ("South", ProductLayer.South.Get(session)), ("West", ProductLayer.West.Get(session)) })
                 session.Broker.Create<Sample.Base.Contact>().Set(c => (c.Name, c.Tenant) = (name, tenant));
             session.Commit();
         }
@@ -519,7 +519,7 @@ public sealed class SecurityTests : IAsyncLifetime
     {
         using (var session = _app.Services.GetRequiredService<ISessionFactory>().Create())
         {
-            SampleKnown.Dispatcher.Get(session).ProviderGroups = "dispatchers\nclosed:viewers";
+            ProductLayer.Dispatcher.Get(session).ProviderGroups = "dispatchers\nclosed:viewers";
             session.Broker.Create<Role>().Set(r => (r.Name, r.ProviderGroups) = ("Closed viewer", "closed:viewers"));
             session.Commit();
         }

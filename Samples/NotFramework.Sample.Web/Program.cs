@@ -21,7 +21,7 @@ var ui = args.Contains("--ui-files")
     : UiSource.FromJson(ProductUi.Json);
 builder.Services.AddNotUi(ui);
 
-// Signing in with a password, for development: admin may do everything, anna dispatches (SampleKnown).
+// Signing in with a password, for development: admin may do everything, anna dispatches (ProductLayer).
 // Sign-in providers come from the configuration (secrets e.g. with dotnet user-secrets), each with the callback
 // /signin-<name> registered at the provider:
 //   "Not": { "Security": { "Providers": {
@@ -39,7 +39,7 @@ builder.Services.AddNotSecurity(o =>
     o.CorsOrigins.Add("https://localhost");
     o.AppReturnUrls.Add("org.notframework.sample://signin");
     o.Users.Add(new NotSecurityUser("admin", "admin", SecurityKnown.SystemAdministrator));
-    o.Users.Add(new NotSecurityUser("anna", "anna", SampleKnown.Dispatcher.ShortName!));
+    o.Users.Add(new NotSecurityUser("anna", "anna", ProductLayer.Dispatcher.ShortName!));
 });
 
 var app = builder.Build();
@@ -83,7 +83,7 @@ static void Seed(IServiceProvider services)
         contact.Birthday = new DateTime(1900 + i * 9, i % 12 + 1, i * 3 % 28 + 1);
         contact.Active = i % 3 != 0;
         contact.HomeStation = i % 4 == 3 ? null : stations[i % 4];
-        contact.Tenant = (i % 2 == 0 ? SampleKnown.South : SampleKnown.West).Get(session);
+        contact.Tenant = (i % 2 == 0 ? ProductLayer.South : ProductLayer.West).Get(session);
     }
     session.Commit();
 }
