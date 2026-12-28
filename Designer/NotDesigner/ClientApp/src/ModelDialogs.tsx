@@ -209,7 +209,7 @@ export function EntityDialog({ box, all, types, interfaces, definition, extensio
                   <form onSubmit={e => { e.preventDefault(); if (!other) return; const [l, r] = kind.split(' ') as [Count, Count]; onAddAssociation(other, l, r); setOther(null); close(); }}>
                     <Stack gap="xs">
                       <Select size="xs" label="To" placeholder="Entity" searchable comboboxProps={{ withinPortal: false }} data-autofocus
-                        data={all.filter(b => b.kind === 'entity' && b.id !== box.id).map(b => ({ value: b.id, label: b.fullName }))} value={other} onChange={setOther} />
+                        data={all.filter(b => b.kind === 'entity').map(b => ({ value: b.id, label: b.fullName }))} value={other} onChange={setOther} />
                       <Select size="xs" label={`${box.name} : other`} allowDeselect={false} comboboxProps={{ withinPortal: false }} value={kind} onChange={v => v && setKind(v)}
                         data={ASSOCIATIONS.map(([l, r]) => ({ value: `${l} ${r}`, label: `${COUNT_TEXT[l]} : ${COUNT_TEXT[r]}` }))} />
                       <Group justify="flex-end"><Button size="xs" type="submit" disabled={!other}>Add</Button></Group>
