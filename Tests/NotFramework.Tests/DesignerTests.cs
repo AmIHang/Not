@@ -62,6 +62,26 @@ public sealed class DesignerTests : IDisposable
         Assert.Contains(summary.Layers[1].Classes, c => c.FullName == "Not.Modules.Security.User");
     }
 
+    [Theory]
+    [InlineData("Customer", "Customer")]
+    [InlineData("Customer Order Customer", "Customer_Order")]
+    [InlineData("shop.Order-Line", "shopOrderLine")]
+    [InlineData("A B C D", "Model")]
+    public void UpdateScript_IsNamedAfterTheTablesItChanges(string tables, string name)
+        => Assert.Equal(name, SchemaDesign.ScriptName(tables.Split(' ')));
+
+    [Fact]
+    public async Task UpdateScripts_OfAProjectWithoutAWebApp_NeedNone()
+    {
+        var file = ProjectScaffolder.Create(new NewProject(_dir.FullName, "Crm", "Acme.Crm", ProjectDatabase.Sqlite, new FrameworkSource(Path: Repository()), ProjectKind.Module));
+
+        var script = await SchemaDesign.UpdateAsync(file);
+
+        Assert.Null(script.File);
+        Assert.Empty(script.Changes);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => SchemaDesign.UpdateAsync(file, asked: true));   // the user hears why
+    }
+
     /// <summary>A git repository with the framework's layers on branch main and on <paramref name="branches"/>.</summary>
     private string FrameworkRepository(params string[] branches)
     {

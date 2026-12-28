@@ -11,9 +11,11 @@ export interface ReferenceSummary { id: string | null; name: string; version: st
 /**
  * A module the project uses: a layer of another project (which may hold several, e.g. Not: System and Security), that
  * project's version and file, where it was found, and the project that refers to it (via; null: the opened one itself).
+ * id: that project's, to remove it by, if removable (referred to by the opened one itself, and not the framework).
  */
 export interface ModuleSummary {
   name: string; project: string; version: string | null; path: string; source: 'Folder' | 'Git' | 'Package' | 'UserFile'; branch: string | null; via: string | null;
+  id: string; removable: boolean;
 }
 /** references: what the project's file refers to; modules: those it uses, the lowest first; accent: the top layer's. */
 export interface ProjectSummary {
@@ -83,6 +85,8 @@ export const modules = {
     call<{ modules: ModuleFound[]; problems: string[] }>('GET', `/modules?path=${enc(path)}&q=${enc(q)}&prerelease=${prerelease}`),
   /** Lets the project build on the module: reference, dependsOn of its top layer, package references, restore. */
   add: (path: string, id: string, version: string) => call<{ project: ProjectSummary; log: string[] }>('POST', '/modules', { path, id, version }),
+  /** Takes a project out again, with all its modules; a problem, and nothing changed, if the model still needs it. */
+  remove: (path: string, id: string) => call<{ project: ProjectSummary; log: string[] }>('DELETE', `/modules?path=${enc(path)}&id=${enc(id)}`),
 };
 
 // ── The model (classes, properties and the sheets they are drawn on) ─────────
@@ -187,11 +191,13 @@ export const ui = {
 
 /** A change a next update script makes; dataLoss: it may lose data (a dropped column, a narrower type). */
 export interface SchemaChange { table: string; text: string; dataLoss: boolean }
-/** What a next script would change, its SQL, the scripts there are; file: the script just written. */
-export interface SchemaState { file: string | null; provider: string; changes: SchemaChange[]; sql: string; scripts: string[] }
+/** The script written; file null: the scripts cover the model, so none was needed. */
+export interface WrittenScript { file: string | null; changes: SchemaChange[] }
 
 export const schema = {
-  /** The project's web app compares (it is built first, which takes a while). */
-  pending: (path: string) => call<SchemaState>('GET', `/schema?path=${encodeURIComponent(path)}`),
-  write: (path: string, name: string) => call<SchemaState>('POST', '/schema', { path, name }),
+  /**
+   * Writes the next script if the saved model has changes no script covers (the project's web app is built for that,
+   * which takes a while). asked: by the user, so a project without such an app is a problem, not just nothing to do.
+   */
+  update: (path: string, asked: boolean) => call<WrittenScript>('POST', '/schema', { path, asked }),
 };

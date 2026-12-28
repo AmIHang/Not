@@ -27,7 +27,7 @@ public static class NotSchemaUpdates
         {
             var pending = SchemaUpdates.Pending(SchemaUpdates.FolderOf(projectFile), db);
             if (!pending.IsEmpty)
-                app.Logger.LogWarning("The model has changes no update script covers yet ({Changes}): create a script in the designer (Overview, Database).",
+                app.Logger.LogWarning("The model has changes no update script covers yet ({Changes}): write one in the designer (Model, Update schema).",
                     string.Join("; ", pending.Changes.Select(c => $"{c.Table}: {c.Text}")));
         }
         return app;

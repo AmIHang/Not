@@ -8,6 +8,7 @@ import { ActionIcon, Alert, Badge, Button, Group, Menu, Modal, NavLink, ScrollAr
 import { model as modelApi, type AssociationDefinition, type ModelView, type Multiplicity, type Sheet, type SheetAssociation, type SheetComment, type SheetEnd, type Sheets } from './api';
 import { AssociationDialog, EntityDialog, ForeignDialog, InterfaceDialog, typeText, type EntityAssociation } from './ModelDialogs';
 import { OutdatedNotice, useFollowedView, useOutdated, useUnsaved } from './files';
+import type { UpdateScripts } from './UpdateScripts';
 import {
   associationKey, ASSOCIATIONS, AUTO, boxes, COUNT_TEXT, COUNT_WORDS, drafts, find, free, keyOf, type Count, nameFrom, nextAssociationId, nextCid, plural, removeAssociations, removeBox, renameBox, resolveKey,
   type Box, type Drafts, type Kind,
@@ -56,17 +57,20 @@ function placesOn(place: Place, all: Box[], sheets: Sheets | undefined): { box: 
 
 // ── The designer ──────────────────────────────────────────────────────────────
 
-/** The project's model as an ER diagram: tools on the left, a sheet in the middle, namespaces with their types and sheets on the right. */
-export function ModelDesigner({ path }: { path: string }) {
+/**
+ * The project's model as an ER diagram: tools on the left, a sheet in the middle, namespaces with their types and sheets on the right.
+ * scripts: an application's update scripts, which a save brings up to date.
+ */
+export function ModelDesigner({ path, scripts }: { path: string; scripts: UpdateScripts | null }) {
   const { view, latest, saved, problem } = useFollowedView(() => modelApi.load(path), [path]);
   const shown = useRef<Shown>({ place: null, viewports: new Map() }).current;
   if (problem && !view) return <Alert color="red">{problem}</Alert>;
   if (!view) return <Text c="dimmed">Loading the model…</Text>;
-  return <ReactFlowProvider><Designer key={view.version} path={path} view={view} latest={latest} onSaved={saved} shown={shown} /></ReactFlowProvider>;
+  return <ReactFlowProvider><Designer key={view.version} path={path} view={view} latest={latest} onSaved={saved} shown={shown} scripts={scripts} /></ReactFlowProvider>;
 }
 
-function Designer({ path, view, latest, onSaved, shown }: {
-  path: string; view: ModelView; latest: ModelView | null; onSaved: (v: ModelView) => void; shown: Shown;
+function Designer({ path, view, latest, onSaved, shown, scripts }: {
+  path: string; view: ModelView; latest: ModelView | null; onSaved: (v: ModelView) => void; shown: Shown; scripts: UpdateScripts | null;
 }) {
   const saved = useMemo(() => drafts(view), [view]);
   const [history, setHistory] = useState({ list: [saved], at: 0 });
@@ -127,6 +131,7 @@ function Designer({ path, view, latest, onSaved, shown }: {
 
   const save = async () => {
     setSaving(true); setProblem(null);
+    let modelSaved = false;
     try {
       let version = view.version;
       let latest: ModelView | null = null;
@@ -136,12 +141,15 @@ function Designer({ path, view, latest, onSaved, shown }: {
           const result = await modelApi.save(path, version, layer, own, sheets);
           latest = result.model;
           version = result.model.version;
+          // Moving boxes changes the sheets only, not the schema.
+          modelSaved ||= result.written.some(f => !f.endsWith('.sheets.yaml') && !f.endsWith('.notproject'));
         }
       if (latest) onSaved(latest);
     } catch (e) {
       setProblem((e as Error).message);
     } finally {
       setSaving(false);
+      if (modelSaved) scripts?.update();
     }
   };
 
@@ -399,6 +407,11 @@ function Designer({ path, view, latest, onSaved, shown }: {
             {tool !== 'select' && <Text size="xs" c="dimmed">{hint(tool)} (Esc: back to selecting)</Text>}
           </Group>
           <Group gap="xs" wrap="nowrap">
+            {scripts && (
+              <Tooltip multiline maw={320} label="Creates an update script if the schema changed. Saving does this too.">
+                <Button size="xs" variant="subtle" disabled={dirty || saving} loading={scripts.running} onClick={() => scripts.update(true)}>Update schema</Button>
+              </Tooltip>
+            )}
             <Button size="xs" variant="subtle" disabled={history.at === 0} onClick={() => setHistory({ ...history, at: history.at - 1 })}>Undo</Button>
             <Button size="xs" variant="subtle" disabled={history.at === history.list.length - 1} onClick={() => setHistory({ ...history, at: history.at + 1 })}>Redo</Button>
             <Button size="xs" disabled={!dirty} loading={saving} onClick={() => void save()}>{dirty ? 'Save' : 'Saved'}</Button>

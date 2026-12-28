@@ -7,7 +7,7 @@ import { useDebouncedValue } from '@mantine/hooks';
 import { ModelDesigner } from './Model';
 import { UiDesigner } from './Ui';
 import { LogicDesigner } from './Logic';
-import { DatabasePanel } from './Database';
+import { UpdateScriptsDialog, UpdateScriptsRunning, useUpdateScripts } from './UpdateScripts';
 import { FilesRevision, useLeave, useUnsaved } from './files';
 import { cssColor, DEFAULT_ACCENT, textOf } from './uiState';
 import { ColorField } from '../../../../Client/src/controls/ColorField';
@@ -134,7 +134,7 @@ export function App() {
       </AppShell.Header>
       <AppShell.Main>
         <FilesRevision.Provider value={revision}>
-          {project ? <ProjectView project={project} log={log} created={created} onChanged={changed} />
+          {project ? <ProjectView key={project.path} project={project} log={log} created={created} onChanged={changed} />
             : opening ? <Text c="dimmed">Opening {folderOf(opening)}…</Text>
             : <Start defaults={defaults} problem={problem} setProblem={setProblem} onOpen={show} />}
         </FilesRevision.Provider>
@@ -320,8 +320,21 @@ function ProjectView({ project, log, created, onChanged }: {
   project: ProjectSummary; log: string[]; created: boolean; onChanged: (p: ProjectSummary, log: string[]) => void;
 }) {
   const [adding, setAdding] = useState(false);
+  const [removing, setRemoving] = useState<ModuleSummary | null>(null);
   const [tab, setTab] = useState<string | null>('overview');
   const leave = useLeave();
+  const scripts = useUpdateScripts(project.path);
+
+  // Modules bring tables: when they change (added here, or added, removed or updated in the files), the update scripts
+  // follow. While one is being added or removed the files change step by step, so only once that is done.
+  const used = JSON.stringify(project.modules.map(m => [m.name, m.version, m.path]));
+  const covered = useRef(used);
+  useEffect(() => {
+    if (adding || removing || covered.current === used) return;
+    covered.current = used;
+    if (project.kind === 'application') scripts.update();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- scripts is given anew each render
+  }, [used, adding, removing, project.kind]);
   return (
     <Stack gap="sm" className={tab === 'overview' ? undefined : 'designer-page'}>
       <div>
@@ -349,24 +362,28 @@ function ProjectView({ project, log, created, onChanged }: {
                 <Text className="designer-files" mt="xs">{log.map(l => <div key={l}>{l}</div>)}</Text>
               </Alert>
             )}
+            <UpdateScriptsRunning scripts={scripts} />
             <DetailsCard key={project.path} project={project} onChanged={onChanged} />
             <Card withBorder>
                 <Group justify="space-between" mb="xs">
                   <Title order={5}>Modules</Title>
                   <Button size="xs" variant="light" onClick={() => setAdding(true)}>Add module</Button>
                 </Group>
-                <ModuleList modules={project.modules} />
+                <ModuleList modules={project.modules} onRemove={setRemoving} />
               </Card>
-            {project.kind === 'application' && <DatabasePanel path={project.path} />}
             <Modal opened={adding} onClose={() => setAdding(false)} title="Add module" size="xl">
               <AddModule project={project} onAdded={(p, done) => { setAdding(false); onChanged(p, done); }} />
             </Modal>
+            {removing && <RemoveModule project={project} module={removing} onClose={() => setRemoving(null)} onRemoved={(p, done) => { setRemoving(null); onChanged(p, done); }} />}
           </Stack>
         </Tabs.Panel>
-        <Tabs.Panel value="model" pt="sm" className="designer-fill"><ModelDesigner key={project.path} path={project.path} /></Tabs.Panel>
+        <Tabs.Panel value="model" pt="sm" className="designer-fill">
+          <ModelDesigner key={project.path} path={project.path} scripts={project.kind === 'application' ? scripts : null} />
+        </Tabs.Panel>
         <Tabs.Panel value="ui" pt="sm" className="designer-fill"><UiDesigner path={project.path} /></Tabs.Panel>
         <Tabs.Panel value="logic" pt="sm" className="designer-fill"><LogicDesigner path={project.path} /></Tabs.Panel>
       </Tabs>
+      <UpdateScriptsDialog scripts={scripts} />
     </Stack>
   );
 }
@@ -429,11 +446,11 @@ function DetailsCard({ project, onChanged }: { project: ProjectSummary; onChange
 const SOURCES: Record<ModuleSummary['source'], string> = { Folder: 'Folder', Git: 'Git', Package: 'Package', UserFile: 'Folder (.user file)' };
 
 /** The modules a project uses, the highest on top (as in the model's tree); how each is referenced (with the project it is in, if that has another name), its path on hover. */
-function ModuleList({ modules }: { modules: ModuleSummary[] }) {
+function ModuleList({ modules, onRemove }: { modules: ModuleSummary[]; onRemove: (m: ModuleSummary) => void }) {
   if (modules.length === 0) return <Text size="sm" c="dimmed">No modules yet.</Text>;
   return (
     <Table>
-      <Table.Thead><Table.Tr><Table.Th>Name</Table.Th><Table.Th>Version</Table.Th><Table.Th>Referenced as</Table.Th></Table.Tr></Table.Thead>
+      <Table.Thead><Table.Tr><Table.Th>Name</Table.Th><Table.Th>Version</Table.Th><Table.Th>Referenced as</Table.Th><Table.Th w={40} /></Table.Tr></Table.Thead>
       <Table.Tbody>
         {[...modules].reverse().map(m => (
           <Table.Tr key={m.name}>
@@ -444,10 +461,44 @@ function ModuleList({ modules }: { modules: ModuleSummary[] }) {
                 <Text size="sm" span tabIndex={0}>{SOURCES[m.source]}{m.project !== m.name && ` · ${m.project}`}{m.branch && ` · ${m.branch}`}{m.via && ` · via ${m.via}`}</Text>
               </Tooltip>
             </Table.Td>
+            <Table.Td>
+              {m.removable && <ActionIcon variant="subtle" color="gray" title={`Remove ${m.project}`} onClick={() => onRemove(m)}>✕</ActionIcon>}
+            </Table.Td>
           </Table.Tr>
         ))}
       </Table.Tbody>
     </Table>
+  );
+}
+
+/** Asks before a module goes: with it the other modules of its project, and in an application their tables. */
+function RemoveModule({ project, module, onClose, onRemoved }: {
+  project: ProjectSummary; module: ModuleSummary; onClose: () => void; onRemoved: (p: ProjectSummary, log: string[]) => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  const layers = project.modules.filter(m => m.id === module.id).map(m => m.name);
+  const brings = project.modules.some(m => m.via === module.project);
+  const remove = () => {
+    setBusy(true); setProblem(null);
+    modules.remove(project.path, module.id).then(r => onRemoved(r.project, r.log)).catch(e => { setProblem((e as Error).message); setBusy(false); });
+  };
+  return (
+    <Modal opened onClose={() => { if (!busy) onClose(); }} title={`Remove ${module.project}`} centered>
+      <Stack gap="sm">
+        <Text size="sm">
+          Remove {layers.length > 1 ? `${module.project} (${layers.join(', ')})` : module.project} from {project.name}?{brings && ' Modules only it brings along go too.'}
+        </Text>
+        {project.kind === 'application' && (
+          <Alert color="orange">Its tables and their data are deleted at the next app start.</Alert>
+        )}
+        {problem && <Alert color="red" style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{problem}</Alert>}
+        <Group justify="flex-end">
+          <Button variant="default" disabled={busy} onClick={onClose} data-autofocus>Cancel</Button>
+          <Button color="red" loading={busy} onClick={remove}>Remove</Button>
+        </Group>
+      </Stack>
+    </Modal>
   );
 }
 
