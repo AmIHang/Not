@@ -527,6 +527,30 @@ public sealed class ModelDesignTests : IDisposable
     }
 
     [Fact]
+    public void Sheets_KeepSizes()
+    {
+        var model = Create();
+        var sheet = new SheetDefinition
+        {
+            Name = "Orders",
+            Classes = { ["Order"] = new SheetPlace { X = 0, Y = 0, Width = 300, Height = 200 }, ["Line"] = new SheetPlace { X = 400, Y = -20, Width = 160 } },
+            Comments = [new SheetComment { X = 0, Y = 300, Width = 200, Height = 80, Text = "Paid" }],
+        };
+        var store = new Store();
+
+        var (saved, _) = ModelDesign.Save(Change(model, sheets: new SheetsDefinition { Packages = { ["Acme.Shop"] = new SheetsPackage { Sheets = [sheet] } } }), store);
+
+        var text = store.Written[Path.ChangeExtension(ModelFile, ".sheets.yaml")];
+        Assert.Contains(" Order: { x: 0, y: 0, width: 300, height: 200 }\n", text);
+        Assert.Contains(" Line: { x: 400, y: -20, width: 160 }\n", text);
+        Assert.Contains("- { x: 0, y: 300, width: 200, height: 80, text: \"Paid\" }\n", text);
+        var read = saved.Sheets["Shop"].Packages["Acme.Shop"].Sheets[0];
+        Assert.Equal((300, 200), (read.Classes["Order"].Width, read.Classes["Order"].Height));
+        Assert.Equal((160, null), (read.Classes["Line"].Width, read.Classes["Line"].Height));
+        Assert.Equal((200, 80), (read.Comments[0].Width, read.Comments[0].Height));
+    }
+
+    [Fact]
     public void Sheets_NeedClassesOfTheModel()
     {
         var model = Create();

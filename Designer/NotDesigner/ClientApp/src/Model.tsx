@@ -1,11 +1,11 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
-  Background, BaseEdge, ConnectionMode, Controls, EdgeLabelRenderer, getSmoothStepPath, Handle, Position, ReactFlow, ReactFlowProvider,
+  Background, BaseEdge, ConnectionMode, Controls, EdgeLabelRenderer, getSmoothStepPath, Handle, NodeResizer, Position, ReactFlow, ReactFlowProvider,
   useInternalNode, useNodesState, useReactFlow, useViewport, type Edge, type EdgeProps, type InternalNode, type Node, type NodeProps, type Viewport,
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import { ActionIcon, Alert, Badge, Button, Group, Menu, Modal, NavLink, ScrollArea, Text, Textarea, TextInput, Tooltip } from '@mantine/core';
-import { model as modelApi, type AssociationDefinition, type ModelView, type Multiplicity, type PropertyDefinition, type Sheet, type SheetAssociation, type SheetComment, type SheetEnd, type Sheets } from './api';
+import { model as modelApi, type AssociationDefinition, type ModelView, type Multiplicity, type PropertyDefinition, type Sheet, type SheetAssociation, type SheetComment, type SheetEnd, type SheetPlace, type Sheets } from './api';
 import { AssociationDialog, EntityDialog, ForeignDialog, InterfaceDialog, typeText, type EntityAssociation, type Extension } from './ModelDialogs';
 import { OutdatedNotice, useFollowedView, useOutdated, useUnsaved } from './files';
 import type { UpdateScripts } from './UpdateScripts';
@@ -15,6 +15,8 @@ import {
 } from './modelState';
 
 const GRID = 20;
+/** Boxes and comments are at least this wide. */
+const MIN_WIDTH = 6 * GRID;
 const DRAG_TYPE = 'application/x-not-type';
 
 /** A sheet: its layer and package; sheet null: the package's classes in a grid, until something on it changes. */
@@ -44,12 +46,12 @@ const commentNode = (index: number) => `c:${index}`;
 const commentIndex = (id: string) => (id.startsWith('c:') ? Number(id.slice(2)) : null);
 
 /** The classes on a sheet and their places; a package without sheets shows its boxes in a grid. */
-function placesOn(place: Place, all: Box[], sheets: Sheets | undefined): { box: Box; x: number; y: number }[] {
+function placesOn(place: Place, all: Box[], sheets: Sheets | undefined): (SheetPlace & { box: Box })[] {
   const sheet = place.sheet && sheets?.packages[place.pkg]?.sheets.find(s => s.name === place.sheet);
   if (sheet)
     return Object.entries(sheet.classes).flatMap(([key, p]) => {
       const box = all.find(b => b.fullName === resolveKey(place.pkg, key));
-      return box ? [{ box, x: p.x, y: p.y }] : [];
+      return box ? [{ ...p, box }] : [];
     });
   return all.filter(b => b.layer === place.layer && b.namespace === place.pkg)
     .map((box, i) => ({ box, x: 40 + (i % 4) * 300, y: 40 + Math.floor(i / 4) * 280 }));
@@ -154,10 +156,10 @@ function Designer({ path, view, latest, onSaved, shown, scripts }: {
 
   // ── Making things ──
   /** A new entity or interface where it was drawn; its dialog opens to name it. A comment is there once it has a text. */
-  const create = (kind: Drawable, x: number, y: number) => {
+  const create = (kind: Drawable, drawn: SheetPlace) => {
     if (kind === 'comment') {
       setTool('select');
-      return setCommenting({ index: null, x: snap(x), y: snap(y), text: '' });
+      return setCommenting({ index: null, ...drawn, text: '' });
     }
     const cid = nextCid(view, current, place.layer);
     const name = free(kind === 'entity' ? 'NewEntity' : 'INewInterface', all.filter(b => b.namespace === place.pkg).map(b => b.name));
@@ -165,7 +167,7 @@ function Designer({ path, view, latest, onSaved, shown, scripts }: {
     change(d => {
       if (kind === 'entity') d[place.layer].classes.push({ cid, name, namespace, base: null, mapping: null, table: null, interfaces: [], properties: [] });
       else d[place.layer].interfaces.push({ cid, name, namespace, external: false, properties: [], references: [] });
-      sheetIn(d).classes[name] = { x: snap(x), y: snap(y) };
+      sheetIn(d).classes[name] = drawn;
     });
     setTool('select');
     setDialog({ box: `${place.layer}#${cid}` });
@@ -237,8 +239,9 @@ function Designer({ path, view, latest, onSaved, shown, scripts }: {
     if (!box || !editable) return;
     change(d => {
       const sheet = sheetIn(d);
-      for (const key of Object.keys(sheet.classes)) if (resolveKey(place.pkg, key) === box.fullName) delete sheet.classes[key];
-      sheet.classes[keyOf(place.pkg, box)] = { x: snap(x), y: snap(y) };
+      let before: SheetPlace | undefined;
+      for (const key of Object.keys(sheet.classes)) if (resolveKey(place.pkg, key) === box.fullName) { before = sheet.classes[key]; delete sheet.classes[key]; }
+      sheet.classes[keyOf(place.pkg, box)] = { ...before, x: snap(x), y: snap(y) };
     });
   };
 
@@ -247,12 +250,16 @@ function Designer({ path, view, latest, onSaved, shown, scripts }: {
   const computed = useMemo<SheetItem[]>(() => {
     const draggable = editable && tool === 'select';
     return [
-      ...comments.map(({ x, y, text }, i): SheetItem => ({ id: commentNode(i), type: 'comment', position: { x, y }, draggable, connectable: false, data: { text } })),
-      ...onSheet.map(({ box, x, y }): SheetItem => ({ id: box.id, type: 'box', position: { x, y }, draggable, data: { box, connecting } })),
+      ...comments.map(({ text, ...p }, i): SheetItem => ({ id: commentNode(i), type: 'comment', ...spot(p), draggable, connectable: false, data: { text } })),
+      ...onSheet.map(({ box, ...p }): SheetItem => ({ id: box.id, type: 'box', ...spot(p), draggable, data: { box, connecting } })),
     ];
   }, [onSheet, comments, editable, tool, connecting]);
   const [nodes, setNodes, onNodesChange] = useNodesState(computed);
-  useEffect(() => setNodes(computed), [computed, setNodes]);
+  // What is selected stays so: it is resized in several steps.
+  useEffect(() => setNodes(before => {
+    const selected = new Set(before.filter(n => n.selected).map(n => n.id));
+    return computed.map(n => ({ ...n, selected: selected.has(n.id) }));
+  }), [computed, setNodes]);
 
   const edges = useMemo<Edge[]>(() => {
     const at = new Map(onSheet.map(p => [p.box.id, p]));
@@ -313,16 +320,19 @@ function Designer({ path, view, latest, onSaved, shown, scripts }: {
     if (index === null) setDialog({ box: id });
     else if (editable) setCommenting({ index, ...comments[index] });
   };
-  const moveItem = (id: string, x: number, y: number) => change(d => {
-    const to = { x: Math.round(x), y: Math.round(y) }, index = commentIndex(id);
-    if (index === null) sheetIn(d).classes[keyOf(place.pkg, all.find(b => b.id === id)!)] = to;
-    else Object.assign(sheetIn(d).comments[index], to);
+  /** Moves a box or comment; with a size in to, resizes it, too. */
+  const moveItem: PlaceItem = (id, to) => change(d => {
+    const index = commentIndex(id), sheet = sheetIn(d);
+    if (index === null) {
+      const key = keyOf(place.pkg, all.find(b => b.id === id)!);
+      sheet.classes[key] = { ...sheet.classes[key], ...to };
+    } else Object.assign(sheet.comments[index], to);
   });
-  const writeComment = ({ index, x, y }: Commenting, text: string) => {
+  const writeComment = ({ index, ...comment }: Commenting, text: string) => {
     if (index === null || text !== comments[index].text)
       change(d => {
         const list = sheetIn(d).comments;
-        if (index === null) list.push({ x, y, text });
+        if (index === null) list.push({ ...comment, text });
         else list[index].text = text;
       });
     setCommenting(null);
@@ -428,14 +438,14 @@ function Designer({ path, view, latest, onSaved, shown, scripts }: {
         </Group>
         {outdated && latest && <OutdatedNotice onTake={() => onSaved(latest)} />}
         {problem && <Alert color="red" withCloseButton onClose={() => setProblem(null)} m="xs">{problem}</Alert>}
-        <MoveEndContext value={editable && tool === 'select' ? moveEnd : null}>
+        <MoveEndContext value={editable && tool === 'select' ? moveEnd : null}><ResizeContext value={editable && tool === 'select' ? moveItem : null}>
           <Canvas key={sheetKey(place)} viewport={shown.viewports.get(sheetKey(place))} onViewport={v => { shown.viewports.set(sheetKey(place), v); }} nodes={nodes} edges={edges} onNodesChange={onNodesChange}
             tool={editable ? tool : 'select'} connecting={connecting}
             onCreate={create} onConnect={connect} onDrop={drop}
             onOpen={openItem}
             onOpenEdge={id => { const [kind, layer, a] = id.split(':'); if (kind === 'a') setDialog({ layer, association: Number(a) }); }}
             onMoved={moveItem} />
-        </MoveEndContext>
+        </ResizeContext></MoveEndContext>
       </div>
 
       <Tree view={view} all={all} place={place} setPlace={setPlace} sheetsOf={sheetsOf} own={ownLayers}
@@ -543,14 +553,19 @@ interface BoxData extends Record<string, unknown> { box: Box; connecting: boolea
 interface CommentData extends Record<string, unknown> { text: string }
 /** What is on a sheet: boxes and comments. */
 type SheetItem = Node<BoxData, 'box'> | Node<CommentData, 'comment'>;
+/** A place as a node has it. */
+const spot = ({ x, y, width, height }: SheetPlace) => ({ position: { x, y }, width: width ?? undefined, height: height ?? undefined });
+type PlaceItem = (id: string, to: SheetPlace) => void;
+/** Resizes what is on the sheet; null: the sheet is not to be changed now. */
+const ResizeContext = createContext<PlaceItem | null>(null);
 
 function Canvas({ viewport, onViewport, nodes, edges, onNodesChange, tool, connecting, onCreate, onConnect, onDrop, onOpen, onOpenEdge, onMoved }: {
   /** The part in view when the sheet was shown last; none: all of it is fitted in, once. */
   viewport: Viewport | undefined; onViewport: (v: Viewport) => void;
   nodes: SheetItem[]; edges: Edge[]; onNodesChange: Parameters<typeof ReactFlow<SheetItem>>[0]['onNodesChange'];
   tool: Tool; connecting: boolean;
-  onCreate: (kind: Drawable, x: number, y: number) => void; onConnect: (from: string, to: string) => void; onDrop: (id: string, x: number, y: number) => void;
-  onOpen: (id: string) => void; onOpenEdge: (id: string) => void; onMoved: (id: string, x: number, y: number) => void;
+  onCreate: (kind: Drawable, drawn: SheetPlace) => void; onConnect: (from: string, to: string) => void; onDrop: (id: string, x: number, y: number) => void;
+  onOpen: (id: string) => void; onOpenEdge: (id: string) => void; onMoved: PlaceItem;
 }) {
   const flow = useReactFlow();
   const [start] = useState(viewport);
@@ -572,7 +587,7 @@ function Canvas({ viewport, onViewport, nodes, edges, onNodesChange, tool, conne
       <Markers />
       <ReactFlow nodes={nodes} edges={edges} nodeTypes={nodeTypes} edgeTypes={edgeTypes} onNodesChange={onNodesChange}
         onNodeDoubleClick={(_, n) => onOpen(n.id)} onEdgeDoubleClick={(_, e) => onOpenEdge(e.id)}
-        onNodeDragStop={(_, n) => onMoved(n.id, n.position.x, n.position.y)}
+        onNodeDragStop={(_, n) => onMoved(n.id, { x: Math.round(n.position.x), y: Math.round(n.position.y) })}
         nodesConnectable={connecting} connectionMode={ConnectionMode.Loose} connectionRadius={60}
         onConnect={c => c.source && c.target && onConnect(c.source, c.target)}
         zoomOnDoubleClick={false} snapToGrid snapGrid={[GRID, GRID]} defaultViewport={start} fitView={!start} fitViewOptions={{ maxZoom: 1 }} minZoom={0.2} deleteKeyCode={null}>
@@ -587,9 +602,12 @@ function Canvas({ viewport, onViewport, nodes, edges, onNodesChange, tool, conne
           onPointerUp={e => {
             if (!drawn) return;
             const r = area.current!.getBoundingClientRect();
-            const p = flow.screenToFlowPosition({ x: r.left + Math.min(drawn.x0, drawn.x1), y: r.top + Math.min(drawn.y0, drawn.y1) });
+            // Both corners on the grid; a mere click gives no size: the default one.
+            const from = flow.screenToFlowPosition({ x: r.left + Math.min(drawn.x0, drawn.x1), y: r.top + Math.min(drawn.y0, drawn.y1) });
+            const to = flow.screenToFlowPosition({ x: r.left + Math.max(drawn.x0, drawn.x1), y: r.top + Math.max(drawn.y0, drawn.y1) });
+            const width = to.x - from.x, height = to.y - from.y;
             setDrawn(null);
-            onCreate(tool, p.x, p.y);
+            onCreate(tool, { ...from, width: width ? Math.max(MIN_WIDTH, width) : null, height: height || null });
             e.stopPropagation();
           }}>
           {drawn && <div className={`er-drawn er-drawn-${tool}`} style={{
@@ -628,11 +646,11 @@ function Markers() {
 }
 
 /** A box: the interfaces it has above its name, then a row per property (required ●, name, type). */
-function BoxNode({ data, selected }: NodeProps<Node<BoxData, 'box'>>) {
+function BoxNode({ id, data, selected }: NodeProps<Node<BoxData, 'box'>>) {
   const { box, connecting } = data;
   const short = (n: string) => n.split('.').pop();
   return (
-    <div className={`er-box er-${box.kind}${box.editable ? '' : ' er-foreign'}${selected ? ' er-selected' : ''}`}>
+    <><div className={`er-box er-${box.kind}${box.editable ? '' : ' er-foreign'}${selected ? ' er-selected' : ''}`}>
       <Handle type="target" position={Position.Left} id="tl" isConnectable={false} />
       <Handle type="target" position={Position.Right} id="tr" isConnectable={false} />
       <Handle type="source" position={Position.Left} id="sl" isConnectable={false} />
@@ -664,12 +682,45 @@ function BoxNode({ data, selected }: NodeProps<Node<BoxData, 'box'>>) {
         </tbody>
       </table>
     </div>
+    <Resizer id={id} selected={selected} /></>
   );
 }
 
 /** A comment: nothing but its text. */
-function CommentNode({ data, selected }: NodeProps<Node<CommentData, 'comment'>>) {
-  return <div className={`er-comment${selected ? ' er-selected' : ''}`}>{data.text}</div>;
+function CommentNode({ id, data, selected }: NodeProps<Node<CommentData, 'comment'>>) {
+  return <><div className={`er-comment${selected ? ' er-selected' : ''}`}>{data.text}</div><Resizer id={id} selected={selected} /></>;
+}
+
+/** What a selected box or comment is resized with: at its sides and corners, never smaller than its content. */
+function Resizer({ id, selected }: { id: string; selected: boolean }) {
+  const resize = useContext(ResizeContext);
+  const node = useRef<HTMLElement | null>(null);
+  const resized = useRef(false);
+  const [minHeight, setMinHeight] = useState(GRID);
+  /** How high the content alone is, at the width it has now. */
+  const contentHeight = () => {
+    const { style } = node.current!, height = style.height;
+    style.height = 'auto';
+    const content = node.current!.offsetHeight;
+    style.height = height;
+    return content;
+  };
+  if (!resize) return null;
+  return (
+    <NodeResizer isVisible={selected} minWidth={MIN_WIDTH} minHeight={minHeight}
+      onResizeStart={e => {
+        node.current = (e.sourceEvent.target as Element).closest<HTMLElement>('.react-flow__node');
+        resized.current = false;
+        setMinHeight(contentHeight());
+      }}
+      onResize={() => { resized.current = true; setMinHeight(contentHeight()); }}
+      onResizeEnd={(_, to) => {
+        // Only pressed: nothing to undo. As small as its content: it goes on following that.
+        if (!resized.current) return;
+        const height = Math.round(to.height);
+        resize(id, { x: Math.round(to.x), y: Math.round(to.y), width: Math.round(to.width), height: height > contentHeight() ? height : null });
+      }} />
+  );
 }
 
 const nodeTypes = { box: BoxNode, comment: CommentNode };
