@@ -122,7 +122,7 @@
     },
     "NotProjectReference": {
       "type": "object",
-      "description": "Another project. From a package (no Path): the restored package of id Id (see NotGenerator --pack). From a folder: Path is its .notproject file, or a folder with only that one (a repository may hold several projects, e.g. modules, each referred to by its file); with Git the folder is (in) a git submodule of that repository on Branch, e.g. a release branch. A project\u0027s .user file may put a folder in place of any of them while developing (see NotProjectOverrides).",
+      "description": "Another project. From a package (no Path): the restored package of id Id (see NotGenerator --pack). From a folder: Path is its .notproject file, or a folder with only that one (a repository may hold several projects, e.g. modules, each referred to by its file); with Git the folder is (in) a git submodule of that repository on Branch, e.g. a release branch. Without, it is a project reference: the designer edits that project\u0027s layers along with this one\u0027s (not the framework\u0027s). A project\u0027s .user file may put a folder in place of any of them while developing (see NotProjectOverrides).",
       "properties": {
         "id": {
           "type": [

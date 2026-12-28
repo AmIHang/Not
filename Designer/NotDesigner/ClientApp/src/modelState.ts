@@ -1,4 +1,4 @@
-// The model as the designer draws and edits it: the own layers' declarations as drafts, and boxes for every class and interface.
+// The model as the designer draws and edits it: the editable layers' declarations as drafts, and boxes for every class and interface.
 import type { AssociationDefinition, ExtensionDefinition, ModelView, OwnLayer, PropertyDefinition, Sheets, ViewModelDefinition } from './api';
 
 /** What an own layer declares as it is being edited, and its sheets. */
@@ -98,7 +98,12 @@ export function boxes(view: ModelView, current: Drafts): Box[] {
       const box: Box = {
         id: `${layer.name}#${c.cid}`, kind: 'entity', layer: layer.name, cid: c.cid, name: c.name, namespace, fullName: fullName(namespace, c.name),
         base: null, interfaces: [], references: [], editable: true,
-        properties: c.properties.map(p => ({ ...p, from: null })),
+        properties: [
+          ...c.properties.map(p => ({ ...p, from: null })),
+          // What layers that are not edited add to it, e.g. a package on a module that is.
+          ...(view.classes.find(v => v.fullName === fullName(namespace, c.name))?.properties ?? [])
+            .filter(p => !p.interface && !current[p.layer]).map(p => ({ ...p.definition, from: p.layer })),
+        ],
       };
       result.push(box);
       raw.set(box.id, { base: c.base, interfaces: c.interfaces, references: [] });

@@ -51,6 +51,27 @@ public sealed class ProjectTests : IDisposable
     }
 
     [Fact]
+    public void LayersOfProjectReferences_AreEditable_ButNotThoseOfGitOrTheFramework()
+    {
+        void Module(string name, string references = "", string dependsOn = "", string id = "")
+        {
+            var folder = name.ToLowerInvariant();
+            Write($"{folder}/{folder}.notproject", $"{id}name: {name}\nkind: module\nreferences: [{references}]\nlayers: [{{ model: [{folder}.yaml] }}]\n");
+            Write($"{folder}/{folder}.yaml", $"name: {name}\ndependsOn: [{dependsOn}]\n");
+        }
+        Module("Core", id: $"id: {NotProjectDefinition.Framework}\n");
+        Module("Parts");
+        Module("Contacts", "{ name: Core, path: ../core }, { name: Parts, path: ../parts }", "Core, Parts");
+        Module("Inner");
+        Module("Billing", "{ name: Inner, path: ../inner }", "Inner");
+        var app = Write("app.notproject", "name: App\nreferences: [{ name: Contacts, path: contacts }, { name: Billing, path: billing, git: https://example.com/billing }]\nlayers: [{ model: [app.yaml] }]\n");
+        Write("app.yaml", "name: App\ndependsOn: [Contacts, Billing]\n");
+
+        Assert.Equal([("Core", false), ("Parts", true), ("Contacts", true), ("Inner", false), ("Billing", false), ("App", true)],
+            NotProjectLoader.Resolve(app).Layers.Select(l => (l.Name, l.Editable)));
+    }
+
+    [Fact]
     public void AProjectSeveralReferTo_IsReadOnce_FromTheNearestReference()
     {
         Write("lib/lib.notproject", "name: Lib\nkind: module\nlayers: [{ model: [lib.yaml] }]\n");

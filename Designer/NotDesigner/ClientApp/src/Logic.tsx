@@ -5,8 +5,9 @@ import { UiDesigner } from './Ui';
 import { useLeave } from './files';
 
 export function LogicDesigner({ path }: { path: string }) {
-  // One entity stays chosen across the kinds.
+  // One entity and layer stay chosen across the kinds.
   const [chosen, setChosen] = useState<string | null>(null);
+  const [layer, setLayer] = useState<string | null>(null);
   const [kind, setKind] = useState<string | null>('workflows');
   const leave = useLeave();
   return (
@@ -16,9 +17,9 @@ export function LogicDesigner({ path }: { path: string }) {
         <Tabs.Tab value="rules">Rules</Tabs.Tab>
         <Tabs.Tab value="events">Events</Tabs.Tab>
       </Tabs.List>
-      <Tabs.Panel value="workflows" className="designer-fill"><UiDesigner path={path} kind="workflows" chosen={chosen} setChosen={setChosen} /></Tabs.Panel>
-      <Tabs.Panel value="rules" className="designer-fill"><UiDesigner path={path} kind="rules" chosen={chosen} setChosen={setChosen} /></Tabs.Panel>
-      <Tabs.Panel value="events" className="designer-fill"><UiDesigner path={path} kind="events" chosen={chosen} setChosen={setChosen} /></Tabs.Panel>
+      <Tabs.Panel value="workflows" className="designer-fill"><UiDesigner path={path} kind="workflows" chosen={chosen} setChosen={setChosen} layer={layer} setLayer={setLayer} /></Tabs.Panel>
+      <Tabs.Panel value="rules" className="designer-fill"><UiDesigner path={path} kind="rules" chosen={chosen} setChosen={setChosen} layer={layer} setLayer={setLayer} /></Tabs.Panel>
+      <Tabs.Panel value="events" className="designer-fill"><UiDesigner path={path} kind="events" chosen={chosen} setChosen={setChosen} layer={layer} setLayer={setLayer} /></Tabs.Panel>
     </Tabs>
   );
 }

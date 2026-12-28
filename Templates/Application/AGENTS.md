@@ -40,8 +40,9 @@ The JSON schemas of every kind of file are in `__Not__/Schemas` (VS Code checks 
 
 - Ids stay the same for good. This covers `cid` of classes, interfaces and view models, `id` of properties and associations, and
   the layer's `cidPrefix`. Never renumber or reuse an id. A new one is the highest so far plus one.
-- Change only this project's own layers. A class of a lower layer (e.g. `User` of Security) gets properties through an
-  `extensions` entry, never by editing the framework.
+- Change only this project's own layers and those of modules its project file refers to by a `path` without `git`. A class
+  of any other lower layer (e.g. `User` of Security) gets properties through an `extensions` entry, never by editing the
+  framework. A module must hold without this project, too.
 - A higher layer overlays what a lower one says. In UI files, workflows, rules and events, name what you change.
 - After every change, check the project: `not validate` (or the MCP tool `validate`). It checks what the build checks.
 

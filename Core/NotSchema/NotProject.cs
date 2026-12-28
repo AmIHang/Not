@@ -13,6 +13,8 @@ public class NotProjectDefinition
 {
     public const string Application = "application";
     public const string Module = "module";
+    /// <summary>The id of the framework (not.notproject), which every project builds on.</summary>
+    public static readonly Guid Framework = Guid.Parse("9f5b1f3d-4da9-4861-a6e8-c9c9e23e85b2");
 
     /// <summary>
     /// What the project is known by, wherever it comes from: a GUID the designer gives it once. Two projects of the
@@ -50,7 +52,8 @@ public class NotProjectDefinition
 /// Another project. From a package (no <see cref="Path"/>): the restored package of id <see cref="Id"/> (see
 /// NotGenerator --pack). From a folder: <see cref="Path"/> is its .notproject file, or a folder with only that one (a
 /// repository may hold several projects, e.g. modules, each referred to by its file); with <see cref="Git"/> the folder
-/// is (in) a git submodule of that repository on <see cref="Branch"/>, e.g. a release branch. A project's .user file
+/// is (in) a git submodule of that repository on <see cref="Branch"/>, e.g. a release branch. Without, it is a project
+/// reference: the designer edits that project's layers along with this one's (not the framework's). A project's .user file
 /// may put a folder in place of any of them while developing (see <see cref="NotProjectOverrides"/>).
 /// </summary>
 public class NotProjectReference
@@ -107,8 +110,11 @@ public class NotProjectOverride
     public string Path { get; set; } = "";
 }
 
-/// <summary>A layer of a project or of a project it refers to, with full paths and its model.</summary>
-public sealed record ResolvedLayer(string Name, string Project, bool Own, IReadOnlyList<LayerDefinition> Definitions, NotProjectLayer Files);
+/// <summary>
+/// A layer of a project or of a project it refers to, with full paths and its model. <see cref="Editable"/>: the designer
+/// may change it: the project's own, and those of project references (a path without git), also through others.
+/// </summary>
+public sealed record ResolvedLayer(string Name, string Project, bool Own, IReadOnlyList<LayerDefinition> Definitions, NotProjectLayer Files, bool Editable);
 
 /// <summary>Where a project another one refers to was found.</summary>
 public enum ReferenceSource
@@ -219,7 +225,7 @@ public static partial class NotProjectLoader
         Require(definition.Layers.Count > 0, $"Project '{path}' has no layers.");
         var all = new Dictionary<string, ResolvedLayer>();
         var modules = Collect(path, definition, all, Packages(packages ?? []), fromPackages ? [] : Overrides(path), fromPackages);
-        var top = Layer(path, definition.Layers[^1], own: true).Name;
+        var top = Layer(path, definition.Layers[^1], own: true, editable: true).Name;
 
         var order = new List<ResolvedLayer>();
         void Add(string name, HashSet<string> visiting)
@@ -271,13 +277,13 @@ public static partial class NotProjectLoader
     private static Dictionary<string, ResolvedReference> Collect(string path, NotProjectDefinition definition, Dictionary<string, ResolvedLayer> all,
         Dictionary<Guid, string> packages, Dictionary<Guid, string> overrides, bool fromPackages)
     {
-        var queue = new Queue<(string Path, NotProjectDefinition Definition, bool Own)>([(path, definition, true)]);
+        var queue = new Queue<(string Path, NotProjectDefinition Definition, bool Own, bool Editable)>([(path, definition, true, true)]);
         var chosen = new Dictionary<string, (string Path, NotProjectDefinition Definition)> { [definition.Identity] = (path, definition) };
         var modules = new Dictionary<string, ResolvedReference>();
         var needed = new List<(string By, string Identity, string Name, NotVersion Version)>();
         while (queue.TryDequeue(out var project))
         {
-            foreach (var layer in project.Definition.Layers.Select(l => Layer(project.Path, l, project.Own)))
+            foreach (var layer in project.Definition.Layers.Select(l => Layer(project.Path, l, project.Own, project.Editable)))
                 Require(all.TryAdd(layer.Name, layer), $"Layer '{layer.Name}' is in project '{layer.Project}' and in '{all.GetValueOrDefault(layer.Name)?.Project}'.");
             foreach (var reference in project.Definition.References)
             {
@@ -304,7 +310,7 @@ public static partial class NotProjectLoader
                 if (!chosen.TryAdd(referenced.Identity, (file, referenced)))
                     continue;
                 modules.Add(referenced.Identity, new ResolvedReference(file, referenced, project.Definition.Name, reference, source));
-                queue.Enqueue((file, referenced, false));
+                queue.Enqueue((file, referenced, false, project.Editable && source == ReferenceSource.Folder && referenced.Id != NotProjectDefinition.Framework));
             }
         }
         CheckVersions(chosen, needed);
@@ -350,7 +356,7 @@ public static partial class NotProjectLoader
         }
     }
 
-    private static ResolvedLayer Layer(string project, NotProjectLayer layer, bool own)
+    private static ResolvedLayer Layer(string project, NotProjectLayer layer, bool own, bool editable)
     {
         var folder = System.IO.Path.GetDirectoryName(project)!;
         List<string> Full(List<string> files) => [.. files.Select(f => System.IO.Path.GetFullPath(System.IO.Path.Combine(folder, f)))];
@@ -363,7 +369,7 @@ public static partial class NotProjectLoader
         var definitions = files.Model.Select(LayerLoader.Load).ToList();
         var names = definitions.Select(d => d.Name).Distinct().ToList();
         Require(names.Count == 1 && names[0] != "", $"Project '{project}': the model files of a layer must name the same layer ({string.Join(", ", names)}).");
-        return new ResolvedLayer(names[0], project, own, definitions, files);
+        return new ResolvedLayer(names[0], project, own, definitions, files, editable);
     }
 
     /// <summary>The C# files of a layer: its patterns (with * and **) relative to the project's folder, in a fixed order.</summary>

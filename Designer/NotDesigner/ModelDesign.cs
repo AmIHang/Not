@@ -10,7 +10,7 @@ namespace Not.Designer;
 /// <summary>What the designer draws of a project: every layer's classes and interfaces, their references, and the sheets they are drawn on.</summary>
 /// <param name="Version">Of the files the designer changes; a save names it, so changes made meanwhile elsewhere are not overwritten.</param>
 /// <param name="Associations">Of the merged model, those of interfaces' references included.</param>
-/// <param name="Own">What the project's own layers declare, as their files have it: what the designer edits.</param>
+/// <param name="Own">What the editable layers (the project's own and those of project references) declare, as their files have it.</param>
 public sealed record ModelView(string Version, IReadOnlyList<string> Types, IReadOnlyList<ModelLayerView> Layers, IReadOnlyList<ModelClassView> Classes,
     IReadOnlyList<ModelInterfaceView> Interfaces, IReadOnlyList<ModelAssociation> Associations, IReadOnlyDictionary<string, OwnLayerView> Own,
     IReadOnlyDictionary<string, SheetsDefinition> Sheets, IReadOnlyList<ModelViewModelView> ViewModels);
@@ -32,7 +32,7 @@ public sealed record ModelViewModelView(string Layer, string Name, string Namesp
 public sealed record OwnLayerView(IReadOnlyList<ClassDefinition> Classes, IReadOnlyList<InterfaceDefinition> Interfaces, IReadOnlyList<AssociationDefinition> Associations,
     IReadOnlyList<ExtensionDefinition> Extensions, IReadOnlyList<ViewModelDefinition> ViewModels);
 
-/// <summary>A save: the own layers that changed, checked and written together, so one may use what another renames or adds.</summary>
+/// <summary>A save: the editable layers that changed, checked and written together, so one may use what another renames or adds.</summary>
 public sealed record ModelChange(string Path, string Version, IReadOnlyList<LayerChange> Layers);
 
 /// <summary>What a layer declares as it shall be (ids decide what stays the same) and its sheets.</summary>
@@ -61,7 +61,7 @@ public sealed class DiskStore : IProjectStore
 }
 
 /// <summary>
-/// The model of a project for the designer, and saving changes to it: the own layer's files are changed in place
+/// The model of a project for the designer, and saving changes to it: the editable layers' files are changed in place
 /// (<see cref="YamlText"/>), so their comments and layout stay; nothing is written unless the merged model checks.
 /// </summary>
 public static class ModelDesign
@@ -82,7 +82,7 @@ public static class ModelDesign
             [.. model.Classes.Select(c => new ModelClassView(c.Layer, c.Name, c.Namespace, c.FullName, c.Base, c.Interfaces, c.Properties))],
             [.. model.Interfaces.Select(i => new ModelInterfaceView(i.Layer, i.Definition.Name, i.Namespace, i.FullName, i.Definition, i.ReferenceTargets))],
             model.Associations,
-            project.Layers.Where(l => l.Own).ToDictionary(l => l.Name, l => new OwnLayerView(
+            project.Layers.Where(l => l.Editable).ToDictionary(l => l.Name, l => new OwnLayerView(
                 [.. l.Definitions.SelectMany(d => d.Classes)], [.. l.Definitions.SelectMany(d => d.Interfaces)], [.. l.Definitions.SelectMany(d => d.Associations)],
                 Merged(l.Definitions.SelectMany(d => d.Extensions), e => e.Class), [.. l.Definitions.SelectMany(d => d.ViewModels)])),
             project.Layers.Where(l => l.Files.Sheets.Count > 0 && File.Exists(l.Files.Sheets[0]))
@@ -99,17 +99,18 @@ public static class ModelDesign
 
     private static string FullName(string ns, string name) => ModelMerger.FullName(ns, name);
 
-    /// <summary>Of the project file and the own layers' model and sheets files.</summary>
+    /// <summary>Of the editable layers' project, model and sheets files.</summary>
     private static string Version(ResolvedProject project)
     {
-        var files = project.Layers.Where(l => l.Own).SelectMany(l => l.Files.Model.Concat(l.Files.Sheets)).Prepend(project.Path);
+        var editable = project.Layers.Where(l => l.Editable).ToList();
+        var files = editable.Select(l => l.Project).Distinct().Concat(editable.SelectMany(l => l.Files.Model.Concat(l.Files.Sheets)));
         var text = string.Join("\0", files.Select(f => f + "\0" + (File.Exists(f) ? File.ReadAllText(f) : "")));
         return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)))[..16];
     }
 
     /// <summary>
     /// Saves what layers declare and their sheets: gives the model as it is then and the files written. A renamed class gets
-    /// its new name in the own layers' UI, workflow, rule and event files too.
+    /// its new name in the editable layers' UI, workflow, rule and event files too.
     /// </summary>
     public static (ModelView Model, IReadOnlyList<string> Written) Save(ModelChange change, IProjectStore store)
     {
@@ -118,8 +119,8 @@ public static class ModelDesign
             throw new InvalidOperationException("The project's files have changed since they were opened: open them again (the unsaved changes are lost).");
         if (change.Layers.GroupBy(l => l.Layer).FirstOrDefault(g => g.Count() > 1) is { } twice)
             throw new ArgumentException($"The layer '{twice.Key}' is there twice.");
-        var layers = change.Layers.Select(c => (Change: c, Layer: project.Layers.FirstOrDefault(l => l.Own && l.Name == c.Layer)
-            ?? throw new ArgumentException($"The project has no own layer '{c.Layer}'."))).ToList();
+        var layers = change.Layers.Select(c => (Change: c, Layer: project.Layers.FirstOrDefault(l => l.Editable && l.Name == c.Layer)
+            ?? throw new ArgumentException($"The project has no layer '{c.Layer}' to edit."))).ToList();
         var before = ClassNames.Of(project, []);
         var after = ClassNames.Of(project, change.Layers);
         var files = new Dictionary<string, string>();
@@ -128,7 +129,7 @@ public static class ModelDesign
                 files[file] = text;
         var renames = before.RenamedIn(after);
         if (renames.Count > 0)
-            foreach (var file in project.Layers.Where(l => l.Own).SelectMany(l => l.Files.Ui.Concat(l.Files.Workflows).Concat(l.Files.Rules).Concat(l.Files.Events)))
+            foreach (var file in project.Layers.Where(l => l.Editable).SelectMany(l => l.Files.Ui.Concat(l.Files.Workflows).Concat(l.Files.Rules).Concat(l.Files.Events)))
             {
                 var text = File.ReadAllText(file);
                 if (EntityNames.Rename(text, renames, before.All, after.All) is var renamed && renamed != text)
@@ -137,25 +138,60 @@ public static class ModelDesign
 
         // The check: the merged model of every layer, the changed files as they would be written.
         string Text(string file) => files.GetValueOrDefault(file) ?? File.ReadAllText(file);
-        var definitions = project.Layers.SelectMany(l => l.Own ? l.Files.Model.Select(f => LayerLoader.Parse(Text(f))) : l.Definitions).ToList();
-        var model = ModelMerger.Merge(definitions, project.Top,
-            project.UiFiles.Select(f => LayerLoader.ParseUi(Text(f))).Concat(project.WorkflowFiles.Select(f => LayerLoader.ParseWorkflows(Text(f))))
-                .Concat(project.RuleFiles.Select(f => LayerLoader.ParseRules(Text(f)))).Concat(project.EventFiles.Select(f => LayerLoader.ParseEvents(Text(f)))));
-        var types = model.Classes.Select(c => c.FullName).Concat(model.Interfaces.Select(i => i.FullName)).Concat(model.ViewModels.Select(v => v.FullName)).ToHashSet();
-        foreach (var (package, sheets) in change.Layers.SelectMany(l => l.Sheets.Packages))
-            foreach (var sheet in sheets.Sheets)
-            {
-                if (sheet.Name.Trim() == "" || sheets.Sheets.Count(s => s.Name == sheet.Name) > 1)
-                    throw new ArgumentException($"Package {package}: every sheet needs a name of its own.");
-                if (sheet.Classes.Keys.FirstOrDefault(k => !types.Contains(k.Contains('.') ? k : FullName(package, k))) is { } missing)
-                    throw new ArgumentException($"Sheet {sheet.Name} of {package}: the model has no class, interface or view model {missing}.");
-            }
+        void Check(ResolvedProject of)
+        {
+            var definitions = of.Layers.SelectMany(l => l.Files.Model.Any(files.ContainsKey) ? l.Files.Model.Select(f => LayerLoader.Parse(Text(f))) : l.Definitions).ToList();
+            var model = ModelMerger.Merge(definitions, of.Top,
+                of.UiFiles.Select(f => LayerLoader.ParseUi(Text(f))).Concat(of.WorkflowFiles.Select(f => LayerLoader.ParseWorkflows(Text(f))))
+                    .Concat(of.RuleFiles.Select(f => LayerLoader.ParseRules(Text(f)))).Concat(of.EventFiles.Select(f => LayerLoader.ParseEvents(Text(f)))));
+            var types = model.Classes.Select(c => c.FullName).Concat(model.Interfaces.Select(i => i.FullName)).Concat(model.ViewModels.Select(v => v.FullName)).ToHashSet();
+            foreach (var (package, sheets) in change.Layers.Where(c => of.Layers.Any(l => l.Name == c.Layer)).SelectMany(l => l.Sheets.Packages))
+                foreach (var sheet in sheets.Sheets)
+                {
+                    if (sheet.Name.Trim() == "" || sheets.Sheets.Count(s => s.Name == sheet.Name) > 1)
+                        throw new ArgumentException($"Package {package}: every sheet needs a name of its own.");
+                    if (sheet.Classes.Keys.FirstOrDefault(k => !types.Contains(k.Contains('.') ? k : FullName(package, k))) is { } missing)
+                        throw new ArgumentException($"Sheet {sheet.Name} of {package}: the model has no class, interface or view model {missing}.");
+                }
+        }
+        Check(project);
+        CheckAlone(project.Layers.Where(l => change.Layers.Any(c => c.Layer == l.Name)
+            || l.Files.Ui.Concat(l.Files.Workflows).Concat(l.Files.Rules).Concat(l.Files.Events).Any(files.ContainsKey)), Check);
 
         foreach (var (layerChange, layer) in layers)
-            Sheets(project, layer, layerChange.Sheets, files);
+            Sheets(layer, layerChange.Sheets, files);
         store.Write(files);
         var folder = System.IO.Path.GetDirectoryName(project.Path)!;
         return (View(Resolve(project.Path)), [.. files.Keys.Select(f => System.IO.Path.GetRelativePath(folder, f).Replace('\\', '/'))]);
+    }
+
+    /// <summary>
+    /// Checks the projects of changed layers that are not the opened one's as they are without it: others build on them, too.
+    /// One that did not hold on its own before (e.g. its packages are not restored) is not checked.
+    /// </summary>
+    internal static void CheckAlone(IEnumerable<ResolvedLayer> changed, Action<ResolvedProject> check)
+    {
+        foreach (var path in changed.Where(l => !l.Own).Select(l => l.Project).Distinct())
+        {
+            ResolvedProject alone;
+            try
+            {
+                alone = Resolve(path);
+                alone.Merge();
+            }
+            catch (Exception e) when (Problems.IsUsers(e))
+            {
+                continue;
+            }
+            try
+            {
+                check(alone);
+            }
+            catch (Exception e) when (Problems.IsUsers(e))
+            {
+                throw new InvalidOperationException($"{alone.Definition.Name} must hold without this project, too: {e.Message}", e);
+            }
+        }
     }
 
     // ── Model files ───────────────────────────────────────────────────────────
@@ -433,28 +469,28 @@ public static class ModelDesign
 
     /// <summary>The layer's sheets file, and its entry in the project file if it has none yet.</summary>
     /// <summary>
-    /// A new file of a layer, next to its first model file (shop.yaml: shop.sheets.yaml), entered in the project file under
+    /// A new file of a layer, next to its first model file (shop.yaml: shop.sheets.yaml), entered in the layer's project file under
     /// <paramref name="key"/> (the project file's new text goes into <paramref name="files"/>). Gives its path.
     /// </summary>
-    internal static string NewLayerFile(ResolvedProject project, ResolvedLayer layer, string key, string extension, string[] before, Dictionary<string, string> files)
+    internal static string NewLayerFile(ResolvedLayer layer, string key, string extension, string[] before, Dictionary<string, string> files)
     {
-        var folder = System.IO.Path.GetDirectoryName(project.Path)!;
+        var folder = System.IO.Path.GetDirectoryName(layer.Project)!;
         var model = layer.Files.Model[0];
         var file = System.IO.Path.Combine(System.IO.Path.GetDirectoryName(model)!, System.IO.Path.GetFileNameWithoutExtension(model) + extension);
-        var yaml = new YamlText(files.GetValueOrDefault(project.Path) ?? File.ReadAllText(project.Path));
+        var yaml = new YamlText(files.GetValueOrDefault(layer.Project) ?? File.ReadAllText(layer.Project));
         YamlMappingNode At(YamlMappingNode root) => YamlText.Items(root, "layers").OfType<YamlMappingNode>()
             .First(l => YamlText.Items(l, "model").OfType<YamlScalarNode>().Any(m => System.IO.Path.GetFullPath(System.IO.Path.Combine(folder, m.Value!)) == model));
         yaml.Set(At, key, YamlText.Flow([System.IO.Path.GetRelativePath(folder, file).Replace('\\', '/')]), before);
-        files[project.Path] = yaml.Result;
+        files[layer.Project] = yaml.Result;
         return file;
     }
 
-    private static void Sheets(ResolvedProject project, ResolvedLayer layer, SheetsDefinition sheets, Dictionary<string, string> files)
+    private static void Sheets(ResolvedLayer layer, SheetsDefinition sheets, Dictionary<string, string> files)
     {
         // No sheets yet, and none drawn (e.g. a change by an AI agent): no file for them.
         if (layer.Files.Sheets.Count == 0 && sheets.Packages.Values.All(p => p.Sheets.Count == 0))
             return;
-        var file = layer.Files.Sheets.FirstOrDefault() ?? NewLayerFile(project, layer, "sheets", ".sheets.yaml", ["code"], files);
+        var file = layer.Files.Sheets.FirstOrDefault() ?? NewLayerFile(layer, "sheets", ".sheets.yaml", ["code"], files);
         var old = File.Exists(file) ? File.ReadAllText(file) : null;
         var header = old == null
             ? $"# Where the designer draws the classes of the {layer.Name} layer: the sheets of each package, the classes on them and their places.\n"

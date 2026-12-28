@@ -163,7 +163,7 @@ export interface ModelView {
   interfaces: ModelInterface[];
   viewModels: ModelViewModel[];
   associations: ModelAssociation[];
-  /** What the project's own layers declare, as their files have it: what the designer edits. */
+  /** What the editable layers (the project's own and those of project references) declare, as their files have it. */
   own: Record<string, OwnLayer>;
   sheets: Record<string, Sheets>;
 }
@@ -195,15 +195,17 @@ export interface UiEntity { fullName: string; layer: string | null; members: UiM
 /** app: where the project's app runs while developing (it reads its UI again when the files change). */
 /** kind: which of the layer's files: ui, workflows, rules or events. */
 export type UiKind = 'ui' | 'workflows' | 'rules' | 'events';
-/** accent: the application's accent colour (of the kind ui only). */
+/** accent: the application's accent colour (of the kind ui only). layers: those whose files can be edited, the lowest first. */
 export interface UiView {
-  version: string; layer: string; file: string | null; languages: string[]; entities: UiEntity[]; app: string | null; kind: UiKind; accent: UiAccent | null;
+  version: string; layer: string; file: string | null; languages: string[]; entities: UiEntity[]; app: string | null; layers: string[]; kind: UiKind; accent: UiAccent | null;
 }
 /** A colour, or a map from theme to colour ("": every theme not named): what the file sets, what the lower layers do, the highest of them that does. */
 export interface UiAccent { own: Yaml; below: Yaml; origin: string | null }
 
 export const ui = {
-  load: (path: string, kind: UiKind = 'ui') => call<UiView>('GET', `/ui?path=${encodeURIComponent(path)}&kind=${kind}`),
+  /** layer null: the project's top one. */
+  load: (path: string, kind: UiKind = 'ui', layer: string | null = null) =>
+    call<UiView>('GET', `/ui?path=${encodeURIComponent(path)}&kind=${kind}${layer ? `&layer=${encodeURIComponent(layer)}` : ''}`),
   /**
    * Saves the entities whose part of the file changes, as it shall be (null: the file sets nothing for it), and the
    * accent if that changes (undefined: it stays; value null: the file sets none).

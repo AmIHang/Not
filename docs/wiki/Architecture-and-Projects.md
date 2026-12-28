@@ -15,6 +15,26 @@ An application has a model and a web host with a client. A module contributes re
 
 References bring layers from other projects into the application. Layers can introduce classes, extend existing ones, and contribute declarations for their UI and behaviour. The [sample](../../Tests/NotFramework.Sample.Model/sample.notproject) references the framework and declares Base before Product.
 
+### Where a referenced project comes from
+
+| Reference in the `.notproject` file | Source | In the designer |
+| --- | --- | --- |
+| `{ name: Contacts, path: ../Contacts }` | Project reference: the project in that folder (or a `.notproject` file) | Edited along with the application |
+| `path` with `git` and `branch` | Git submodule | Read only |
+| `id` and `version` without `path` | NuGet package | Read only |
+
+Use a project reference to develop a module together with an application:
+
+```yaml
+references:
+  - { id: 9f5b1f3d-4da9-4861-a6e8-c9c9e23e85b2, name: Not, path: lib/not, git: "https://github.com/AmIHang/Not" }
+  - { name: Contacts, path: ../Contacts }
+```
+
+Also name the module's layer in `dependsOn` of the layer that uses it. The build compiles the module's layers from their folder, so changes take effect without packing it. If the module itself uses packages, reference them in the application's project file too.
+
+The designer writes changes to the module's own files. It refuses a change that the module could not hold without the application, such as a reference to one of the application's classes. The framework stays read only wherever it comes from. So does a folder set in the `.notproject.user` file. With an `id` and a `version` on the reference, a release build (`-p:NotFromPackages=true`) takes the module from its package instead.
+
 Keep model identifiers stable when renaming a class, property, or association. These identifiers let [schema updates](Database-Updates.md) match renamed items to existing tables and columns.
 
 ## Declaration files
