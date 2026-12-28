@@ -10,15 +10,15 @@ export function LogicDesigner({ path }: { path: string }) {
   const [kind, setKind] = useState<string | null>('workflows');
   const leave = useLeave();
   return (
-    <Tabs value={kind} onChange={k => k !== kind && leave(() => setKind(k))} keepMounted={false} variant="pills">
+    <Tabs value={kind} onChange={k => k !== kind && leave(() => setKind(k))} keepMounted={false} variant="pills" className="designer-fill">
       <Tabs.List mb="xs">
         <Tabs.Tab value="workflows">Workflows</Tabs.Tab>
         <Tabs.Tab value="rules">Rules</Tabs.Tab>
         <Tabs.Tab value="events">Events</Tabs.Tab>
       </Tabs.List>
-      <Tabs.Panel value="workflows"><UiDesigner path={path} kind="workflows" chosen={chosen} setChosen={setChosen} /></Tabs.Panel>
-      <Tabs.Panel value="rules"><UiDesigner path={path} kind="rules" chosen={chosen} setChosen={setChosen} /></Tabs.Panel>
-      <Tabs.Panel value="events"><UiDesigner path={path} kind="events" chosen={chosen} setChosen={setChosen} /></Tabs.Panel>
+      <Tabs.Panel value="workflows" className="designer-fill"><UiDesigner path={path} kind="workflows" chosen={chosen} setChosen={setChosen} /></Tabs.Panel>
+      <Tabs.Panel value="rules" className="designer-fill"><UiDesigner path={path} kind="rules" chosen={chosen} setChosen={setChosen} /></Tabs.Panel>
+      <Tabs.Panel value="events" className="designer-fill"><UiDesigner path={path} kind="events" chosen={chosen} setChosen={setChosen} /></Tabs.Panel>
     </Tabs>
   );
 }

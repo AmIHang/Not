@@ -25,6 +25,13 @@ namespace Not.Schema;
 /// </summary>
 public class UiDefinition
 {
+    /// <summary>
+    /// The accent colour of the application (its buttons, links, the chosen entries): a colour of the client's palette, e.g.
+    /// teal, or a hex colour in quotes (a # alone starts a comment), e.g. <c>"#12b886"</c>, for every theme, or a map from theme to colour, "" being the one for themes not named:
+    /// <c>{ "": teal, dark: cyan }</c>. A higher layer that sets the colour for every theme replaces the lower one's as a
+    /// whole; one that only names themes adds them. None set: the client's default.
+    /// </summary>
+    public object? Accent { get; set; }
     /// <summary>Entities by namespace.</summary>
     public Dictionary<string, UiPackageDefinition> Packages { get; set; } = [];
     /// <summary>Entities by full name (e.g. System.DateTime), a shorter way than a package of their own; merged into <see cref="Packages"/>.</summary>

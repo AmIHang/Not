@@ -150,6 +150,8 @@ public static partial class NotJsonSchema
     {
         if (type == typeof(UiListDefinition) && key == "columnStyles")
             return false;
+        if (type == typeof(UiDefinition) && key == "accent")
+            return kind.Sections == null;
         if (type != typeof(UiEntityDefinition))
             return true;
         return kind.Sections is { } sections ? sections.Contains(key) : !OwnFiles.Contains(key);
@@ -178,6 +180,11 @@ public static partial class NotJsonSchema
             {
                 ["type"] = new JsonArray("array", "null"),
                 ["items"] = new JsonObject { ["anyOf"] = new JsonArray(Primitive("string"), SchemaOf(typeof(UiFilterFeature), false, kind, definitions)) },
+            };
+        if (type == typeof(UiDefinition) && key == "accent")
+            return new JsonObject
+            {
+                ["anyOf"] = new JsonArray(Primitive("string"), new JsonObject { ["type"] = "object", ["additionalProperties"] = Primitive("string") }),
             };
         if (type == typeof(AssociationEndDefinition) && key == "multiplicity")
             return new JsonObject { ["type"] = "string", ["enum"] = new JsonArray("0..1", "1", "*") };

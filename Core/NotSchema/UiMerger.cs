@@ -6,7 +6,7 @@ namespace Not.Schema;
 /// Overlays the UI declarations of all layers, applies entity inheritance, fills in defaults, resolves text
 /// references and checks the result against the model.
 /// </summary>
-internal static class UiMerger
+internal static partial class UiMerger
 {
     /// <summary>Computed: a custom feature; not stored, but computed in the database for lists, so it can be ordered and filtered by.</summary>
     private enum MemberKind { Text, LocalizedText, Scalar, Reference, Collection, Computed }
@@ -73,7 +73,7 @@ internal static class UiMerger
             merged[c.FullName] = ui;
         }
 
-        var result = new UiDefinition();
+        var result = new UiDefinition { Accent = declared.Accent };
         foreach (var entity in classes.Select(c => merged[c.FullName]).Concat(external))
         {
             if (!result.Packages.TryGetValue(entity.Package, out var package))
@@ -110,6 +110,7 @@ internal static class UiMerger
     /// <summary>Overlays the UI file <paramref name="file"/> onto <paramref name="target"/>.</summary>
     private static void Overlay(UiDefinition target, UiDefinition file)
     {
+        target.Accent = Accent(target.Accent, file.Accent);
         var entities = file.Packages.SelectMany(p => p.Value.Entities.Select(e => (Package: p.Key, Name: e.Key, Ui: e.Value)))
             .Concat(file.Entities.Select(e =>
             {
@@ -125,6 +126,30 @@ internal static class UiMerger
                 existing.Entities[name] = current = new UiEntityDefinition();
             OverlayEntity(current, ui, $"{package}.{name}");
         }
+    }
+
+    [System.Text.RegularExpressions.GeneratedRegex("^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$")]
+    private static partial System.Text.RegularExpressions.Regex HexColor();
+
+    /// <summary>
+    /// Overlays the accent colour, as a map from theme to colour (""): a colour for every theme starts anew, so a lower
+    /// layer's colour of one theme does not stay next to it.
+    /// </summary>
+    private static object? Accent(object? current, object? added)
+    {
+        if (added == null)
+            return current;
+        var colors = Normalize(added) is Dictionary<string, object?> map ? map : new Dictionary<string, object?> { [""] = added };
+        foreach (var (theme, color) in colors)
+            Require(color is string { Length: > 0 }, $"The accent{(theme == "" ? "" : $" of the theme '{theme}'")} must be the name of a colour, e.g. teal, or a hex colour in quotes, e.g. \"#12b886\".");
+        foreach (var color in colors.Values.OfType<string>().Where(c => c.StartsWith('#')))
+            Require(HexColor().IsMatch(color), $"The accent '{color}' is no hex colour, e.g. \"#12b886\".");
+        if (current is not Dictionary<string, object?> lower || colors.ContainsKey(""))
+            return colors.Count > 0 ? colors : current;
+        var result = new Dictionary<string, object?>(lower);
+        foreach (var (theme, color) in colors)
+            result[theme] = color;
+        return result;
     }
 
     private static int Depth(ModelClass c, Dictionary<string, ModelClass> classes)

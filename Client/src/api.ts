@@ -150,6 +150,8 @@ export interface Me {
   passwordLogin?: boolean;
   /** Sign-in providers; signing in with one leaves the page (GET /ui/auth/external/<name>). */
   providers?: { name: string; title: string }[];
+  /** The accent colour the layers set, by theme ("": every theme not named); null: none does. */
+  accent?: Record<string, string> | null;
   /** canChangePassword: the user signs in with a password and may set a new one (POST /ui/auth/password). */
   user?: { oid: number; username: string; name: string; canChangePassword?: boolean } | null;
   tenants?: { oid: number; name: string }[];

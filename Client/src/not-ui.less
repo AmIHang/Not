@@ -5,7 +5,7 @@
   &__row { cursor: pointer; }
   &__group td {
     font-weight: 600;
-    background: var(--mantine-color-gray-1);
+    background: light-dark(var(--mantine-color-gray-1), var(--mantine-color-dark-5));
   }
 }
 
@@ -43,7 +43,7 @@
 .not-choice {
   padding: 0.35rem 0.6rem;
   border-radius: var(--mantine-radius-sm);
-  &:hover { background: var(--mantine-color-gray-1); }
+  &:hover { background: light-dark(var(--mantine-color-gray-1), var(--mantine-color-dark-5)); }
   &[data-chosen] { background: var(--mantine-primary-color-light); }
 }
 

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
-  Background, ConnectionMode, Controls, Handle, MiniMap, Position, ReactFlow, ReactFlowProvider, useNodesState, useReactFlow,
-  type Edge, type Node, type NodeProps,
+  Background, BaseEdge, ConnectionMode, Controls, EdgeLabelRenderer, getSmoothStepPath, Handle, Position, ReactFlow, ReactFlowProvider,
+  useNodesState, useReactFlow, useViewport, type Edge, type EdgeProps, type Node, type NodeProps, type Viewport,
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import { ActionIcon, Alert, Badge, Button, Group, Modal, NavLink, ScrollArea, Text, TextInput, Tooltip } from '@mantine/core';
@@ -27,6 +27,11 @@ const isAssociation = (tool: Tool): tool is AssociationTool => tool.startsWith('
 const countsOf = (tool: AssociationTool) => tool.split(' ').slice(1) as [Count, Count];
 const connects = (tool: Tool) => isAssociation(tool) || tool === 'inherit' || tool === 'implement';
 
+/** What stays as it is when the model is loaded again (after a save, say): the sheet shown, and the part of each one in view. */
+interface Shown { place: Place | null; viewports: Map<string, Viewport> }
+/** A sheet's key; the grid of a package and the first sheet made from it are the same one. */
+const sheetKey = (p: Place) => `${p.layer}/${p.pkg}/${p.sheet ?? AUTO}`;
+
 type Dialog = { box: string } | { layer: string; association: number } | null;
 
 /** The classes on a sheet and their places; a package without sheets shows its boxes in a grid. */
@@ -46,12 +51,15 @@ function placesOn(place: Place, all: Box[], sheets: Sheets | undefined): { box: 
 /** The project's model as an ER diagram: tools on the left, a sheet in the middle, layers, packages, sheets and types on the right. */
 export function ModelDesigner({ path }: { path: string }) {
   const { view, latest, saved, problem } = useFollowedView(() => modelApi.load(path), [path]);
+  const shown = useRef<Shown>({ place: null, viewports: new Map() }).current;
   if (problem && !view) return <Alert color="red">{problem}</Alert>;
   if (!view) return <Text c="dimmed">Loading the model…</Text>;
-  return <ReactFlowProvider><Designer key={view.version} path={path} view={view} latest={latest} onSaved={saved} /></ReactFlowProvider>;
+  return <ReactFlowProvider><Designer key={view.version} path={path} view={view} latest={latest} onSaved={saved} shown={shown} /></ReactFlowProvider>;
 }
 
-function Designer({ path, view, latest, onSaved }: { path: string; view: ModelView; latest: ModelView | null; onSaved: (v: ModelView) => void }) {
+function Designer({ path, view, latest, onSaved, shown }: {
+  path: string; view: ModelView; latest: ModelView | null; onSaved: (v: ModelView) => void; shown: Shown;
+}) {
   const saved = useMemo(() => drafts(view), [view]);
   const [history, setHistory] = useState({ list: [saved], at: 0 });
   const current = history.list[history.at];
@@ -61,9 +69,14 @@ function Designer({ path, view, latest, onSaved }: { path: string; view: ModelVi
   const top = ownLayers.at(-1) ?? view.layers.at(-1)!.name;
   const layerNs = Object.fromEntries(view.layers.map(l => [l.name, l.namespace]));
   const [place, setPlace] = useState<Place>(() => {
+    const last = shown.place;
+    if (last && layerNs[last.layer] !== undefined
+      && (last.sheet === null || view.sheets[last.layer]?.packages[last.pkg]?.sheets.some(s => s.name === last.sheet)))
+      return last;
     const first = Object.entries(view.sheets[top]?.packages ?? {}).find(([, p]) => p.sheets.length > 0);
     return first ? { layer: top, pkg: first[0], sheet: first[1].sheets[0].name } : { layer: top, pkg: layerNs[top], sheet: null };
   });
+  useEffect(() => { shown.place = place; }, [shown, place]);
   const [tool, setTool] = useState<Tool>('select');
   const [dialog, setDialog] = useState<Dialog>(null);
   const [problem, setProblem] = useState<string | null>(null);
@@ -222,7 +235,7 @@ function Designer({ path, view, latest, onSaved }: { path: string; view: ModelVi
     const result: Edge[] = [];
     const add = (id: string, source: Box | undefined, target: Box | undefined, edge: Partial<Edge>) => {
       if (source && target && source.id !== target.id && at.has(source.id) && at.has(target.id))
-        result.push({ id, source: source.id, target: target.id, type: 'smoothstep', ...sides(source.id, target.id), ...edge });
+        result.push({ id, source: source.id, target: target.id, type: 'line', ...sides(source.id, target.id), ...edge });
     };
     const ends = (source: Multiplicity, target: Multiplicity) => ({ markerStart: marker(target), markerEnd: marker(source) });
     const multiplicity = (m: string): Multiplicity => (m === '*' ? 'Many' : m === '1' ? 'One' : 'ZeroOrOne');
@@ -230,12 +243,12 @@ function Designer({ path, view, latest, onSaved }: { path: string; view: ModelVi
     for (const [layer, draft] of Object.entries(current))
       for (const a of draft.associations)
         add(`a:${layer}:${a.id}`, find(all, a.source.class, layerNs[layer], 'entity'), find(all, a.target.class, layerNs[layer], 'entity'), {
-          className: 'er-association', label: `${a.source.property} / ${a.target.property}`,
+          className: 'er-association', label: names(a.source.property, a.target.property),
           ...ends(multiplicity(a.source.multiplicity), multiplicity(a.target.multiplicity)),
         });
     for (const a of view.associations.filter(a => !current[a.layer] && a.target.property !== ''))
       add(`x:${a.layer}:${a.id}`, all.find(b => b.fullName === a.source.class), all.find(b => b.fullName === a.target.class), {
-        className: 'er-association', label: `${a.source.property} / ${a.target.property}`, ...ends(a.source.multiplicity, a.target.multiplicity),
+        className: 'er-association', label: names(a.source.property, a.target.property), ...ends(a.source.multiplicity, a.target.multiplicity),
       });
     for (const { box } of onSheet) {
       for (const r of box.references)
@@ -328,7 +341,7 @@ function Designer({ path, view, latest, onSaved }: { path: string; view: ModelVi
         </Group>
         {outdated && latest && <OutdatedNotice onTake={() => onSaved(latest)} />}
         {problem && <Alert color="red" withCloseButton onClose={() => setProblem(null)} m="xs">{problem}</Alert>}
-        <Canvas key={`${place.layer}/${place.pkg}/${place.sheet}`} nodes={nodes} edges={edges} onNodesChange={onNodesChange}
+        <Canvas key={sheetKey(place)} viewport={shown.viewports.get(sheetKey(place))} onViewport={v => { shown.viewports.set(sheetKey(place), v); }} nodes={nodes} edges={edges} onNodesChange={onNodesChange}
           tool={editable ? tool : 'select'} connecting={connecting}
           onCreate={create} onConnect={connect} onDrop={drop}
           onOpen={id => setDialog({ box: id })}
@@ -432,13 +445,16 @@ function Toolbox({ tool, setTool, editable }: { tool: Tool; setTool: (t: Tool) =
 
 interface BoxData extends Record<string, unknown> { box: Box; connecting: boolean }
 
-function Canvas({ nodes, edges, onNodesChange, tool, connecting, onCreate, onConnect, onDrop, onOpen, onOpenEdge, onMoved }: {
+function Canvas({ viewport, onViewport, nodes, edges, onNodesChange, tool, connecting, onCreate, onConnect, onDrop, onOpen, onOpenEdge, onMoved }: {
+  /** The part in view when the sheet was shown last; none: all of it is fitted in, once. */
+  viewport: Viewport | undefined; onViewport: (v: Viewport) => void;
   nodes: Node<BoxData>[]; edges: Edge[]; onNodesChange: Parameters<typeof ReactFlow<Node<BoxData>>>[0]['onNodesChange'];
   tool: Tool; connecting: boolean;
   onCreate: (kind: Kind, x: number, y: number) => void; onConnect: (from: string, to: string) => void; onDrop: (id: string, x: number, y: number) => void;
   onOpen: (id: string) => void; onOpenEdge: (id: string) => void; onMoved: (id: string, x: number, y: number) => void;
 }) {
   const flow = useReactFlow();
+  const [start] = useState(viewport);
   const [drawn, setDrawn] = useState<{ x0: number; y0: number; x1: number; y1: number } | null>(null);
   const area = useRef<HTMLDivElement>(null);
   const drawing = tool === 'entity' || tool === 'interface';
@@ -455,15 +471,15 @@ function Canvas({ nodes, edges, onNodesChange, tool, connecting, onCreate, onCon
         onDrop(id, p.x - 20, p.y - 12);
       }}>
       <Markers />
-      <ReactFlow nodes={nodes} edges={edges} nodeTypes={nodeTypes} onNodesChange={onNodesChange}
+      <ReactFlow nodes={nodes} edges={edges} nodeTypes={nodeTypes} edgeTypes={edgeTypes} onNodesChange={onNodesChange}
         onNodeDoubleClick={(_, n) => onOpen(n.id)} onEdgeDoubleClick={(_, e) => onOpenEdge(e.id)}
         onNodeDragStop={(_, n) => onMoved(n.id, n.position.x, n.position.y)}
         nodesConnectable={connecting} connectionMode={ConnectionMode.Loose} connectionRadius={60}
         onConnect={c => c.source && c.target && onConnect(c.source, c.target)}
-        zoomOnDoubleClick={false} snapToGrid snapGrid={[GRID, GRID]} fitView fitViewOptions={{ maxZoom: 1 }} minZoom={0.2} deleteKeyCode={null}>
+        zoomOnDoubleClick={false} snapToGrid snapGrid={[GRID, GRID]} defaultViewport={start} fitView={!start} fitViewOptions={{ maxZoom: 1 }} minZoom={0.2} deleteKeyCode={null}>
         <Background gap={GRID} />
         <Controls showInteractive={false} />
-        <MiniMap pannable zoomable nodeColor={n => ((n.data as BoxData).box.kind === 'interface' ? 'var(--mantine-color-green-2)' : 'var(--mantine-color-blue-2)')} />
+        <KeepViewport onChange={onViewport} />
       </ReactFlow>
       {drawing && (
         <div className="er-draw"
@@ -484,6 +500,14 @@ function Canvas({ nodes, edges, onNodesChange, tool, connecting, onCreate, onCon
       )}
     </div>
   );
+}
+
+/** Tells which part of the sheet is in view, whenever that changes. */
+function KeepViewport({ onChange }: { onChange: (v: Viewport) => void }) {
+  const { x, y, zoom } = useViewport();
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- onChange is given anew each render
+  useEffect(() => { onChange({ x, y, zoom }); }, [x, y, zoom]);
+  return null;
 }
 
 const marker = (m: Multiplicity) => `er-${m.toLowerCase()}`;
@@ -545,6 +569,29 @@ function BoxNode({ data, selected }: NodeProps<Node<BoxData>>) {
 }
 
 const nodeTypes = { box: BoxNode };
+
+/** An association's label: the names of its two ends, one below the other, so it fits between boxes next to each other. */
+const names = (source: string, target: string) => <><div>{source} /</div><div>{target}</div></>;
+
+/**
+ * A line between two boxes; its label is over the line (clear of its ends) and in front of the boxes, so one
+ * wider than the gap between them stays readable.
+ */
+function LineEdge({ id, sourceX, sourceY, sourcePosition, targetX, targetY, targetPosition, markerStart, markerEnd, label }: EdgeProps) {
+  const [path, x, y] = getSmoothStepPath({ sourceX, sourceY, sourcePosition, targetX, targetY, targetPosition });
+  return (
+    <>
+      <BaseEdge id={id} path={path} markerStart={markerStart} markerEnd={markerEnd} />
+      {label && (
+        <EdgeLabelRenderer>
+          <div className="er-edge-label nodrag nopan" style={{ transform: `translate(-50%, -100%) translate(${x}px, ${y - 10}px)` }}>{label}</div>
+        </EdgeLabelRenderer>
+      )}
+    </>
+  );
+}
+
+const edgeTypes = { line: LineEdge };
 
 // ── The tree: layers, their namespaces (nested), in each its interfaces, entities and sheets ─
 

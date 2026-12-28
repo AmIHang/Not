@@ -149,6 +149,18 @@ public sealed class UiTests : IAsyncLifetime
     public async Task UnknownMenu_IsNotFound(string url)
         => Assert.Equal(HttpStatusCode.NotFound, (await (await Start()).GetAsync(url)).StatusCode);
 
+    // ── Accent ────────────────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task Me_HasTheAccentOfTheLayers()
+    {
+        Assert.Null((await Get(await Start(), "/ui/auth/me"))["accent"]);
+
+        var me = await Get(await Start(UiSource.FromJson("""{ "Packages": {}, "Accent": { "": "teal", "dark": "cyan" } }""")), "/ui/auth/me");
+
+        Assert.Equal(("teal", "cyan"), ((string?)me["accent"]![""], (string?)me["accent"]!["dark"]));
+    }
+
     // ── Lists ─────────────────────────────────────────────────────────────────
 
     [Fact]

@@ -163,6 +163,22 @@ Schema-Zuordnung für VS Code mit. Während der Entwicklung am Framework: `dotne
 (der erste Build baut den Client; nach Änderungen daran in `ClientApp` `npm run build`, oder `npm run dev`). Nach einer Änderung an den Definitionen in
 `Core/NotSchema` die Schemas neu schreiben: `dotnet run --project Designer/NotDesigner -- schemas`.
 
+## Akzentfarbe
+
+Die Akzentfarbe der Anwendung (Buttons, Links, Auswahl) setzt ein Layer oben in seiner UI-Datei, im Designer unter
+Overview (für alle Themes) oder UI → Application (auch für einzelne):
+
+```yaml
+accent: teal                        # für alle Themes
+accent: "#12b886"                   # eine eigene Farbe (in Anführungszeichen: # beginnt sonst einen Kommentar)
+accent: { "": teal, dark: cyan }    # für das Dark Theme eine eigene
+```
+
+Ein Theme ohne eigene Farbe nimmt die für alle Themes (`""`); setzt kein Layer eine, gilt der Default des Clients (Blau).
+Ein höherer Layer überschreibt: Setzt er die Farbe für alle Themes, gelten auch die Farben einzelner Themes aus den
+Layern darunter nicht mehr; nennt er nur einzelne Themes, kommen sie dazu. Ob die Anwendung hell oder dunkel erscheint,
+sagt ihr Client (`<NotApp colorScheme="dark" />` oder `"auto"`, siehe `Client/README.md`).
+
 ## Was ein Layer mitbringt: Module Services
 
 Jeder Layer registriert in seinem Code, was er mitbringt: Module Services, Known Objects und Lookup-Filter. Der

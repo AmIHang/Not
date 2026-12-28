@@ -37,7 +37,7 @@ public static class NotPackager
             Id = definition.Id!.Value.ToString(),
             Version = NuGetVersion.Parse(definition.Version!),
             Title = definition.Name,
-            Description = $"The Not {definition.Kind} {definition.Name}: its layers, for projects that build on it.",
+            Description = !string.IsNullOrWhiteSpace(definition.Description) ? definition.Description : $"The Not {definition.Kind} {definition.Name}: its layers, for projects that build on it.",
         };
         builder.Authors.Add(definition.Name);
         builder.PackageTypes.Add(new PackageType(PackageType, new Version(1, 0)));
@@ -50,7 +50,7 @@ public static class NotPackager
             builder.Files.Add(new PhysicalPackageFile { SourcePath = file, TargetPath = $"{Folder}/{relative}" });
             return relative;
         }
-        var packaged = new NotProjectDefinition { Id = definition.Id, Name = definition.Name, Kind = definition.Kind, Version = definition.Version };
+        var packaged = new NotProjectDefinition { Id = definition.Id, Name = definition.Name, Kind = definition.Kind, Version = definition.Version, Description = definition.Description };
         foreach (var layer in project.Layers.Where(l => l.Own))
             packaged.Layers.Add(new NotProjectLayer
             {

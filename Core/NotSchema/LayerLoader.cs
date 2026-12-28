@@ -65,7 +65,7 @@ public static class LayerLoader
     /// </summary>
     public static UiDefinition ParseWorkflows(string yaml)
     {
-        var ui = Deserializer.Deserialize<UiDefinition?>(yaml) ?? new UiDefinition();
+        var ui = Entities(yaml, "A workflow file declares workflows only");
         var empty = new UiEntityDefinition();
         foreach (var (name, entity) in Declared(ui))
         {
@@ -86,7 +86,7 @@ public static class LayerLoader
     /// </summary>
     public static UiDefinition ParseRules(string yaml)
     {
-        var ui = Deserializer.Deserialize<UiDefinition?>(yaml) ?? new UiDefinition();
+        var ui = Entities(yaml, "A rule file declares rules only");
         var empty = System.Text.Json.JsonSerializer.Serialize(new UiEntityDefinition(), UiJson.Options);
         foreach (var (name, entity) in Declared(ui))
         {
@@ -107,7 +107,7 @@ public static class LayerLoader
     /// </summary>
     public static UiDefinition ParseEvents(string yaml)
     {
-        var ui = Deserializer.Deserialize<UiDefinition?>(yaml) ?? new UiDefinition();
+        var ui = Entities(yaml, "An event file declares events only");
         var empty = System.Text.Json.JsonSerializer.Serialize(new UiEntityDefinition(), UiJson.Options);
         foreach (var (name, entity) in Declared(ui))
         {
@@ -121,6 +121,13 @@ public static class LayerLoader
     }
 
     public static UiDefinition LoadEvents(string path) => ParseEvents(File.ReadAllText(path));
+
+    /// <summary>A file that only has entities: what belongs to the whole UI (the accent) is for UI files.</summary>
+    private static UiDefinition Entities(string yaml, string only)
+    {
+        var ui = Deserializer.Deserialize<UiDefinition?>(yaml) ?? new UiDefinition();
+        return ui.Accent == null ? ui : throw new ModelDefinitionException($"{only}: the accent belongs in a UI file.");
+    }
 
     private static IEnumerable<(string Name, UiEntityDefinition Ui)> Declared(UiDefinition ui)
         => ui.Packages.SelectMany(p => p.Value.Entities.Select(e => ($"{p.Key}.{e.Key}", e.Value)))

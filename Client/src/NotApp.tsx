@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import { Alert, AppShell, Burger, Button, Group, MantineProvider, Menu, SegmentedControl, Select, Title, type MantineThemeOverride } from '@mantine/core';
+import { useEffect, useMemo, useState } from 'react';
+import { Alert, AppShell, Burger, Button, Group, MantineProvider, Menu, SegmentedControl, Select, Title, type MantineColorScheme, type MantineThemeOverride } from '@mantine/core';
 import { DatesProvider } from '@mantine/dates';
 import { useDisclosure } from '@mantine/hooks';
 import dayjs from 'dayjs';
@@ -10,6 +10,7 @@ import './controls/builtIn';
 import { api, setLanguage, type Me, type MenuView } from './api';
 import { LoginView } from './views/LoginView';
 import { useRoute } from './route';
+import { withAccent } from './theme';
 import { MenuNav } from './views/MenuNav';
 import { useWorkflows } from './views/Workflow';
 import { ListView } from './views/ListView';
@@ -23,11 +24,14 @@ export interface NotAppProps {
   menu?: string;
   /** UI cultures to switch between; the first is used unless the browser's language is one of them. */
   languages?: string[];
+  /** Mantine's theme; the accent colour the layers set goes over its primaryColor (its own colors may be named there). */
   theme?: MantineThemeOverride;
+  /** The light (default) or dark theme, or auto: as the user's system has it. */
+  colorScheme?: MantineColorScheme;
 }
 
 /** An app shell around the server's UI: its menu as navigation, its lists and forms as views. */
-export function NotApp({ title = 'NotFramework', menu = 'main', languages = ['en', 'de'], theme }: NotAppProps) {
+export function NotApp({ title = 'NotFramework', menu = 'main', languages = ['en', 'de'], theme: given, colorScheme = 'light' }: NotAppProps) {
   const browser = navigator.language.slice(0, 2);
   const [language, setCurrent] = useState(languages.includes(browser) ? browser : languages[0]);
   const [nav, setNav] = useState<MenuView | null>(null);
@@ -38,6 +42,8 @@ export function NotApp({ title = 'NotFramework', menu = 'main', languages = ['en
   const workflows = useWorkflows();
   // Who is signed in (with security on the server); the views follow the user and their tenant.
   const [me, setMe] = useState<Me | null>(null);
+
+  const theme = useMemo(() => withAccent(given, me?.accent), [given, me?.accent]);
 
   setLanguage(language);
   dayjs.locale(language);
@@ -55,7 +61,7 @@ export function NotApp({ title = 'NotFramework', menu = 'main', languages = ['en
 
   if (!me) return null;
   if (!signedIn)
-    return <MantineProvider theme={theme}><LoginView me={me} title={title} onSignedIn={setMe} /></MantineProvider>;
+    return <MantineProvider theme={theme} defaultColorScheme={colorScheme}><LoginView me={me} title={title} onSignedIn={setMe} /></MantineProvider>;
 
   // A new language, user or tenant renders every view again, so texts and data come for them.
   const view = route.view === 'list' ? <ListView key={language + who + route.entity + route.list + route.lookup} {...route} />
@@ -64,7 +70,7 @@ export function NotApp({ title = 'NotFramework', menu = 'main', languages = ['en
   const user = me.user;
 
   return (
-    <MantineProvider theme={theme}>
+    <MantineProvider theme={theme} defaultColorScheme={colorScheme}>
       <DatesProvider settings={{ locale: language }}>
       <AppShell header={{ height: 56 }} navbar={{ width: 260, breakpoint: 'sm', collapsed: { mobile: !opened } }} padding="md">
         <AppShell.Header>

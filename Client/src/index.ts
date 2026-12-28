@@ -2,6 +2,7 @@
 // controls (control-source in its UI files) with registerControl.
 export { NotApp, type NotAppProps } from './NotApp';
 export { registerControl, resolveControl, type Control, type ControlProps } from './registry';
+export { ColorButton, ColorField, toHex, type ColorFieldProps } from './controls/ColorField';
 export { api, setLanguage, ValidationError } from './api';
 export type * from './api';
 export { display } from './display';

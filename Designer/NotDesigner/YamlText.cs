@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.RegularExpressions;
 using YamlDotNet.RepresentationModel;
+using ScalarStyle = YamlDotNet.Core.ScalarStyle;
 using MappingStyle = YamlDotNet.Core.Events.MappingStyle;
 using SequenceStyle = YamlDotNet.Core.Events.SequenceStyle;
 
@@ -80,6 +81,18 @@ public sealed partial class YamlText
     private static readonly System.Text.Json.JsonSerializerOptions Quoted = new() { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
     /// <summary>
+    /// A text as the value of a key of a block mapping: several lines as they are, below the key (|-); one line as
+    /// <see cref="Scalar"/>. Without the space around the text and at the ends of its lines.
+    /// </summary>
+    public static string Prose(string text)
+    {
+        var lines = text.Trim().ReplaceLineEndings("\n").Split('\n').Select(l => l.TrimEnd()).ToList();
+        return lines.Count == 1 || lines.Any(l => l.Any(c => char.IsControl(c) && c != '\t')) ? Scalar(string.Join('\n', lines)) : $"{Literal}\n{string.Join('\n', lines)}";
+    }
+
+    private const string Literal = "|-";
+
+    /// <summary>
     /// A key as YAML: plain where it is a name (on, yes, no stay plain: a key is read as text); else quoted, e.g. "" for
     /// the fallback of a text.
     /// </summary>
@@ -116,6 +129,9 @@ public sealed partial class YamlText
     /// </summary>
     private int EndOf(YamlNode node)
     {
+        // A text in lines of its own (|, >) ends for the parser where the next key starts: its last line is the end.
+        if (node is YamlScalarNode { Style: ScalarStyle.Literal or ScalarStyle.Folded })
+            return (int)node.Start.Index + Text[(int)node.Start.Index..(int)node.End.Index].TrimEnd().Length;
         if (node is YamlScalarNode || !IsFlow(node))
             return (int)node.End.Index;
         var depth = 0;
@@ -197,7 +213,8 @@ public sealed partial class YamlText
             {
                 // A block value goes with the rest of its last line: a comment there was about it.
                 var after = After(value, Column((int)keyNode.Start.Index));
-                if (IsFlow(old))
+                // Above lines of a text, a comment after the old value has no place.
+                if (IsFlow(old) && !value.StartsWith(Literal + "\n", StringComparison.Ordinal))
                     Splice(ColonAfter(keyNode) + 1, EndOf(old), after.TrimEnd('\n'));
                 else
                     Splice(ColonAfter(keyNode) + 1, NextLine(ContentEnd(old)), after);
@@ -219,12 +236,26 @@ public sealed partial class YamlText
             InsertLines(NextLine(ContentEnd(map)), line);
     }
 
+    /// <summary>Sets a new key of a mapping before its first one; comments above that one stay above both.</summary>
+    public void Prepend(At at, string key, string value)
+    {
+        var map = at(Root);
+        if (IsFlow(map))
+        {
+            Set(at, key, value, [.. map.Children.Keys.OfType<YamlScalarNode>().Select(k => k.Value!)]);
+            return;
+        }
+        var first = (int)map.Children[0].Key.Start.Index;
+        InsertLines(LineStart(first), $"{Spaces(Column(first))}{Key(key)}:{After(value, Column(first))}");
+    }
+
     /// <summary>
     /// A value after its key's colon: " value" for one line; block lines (indented from 0) below the key, two further in
     /// than it (at <paramref name="column"/>). Ends with a line break.
     /// </summary>
     private static string After(string value, int column)
         => !value.Contains('\n') ? $" {value}{_newLine}"
+            : value.StartsWith(Literal + "\n", StringComparison.Ordinal) ? $" {Literal}{After(value[Literal.Length..].TrimStart('\n') + "\n", column)}"
             : _newLine + string.Concat(value.ReplaceLineEndings("\n").TrimEnd('\n').Split('\n').Select(l => (l == "" ? "" : Spaces(column + 2) + l) + _newLine));
 
     // ── Comments ──────────────────────────────────────────────────────────────

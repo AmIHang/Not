@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using Not.Schema;
 using YamlDotNet.RepresentationModel;
@@ -16,8 +17,18 @@ namespace Not.Designer;
 /// <param name="File">The layer's UI file the designer edits (relative to the project), null until there is one.</param>
 /// <param name="App">Where the project's app runs while developing (its launch settings), if it has one.</param>
 /// <param name="Kind">Which of the layer's files: ui, workflows, rules or events.</param>
+/// <param name="Accent">The application's accent colour (of the kind ui only).</param>
 public sealed record UiView(string Version, string Layer, string? File, IReadOnlyList<string> Languages, IReadOnlyList<UiEntityView> Entities, string? App,
-    string Kind = "ui");
+    string Kind = "ui", UiAccentView? Accent = null);
+
+/// <summary>
+/// The accent colour: <see cref="Own"/> what the file sets (a colour, or a map from theme to colour; null: nothing),
+/// <see cref="Below"/> what the lower layers do, <see cref="Origin"/> the highest of them that sets one.
+/// </summary>
+public sealed record UiAccentView(JsonNode? Own, JsonNode? Below, string? Origin);
+
+/// <summary>The accent colour as the file shall have it (null: it sets none).</summary>
+public sealed record AccentChange(JsonNode? Value);
 
 /// <summary>
 /// An entity: <see cref="Below"/> the UI without the edited file, <see cref="Own"/> what the file sets for it (null: nothing),
@@ -29,8 +40,12 @@ public sealed record UiEntityView(string FullName, string? Layer, IReadOnlyList<
 /// <summary>A property, reference, collection or custom feature of an entity; type: of a property, or the class referred to.</summary>
 public sealed record UiMember(string Name, string Kind, string? Type);
 
-/// <summary>A save: the entities whose part of the UI file changes, as it shall be (null: the file sets nothing for it).</summary>
-public sealed record UiChange(string Path, string Version, string Layer, Dictionary<string, JsonObject?> Entities, string? Kind = null);
+/// <summary>
+/// A save: the entities whose part of the UI file changes, as it shall be (null: the file sets nothing for it), and the
+/// accent colour if that changes (null: it stays).
+/// </summary>
+public sealed record UiChange(string Path, string Version, string Layer, Dictionary<string, JsonObject?> Entities, string? Kind = null,
+    AccentChange? Accent = null);
 
 /// <summary>
 /// A kind of a layer's files the designer edits per entity: the UI, or its workflows, rules or events (each in files
@@ -90,10 +105,9 @@ public static partial class UiDesign
         var edited = kind.Files(layer.Files).FirstOrDefault();
         // Below is the lower layers alone: the layer's other files add nothing to the kind's section, but may refer to
         // the edited file (a UI command to its workflow), which would not merge without it.
-        var lower = project.Layers.TakeWhile(l => l.Name != layer.Name).ToList();
-        var below = ModelMerger.Merge(project.Layers.SelectMany(l => l.Definitions), project.Top,
-            Kinds.SelectMany(k => lower.SelectMany(l => k.Files(l.Files)).Select(f => k.Parse(File.ReadAllText(f))))).Ui;
-        var own = edited != null && File.Exists(edited) ? EntitiesIn(YamlTree.Parse(File.ReadAllText(edited))) : [];
+        var below = BelowUi(project, layer);
+        var file = edited != null && File.Exists(edited) ? YamlTree.Parse(File.ReadAllText(edited)) : [];
+        var own = EntitiesIn(file);
         var model = project.Merge();
         var classes = model.Classes.ToDictionary(c => c.FullName);
         var origins = Origins(project, layer, kind, edited);
@@ -110,8 +124,58 @@ public static partial class UiDesign
             Cultures(o, languages);
         var folder = System.IO.Path.GetDirectoryName(project.Path)!;
         return new UiView(Version(project, layer, kind), layer.Name, edited == null ? null : System.IO.Path.GetRelativePath(folder, edited).Replace('\\', '/'),
-            [.. languages], entities, AppUrl(folder), kind.Key);
+            [.. languages], entities, AppUrl(folder), kind.Key,
+            kind.Section != null ? null : Accent(project, layer, below));
     }
+
+    /// <summary>The merged UI of the layers below one.</summary>
+    private static UiDefinition BelowUi(ResolvedProject project, ResolvedLayer layer)
+    {
+        var lower = project.Layers.TakeWhile(l => l.Name != layer.Name).ToList();
+        return ModelMerger.Merge(project.Layers.SelectMany(l => l.Definitions), project.Top,
+            Kinds.SelectMany(k => lower.SelectMany(l => k.Files(l.Files)).Select(f => k.Parse(File.ReadAllText(f))))).Ui;
+    }
+
+    private static UiAccentView Accent(ResolvedProject project, ResolvedLayer layer, UiDefinition below)
+    {
+        var edited = Kinds[0].Files(layer.Files).FirstOrDefault();
+        var own = edited != null && File.Exists(edited) ? YamlTree.Parse(File.ReadAllText(edited))[AccentKey] : null;
+        return new UiAccentView(own?.DeepClone(), JsonSerializer.SerializeToNode(below.Accent), AccentOrigin(project, layer, Kinds[0], edited));
+    }
+
+    /// <summary>The accent colour as the project's top layer has it.</summary>
+    internal static UiAccentView Accent(ResolvedProject project)
+    {
+        var top = project.Layers.First(l => l.Name == project.Top);
+        return Accent(project, top, BelowUi(project, top));
+    }
+
+    /// <summary>Sets the top layer's accent colour for every theme ("": none); its colours of single themes stay.</summary>
+    internal static void SetAccent(string path, string color, IProjectStore store)
+    {
+        var view = Load(path);
+        var colors = new JsonObject();
+        if (color != "")
+            colors[""] = color;
+        if (view.Accent!.Own is JsonObject own)
+            foreach (var (theme, value) in own.Where(o => o.Key != ""))
+                colors[theme] = value?.DeepClone();
+        JsonNode? accent = colors.Count == 0 ? null : colors.Count == 1 && color != "" ? color : colors;
+        Save(new UiChange(path, view.Version, view.Layer, [], Accent: new AccentChange(accent)), store);
+    }
+
+    private const string AccentKey = "accent";
+
+    /// <summary>The files of the kind below the edited one, in their order, each with its layer.</summary>
+    private static IEnumerable<(string File, string Layer)> Below(ResolvedProject project, ResolvedLayer layer, FileKind kind, string? edited)
+    {
+        var files = project.Layers.SelectMany(l => kind.Files(l.Files).Select(f => (File: f, Layer: l.Name)));
+        return edited == null ? files.Where(f => f.Layer != layer.Name) : files.TakeWhile(f => f.File != edited);
+    }
+
+    /// <summary>The highest layer below the edited file that sets the accent colour.</summary>
+    private static string? AccentOrigin(ResolvedProject project, ResolvedLayer layer, FileKind kind, string? edited)
+        => Below(project, layer, kind, edited).LastOrDefault(f => YamlTree.Parse(File.ReadAllText(f.File))[AccentKey] != null).Layer;
 
     /// <summary>The address of the project's web app: the first applicationUrl of a launch settings file next to the project file.</summary>
     private static string? AppUrl(string folder)
@@ -153,14 +217,11 @@ public static partial class UiDesign
     /// <summary>Per entity and unit, the highest layer whose file of the kind sets it, of the files below the edited one.</summary>
     private static Dictionary<string, Dictionary<string, string>> Origins(ResolvedProject project, ResolvedLayer layer, FileKind kind, string? edited)
     {
-        var layerOf = project.Layers.SelectMany(l => kind.Files(l.Files).Select(f => (File: f, l.Name))).GroupBy(x => x.File).ToDictionary(g => g.Key, g => g.First().Name);
-        var files = FilesOf(project, kind).ToList();
-        var below = edited == null ? files.Where(f => layerOf[f] != layer.Name) : files.TakeWhile(f => f != edited);
         var result = new Dictionary<string, Dictionary<string, string>>();
-        foreach (var file in below)
+        foreach (var (file, name) in Below(project, layer, kind, edited))
             foreach (var (full, entity) in EntitiesIn(YamlTree.Parse(File.ReadAllText(file))))
                 foreach (var unit in Units(entity, kind))
-                    (result.TryGetValue(full, out var units) ? units : result[full] = [])[unit] = layerOf[file];
+                    (result.TryGetValue(full, out var units) ? units : result[full] = [])[unit] = name;
         return result;
     }
 
@@ -261,7 +322,10 @@ public static partial class UiDesign
         var file = kind.Files(layer.Files).FirstOrDefault() ?? ModelDesign.NewLayerFile(project, layer, kind.Key, kind.Extension, kind.Before, files);
         var old = File.Exists(file) ? File.ReadAllText(file) : null;
         var origins = Origins(project, layer, kind, file);
-        var text = Write(old, layer.Name, change.Entities, full => origins.GetValueOrDefault(full), kind);
+        if (change.Accent != null && kind.Section != null)
+            throw new ArgumentException("The accent belongs in a UI file.");
+        var text = Write(old, layer.Name, change.Entities, full => origins.GetValueOrDefault(full), kind, change.Accent,
+            kind.Section == null ? AccentOrigin(project, layer, kind, file) : null);
 
         // The check: the whole model with the file as it would be (a new file too: before, a new UI file was not checked at all).
         MergeWith(project, kind, layer, file, text);
@@ -285,7 +349,7 @@ public static partial class UiDesign
 
     /// <summary>The file's text with the entities as given: each where the file has it (in its package, or named in full), new ones in their package.</summary>
     internal static string Write(string? old, string layer, IReadOnlyDictionary<string, JsonObject?> entities,
-        Func<string, IReadOnlyDictionary<string, string>?>? origins = null, FileKind? kind = null)
+        Func<string, IReadOnlyDictionary<string, string>?>? origins = null, FileKind? kind = null, AccentChange? accent = null, string? accentOrigin = null)
     {
         kind ??= Kinds[0];
         YamlText? yaml = null;
@@ -301,7 +365,7 @@ public static partial class UiDesign
                 var package = (JsonObject)(packages[ns] ??= new JsonObject { ["entities"] = new JsonObject() });
                 ((JsonObject)package["entities"]!)[name] = entity!.DeepClone();
             }
-            if (packages.Count == 0)
+            if (packages.Count == 0 && accent?.Value == null)
                 return old ?? "";
             var head = old?.TrimEnd() is { Length: > 0 } comments ? comments + "\n" : Header(kind, layer);
             yaml = new YamlText(head + YamlTree.Block(new JsonObject { ["packages"] = packages }, Identity));
@@ -309,8 +373,19 @@ public static partial class UiDesign
         else
             foreach (var (full, entity) in entities)
                 Put(yaml, full, entity is { Count: > 0 } ? (JsonObject)entity.DeepClone() : null);
+        if (accent != null)
+        {
+            // A file that only had the accent keeps a key: an empty mapping is no UI file.
+            if (accent.Value == null && yaml.Root.Children.Count == 1 && YamlText.Get(yaml.Root, AccentKey) != null)
+                yaml.Set(r => r, "packages", "{}");
+            // It is about the whole file: a new one goes on top.
+            if (accent.Value is { } color && YamlText.Get(yaml.Root, AccentKey) == null)
+                yaml.Prepend(r => r, AccentKey, YamlTree.Render(color, AccentKey));
+            else
+                YamlTree.Apply(yaml, r => r, AccentKey, accent.Value?.DeepClone());
+        }
         if (origins != null)
-            Markers(yaml, origins, kind);
+            Markers(yaml, origins, kind, accentOrigin);
         return yaml.Result;
     }
 
@@ -330,9 +405,11 @@ public static partial class UiDesign
     /// "# BEGIN Override of Security" and "# END Override of Security" around each unit the file sets that a layer below
     /// sets too (the highest one named), anew on every save: markers of what no longer overrides go.
     /// </summary>
-    private static void Markers(YamlText yaml, Func<string, IReadOnlyDictionary<string, string>?> origins, FileKind kind)
+    private static void Markers(YamlText yaml, Func<string, IReadOnlyDictionary<string, string>?> origins, FileKind kind, string? accentOrigin)
     {
         yaml.RemoveComments(Marker());
+        if (accentOrigin != null && YamlText.Get(yaml.Root, AccentKey) != null && !YamlText.IsFlow(yaml.Root))
+            yaml.Wrap(r => r, AccentKey, $"BEGIN Override of {accentOrigin}", $"END Override of {accentOrigin}");
         static YamlText.At At(IReadOnlyList<string> path) => root => path.Aggregate(root, (map, key) => (YamlMappingNode)YamlText.Get(map, key)!);
         var wrapped = new Dictionary<string, (List<string> Path, SortedSet<string> Layers)>();
         var entries = new List<(List<string> Entity, string Section, string Id, string Layer)>();

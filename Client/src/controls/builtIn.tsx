@@ -6,6 +6,7 @@ import { useDebouncedValue } from '@mantine/hooks';
 import dayjs from 'dayjs';
 import { api, getLanguage, isReference, type Reference, type Translations, type Value } from '../api';
 import { registerControl, type ControlProps } from '../registry';
+import { ColorField } from './ColorField';
 import { display } from '../display';
 
 const common = (p: ControlProps) => ({
@@ -103,6 +104,12 @@ function DateControl(p: ControlProps) {
     onChange={v => send(v, 'YYYY-MM-DDTHH:mm:ss')} />;
 }
 
+/** A text property that holds a colour, as #rrggbb. */
+function ColorControl(p: ControlProps) {
+  return <ColorField {...common(p)} pickerLabel={p.label ?? p.field.name} value={(p.value as string | null) ?? ''}
+    onChange={hex => p.onChange(hex === '' ? null : hex)} />;
+}
+
 /** A value feature with fixed items. */
 function SelectControl(p: ControlProps) {
   return <Select {...common(p)} clearable={!p.field.required || p.mode === 'filter'} data={p.field.items ?? []}
@@ -157,6 +164,7 @@ registerControl('multiline', MultilineControl);
 registerControl('number', NumberControl);
 registerControl('checkbox', CheckboxControl);
 registerControl('date', DateControl);
+registerControl('color', ColorControl);
 registerControl('select', SelectControl);
 // A dropdown chooses objects for a reference and items for a value feature.
 registerControl('dropdown', p => (p.field.type === 'reference' ? <LookupControl {...p} /> : <SelectControl {...p} />));
@@ -166,3 +174,4 @@ registerControl('lookup', LookupControl);
 registerControl('TextBox', TextControl);
 registerControl('Label', LabelControl);
 registerControl('DatePicker', DateControl);
+registerControl('ColorPicker', ColorControl);

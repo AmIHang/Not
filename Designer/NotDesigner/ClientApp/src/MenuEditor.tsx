@@ -231,20 +231,20 @@ function ItemSettings({ node, entities, languages, replaces, onChange, onRename,
               onBlur={() => { if (name !== node.name && /^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) onRename(name); }} />}
         {node.kind !== 'reference' && <>
           <TextsField label="Title" languages={languages} path={['title']} {...field} />
-          <Group grow align="flex-start">
+          <Group grow align="flex-end">
             <ValueField label="Icon" kind="text" path={['icon']} {...field} />
             <ValueField label="Priority" kind="number" path={['priority']} {...field} />
           </Group>
           <ValueField label="Shown if (expression)" kind="text" path={['filter']} {...field} />
         </>}
         {node.kind === 'command' && <>
-          <Group grow align="flex-start">
+          <Group grow align="flex-end">
             <ValueField label="Workflow" kind="select" data={['View', 'Add', 'Custom']} path={['workflowType']} {...field} />
             <ValueField label="Shortcut" kind="text" path={['shortcut']} {...field} />
           </Group>
           <ValueField label="Entity" kind="select" data={full} path={['workflowEntity']} {...field} />
           <ValueField label="Workflow name (Custom)" kind="text" path={['workflowName']} {...field} />
-          <Group grow align="flex-start">
+          <Group grow align="flex-end">
             <ValueField label="List" kind="text" path={['style', 'list']} {...field} />
             <ValueField label="Form" kind="text" path={['style', 'form-name']} {...field} />
             <ValueField label="Lookup" kind="text" path={['style', 'lookup']} {...field} />

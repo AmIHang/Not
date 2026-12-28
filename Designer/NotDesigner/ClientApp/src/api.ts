@@ -6,16 +6,21 @@ export interface Defaults { folder: string; frameworkPath: string | null; git: s
 /** A version of the framework: a branch of its repository (release/1.0 is 1.0); experimental ones are main and the others. */
 export interface FrameworkVersion { name: string; branch: string; experimental: boolean }
 
-export interface ClassSummary { name: string; fullName: string; base: string | null; properties: number; interfaces: string[] }
-export interface LayerSummary {
-  name: string; namespace: string; own: boolean; files: string[]; dependsOn: string[];
-  classes: ClassSummary[];
-  /** Classes of lower layers this layer adds properties to. */
-  extends: string[];
-}
 /** path null: from its package. */
 export interface ReferenceSummary { id: string | null; name: string; version: string | null; path: string | null; git: string | null; branch: string | null }
-export interface ProjectSummary { name: string; kind: ProjectKind; version: string | null; path: string; top: string; references: ReferenceSummary[]; layers: LayerSummary[] }
+/**
+ * A module the project uses: a layer of another project (which may hold several, e.g. Not: System and Security), that
+ * project's version and file, where it was found, and the project that refers to it (via; null: the opened one itself).
+ */
+export interface ModuleSummary {
+  name: string; project: string; version: string | null; path: string; source: 'Folder' | 'Git' | 'Package' | 'UserFile'; branch: string | null; via: string | null;
+}
+/** references: what the project's file refers to; modules: those it uses, the lowest first; accent: the top layer's. */
+export interface ProjectSummary {
+  name: string; kind: ProjectKind; version: string | null; description: string | null; path: string; accent: UiAccent; references: ReferenceSummary[]; modules: ModuleSummary[];
+}
+/** What the overview changes: only the values given ("": none). accent: the top layer's colour for every theme. */
+export type ProjectChange = Partial<Record<'name' | 'version' | 'description' | 'accent', string>>;
 
 /** An application is hosted; a module only gives layers to other projects. */
 export type ProjectKind = 'application' | 'module';
@@ -48,6 +53,7 @@ export const api = {
   versions: (git: string, experimental: boolean) =>
     call<FrameworkVersion[]>('GET', `/versions?git=${encodeURIComponent(git)}&experimental=${experimental}`),
   open: (path: string) => call<ProjectSummary>('GET', `/project?path=${encodeURIComponent(path)}`),
+  change: (path: string, change: ProjectChange) => call<ProjectSummary>('PUT', '/project', { path, ...change }),
   create: (project: NewProject) => call<{ project: ProjectSummary; log: string[] }>('POST', '/project', project),
   /**
    * Hears of changes of the project's files (by an editor, an AI agent, git or another designer): onChange with the
@@ -154,13 +160,21 @@ export interface UiEntity { fullName: string; layer: string | null; members: UiM
 /** app: where the project's app runs while developing (it reads its UI again when the files change). */
 /** kind: which of the layer's files: ui, workflows, rules or events. */
 export type UiKind = 'ui' | 'workflows' | 'rules' | 'events';
-export interface UiView { version: string; layer: string; file: string | null; languages: string[]; entities: UiEntity[]; app: string | null; kind: UiKind }
+/** accent: the application's accent colour (of the kind ui only). */
+export interface UiView {
+  version: string; layer: string; file: string | null; languages: string[]; entities: UiEntity[]; app: string | null; kind: UiKind; accent: UiAccent | null;
+}
+/** A colour, or a map from theme to colour ("": every theme not named): what the file sets, what the lower layers do, the highest of them that does. */
+export interface UiAccent { own: Yaml; below: Yaml; origin: string | null }
 
 export const ui = {
   load: (path: string, kind: UiKind = 'ui') => call<UiView>('GET', `/ui?path=${encodeURIComponent(path)}&kind=${kind}`),
-  /** Saves the entities whose part of the file changes, as it shall be (null: the file sets nothing for it). */
-  save: (path: string, version: string, layer: string, entities: Record<string, YamlObject | null>, kind: UiKind = 'ui') =>
-    call<{ ui: UiView; written: string[] }>('POST', '/ui', { path, version, layer, entities, kind }),
+  /**
+   * Saves the entities whose part of the file changes, as it shall be (null: the file sets nothing for it), and the
+   * accent if that changes (undefined: it stays; value null: the file sets none).
+   */
+  save: (path: string, version: string, layer: string, entities: Record<string, YamlObject | null>, kind: UiKind = 'ui', accent?: { value: Yaml }) =>
+    call<{ ui: UiView; written: string[] }>('POST', '/ui', { path, version, layer, entities, kind, accent }),
 };
 
 // ── Update scripts ────────────────────────────────────────────────────────────

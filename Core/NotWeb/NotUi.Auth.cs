@@ -38,7 +38,7 @@ public static partial class NotUi
     private static async Task<IResult> Me(HttpContext http, ISessionFactory sessions, IServiceProvider services, UiRepository ui)
     {
         if (services.GetService<NotSecurityOptions>() is not { } options)
-            return Results.Ok(new JsonObject { ["security"] = false });
+            return Results.Ok(new JsonObject { ["security"] = false, ["accent"] = Accent(ui) });
         using var session = sessions.Create();
         return Results.Ok(await MeOf(http.User, session, options, ui));
     }
@@ -168,8 +168,12 @@ public static partial class NotUi
         ["passwordLogin"] = options.PasswordLogin,
         ["providers"] = new JsonArray([.. options.Providers.Select(p => (JsonNode)new JsonObject { ["name"] = p.Key, ["title"] = p.Value.Title ?? p.Key })]),
         ["user"] = null,
+        ["accent"] = Accent(ui),
         ["texts"] = AuthTexts(ui),
     };
+
+    /// <summary>The accent colour by theme ("": every other one), null if no layer sets one; here, as the sign-in page has it too.</summary>
+    private static JsonNode? Accent(UiRepository ui) => System.Text.Json.JsonSerializer.SerializeToNode(ui.Source.Definition.Accent);
 
     private static JsonObject AuthTexts(UiRepository ui) => new(new[] { UiMessages.Username, UiMessages.Password, UiMessages.SignIn, UiMessages.SignOut, UiMessages.SignInWith, UiMessages.ExternalLoginFailed,
         UiMessages.ChangePassword, UiMessages.CurrentPassword, UiMessages.NewPassword, UiMessages.PasswordChanged, UiMessages.Save }

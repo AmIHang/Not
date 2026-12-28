@@ -11,7 +11,8 @@ is in `__Not__` (do not change it here).
   associations.
 - `__Name__.Model/__name__.ui.yaml`: how the classes show (features, lists, forms, lookups, menus; `main` is the
   navigation). Workflows, rules and events go into files of their own (`*.workflows.yaml`, `*.rules.yaml`,
-  `*.events.yaml`), which the project file lists for the layer. They are laid out like the UI file.
+  `*.events.yaml`), which the project file lists for the layer. They are laid out like the UI file. `accent` at the top of the UI
+  file is the application's accent colour: `accent: teal` or `accent: "#12b886"`, or by theme `accent: { "": teal, dark: cyan }`.
 - `__Name__.Model/Logic/__Name__Layer.cs`: what the layer brings along in code, in its `Register`: module services
   (`class DocumentService : ModuleService<DocumentService>`, their settings are their properties), known objects and
   lookup filters. Every project built on the layer has them. A higher layer that registers the same service again (or

@@ -10,7 +10,12 @@
     "skipLibCheck": true,
     "isolatedModules": true,
     "noEmit": true,
-    "types": ["vite/client"]
+    "types": ["vite/client"],
+    "paths": {
+      "react": ["./node_modules/@types/react"],
+      "react/*": ["./node_modules/@types/react/*"],
+      "@mantine/core": ["./node_modules/@mantine/core"]
+    }
   },
   "include": ["src", "vite.config.ts"]
 }

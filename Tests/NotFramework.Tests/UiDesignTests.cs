@@ -105,6 +105,115 @@ public sealed class UiDesignTests : IDisposable
     }
 
     [Fact]
+    public void TheAccent_GoesOnTopOfTheFile_ChangesInPlace_AndGoesAgain()
+    {
+        UiView Save(UiView from, JsonNode? accent) => UiDesign.Save(new UiChange(Project, from.Version, "Shop", [], Accent: new AccentChange(accent)), new Store()).View;
+        string Head() => string.Join('\n', File.ReadAllText(UiFile).ReplaceLineEndings("\n").Split('\n').Take(3));
+        var before = Create();
+        var text = File.ReadAllText(UiFile);
+
+        var view = Save(before, "teal");
+        Assert.Equal("# How the Shop shows its things.\naccent: teal\npackages:", Head());
+        Assert.Equal(("teal", null, null), (view.Accent!.Own!.GetValue<string>(), view.Accent.Below, view.Accent.Origin));
+
+        view = Save(view, new JsonObject { [""] = "teal", ["dark"] = "cyan" });
+        Assert.Equal("# How the Shop shows its things.\naccent: { \"\": teal, dark: cyan }\npackages:", Head());
+
+        // A save of entities alone keeps it.
+        view = UiDesign.Save(new UiChange(Project, view.Version, "Shop", []), new Store()).View;
+        Assert.Equal("cyan", view.Accent!.Own!["dark"]!.GetValue<string>());
+
+        view = Save(view, null);
+        Assert.Null(view.Accent!.Own);
+        Assert.Equal(text.ReplaceLineEndings("\n"), File.ReadAllText(UiFile).ReplaceLineEndings("\n"));
+    }
+
+    private ProjectSummary Change(string? name = null, string? version = null, string? description = null, string? accent = null)
+        => ProjectDetails.Save(new ProjectChange(Project, name, version, description, accent), new DiskStore());
+
+    [Fact]
+    public void TheProjectsData_ChangesInPlace_AndOnlyWhatIsGiven()
+    {
+        Create();
+        var text = File.ReadAllText(Project).ReplaceLineEndings("\n");
+        string Now() => File.ReadAllText(Project).ReplaceLineEndings("\n");
+
+        var summary = Change(name: "Web Shop", version: "1.2", description: "  Sells things: # all kinds.  \r\n\r\n  - and more\n");
+
+        Assert.Equal(("Web Shop", "1.2.0", "Sells things: # all kinds.\n\n  - and more"), (summary.Name, summary.Version, summary.Description));
+        Assert.Contains("version: 1.2.0\ndescription: |-\n  Sells things: # all kinds.\n\n    - and more\n", Now());
+        var several = Now();
+
+        // Shorter lines, one line, and none: what is below stays as it was.
+        Assert.Equal("Two\nlines", Change(description: "Two\nlines").Description);
+        Assert.Contains("description: |-\n  Two\n  lines\n", Now());
+        Assert.Equal("One: line", Change(description: "One: line").Description);
+        Assert.Contains("description: \"One: line\"\n", Now());
+        Change(description: summary.Description);
+        Assert.Equal(several, Now());
+        summary = Change(description: "");
+        Assert.Equal((null, "Web Shop", "1.2.0"), (summary.Description, summary.Name, summary.Version));
+        Assert.Equal(text.Split('\n').Where(l => !l.StartsWith("name:") && !l.StartsWith("version:")),
+            Now().Split('\n').Where(l => !l.StartsWith("name:") && !l.StartsWith("version:")));
+    }
+
+    [Theory]
+    [InlineData("", null, null, "The name starts with a letter")]
+    [InlineData("a -- b", null, null, "The name starts with a letter")]
+    [InlineData(null, "1.x", null, "'1.x' is no version")]
+    [InlineData("Fine", null, "#12", "'#12' is no hex colour")]
+    public void ProjectDataThatIsWrong_IsRejected_AndNothingIsWritten(string? name, string? version, string? accent, string message)
+    {
+        Create();
+        var (project, ui) = (File.ReadAllText(Project), File.ReadAllText(UiFile));
+
+        var problem = Assert.ThrowsAny<Exception>(() => Change(name, version, accent: accent));
+
+        Assert.Contains(message, problem.Message);
+        Assert.Equal((project, ui), (File.ReadAllText(Project), File.ReadAllText(UiFile)));
+    }
+
+    [Fact]
+    public void TheProjectsAccent_IsItsTopLayers_AndLeavesThoseOfSingleThemes()
+    {
+        Create();
+
+        Assert.Equal("#12b886", Change(accent: "#12b886").Accent.Own!.GetValue<string>());
+        Assert.Contains("\naccent: \"#12b886\"\n", File.ReadAllText(UiFile).ReplaceLineEndings("\n"));
+
+        File.WriteAllText(UiFile, File.ReadAllText(UiFile).Replace("accent: \"#12b886\"", "accent: { dark: cyan }"));
+        Change(accent: "#ff0000");
+        Assert.Contains("\naccent: { \"\": \"#ff0000\", dark: cyan }\n", File.ReadAllText(UiFile).ReplaceLineEndings("\n"));
+        Change(accent: "");
+        Assert.Contains("\naccent: { dark: cyan }\n", File.ReadAllText(UiFile).ReplaceLineEndings("\n"));
+    }
+
+    [Fact]
+    public void TheProjectsAccent_OfALayerWithoutAUiFile_KeepsTheOtherChanges()
+    {
+        Create(ui: null);
+
+        var summary = Change(name: "Other", accent: "#12b886");
+
+        Assert.Equal(("Other", "#12b886"), (summary.Name, summary.Accent.Own!.GetValue<string>()));
+        Assert.Contains("ui: [", File.ReadAllText(Project));
+    }
+
+    [Fact]
+    public void TheAccent_OfALayerWithoutAUiFile_MakesOne_AndLeavesItValidWhenItGoes()
+    {
+        var view = Create(ui: null);
+
+        view = UiDesign.Save(new UiChange(Project, view.Version, "Shop", [], Accent: new AccentChange("teal")), new Store()).View;
+        Assert.Equal("teal", view.Accent!.Own!.GetValue<string>());
+        Assert.Contains("accent: teal\n", File.ReadAllText(UiFile).ReplaceLineEndings("\n"));
+
+        view = UiDesign.Save(new UiChange(Project, view.Version, "Shop", [], Accent: new AccentChange(null)), new Store()).View;
+        Assert.Null(view.Accent!.Own);
+        Assert.DoesNotContain("accent", File.ReadAllText(UiFile));
+    }
+
+    [Fact]
     public void Removing_WhatTheFileSetsForAnEntity_LeavesTheFileValid()
     {
         var view = Create();

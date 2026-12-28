@@ -427,3 +427,7 @@ Designer/NotDesigner/wwwroot/
 
 # A developer's own folders for projects one builds on (see NotProjectOverrides)
 *.notproject.user
+
+# Samples to try the framework and the designer with
+Samples/Contacts/
+Samples/Shop/

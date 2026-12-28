@@ -97,6 +97,38 @@ public class UiMergeTests
     /// <summary>A text of the merged UI for a culture.</summary>
     private static object? Text(object? texts, string culture = "") => ((Dictionary<string, object?>)texts!)[culture];
 
+    private static string Accent(params string[] ui)
+        => Merge(ui).Ui.Accent is Dictionary<string, object?> colors ? string.Join(", ", colors.OrderBy(c => c.Key, StringComparer.Ordinal).Select(c => $"{c.Key}={c.Value}")) : "none";
+
+    [Fact]
+    public void TheAccent_IsForEveryThemeOrByTheme_AndAHigherColourForEveryThemeStartsAnew()
+    {
+        Assert.Equal("none", Accent("packages: {}"));
+        Assert.Equal("=teal", Accent("accent: teal"));
+        Assert.Equal("=#12B886, dark=#1ba", Accent("""accent: { "": "#12B886", dark: "#1ba" }"""));
+        Assert.Equal("=teal, dark=cyan", Accent("""accent: { "": teal, dark: cyan }"""));
+        Assert.Equal("=teal", Accent("accent: teal", "packages: {}"));                                       // a layer that sets none
+        Assert.Equal("=teal, dark=lime", Accent("""accent: { "": teal, dark: cyan }""", "accent: { dark: lime }"));
+        Assert.Equal("=red", Accent("""accent: { "": teal, dark: cyan }""", "accent: red"));                 // for the dark theme, too
+    }
+
+    [Theory]
+    [InlineData("accent: 7", "The accent must be")]
+    [InlineData("accent: { dark: }", "The accent of the theme 'dark' must be")]
+    [InlineData("accent: [red]", "The accent must be")]
+    [InlineData("accent: \"#12b88\"", "'#12b88' is no hex colour")]
+    public void AnAccentThatIsNoColourName_IsRejected(string ui, string message) => Assert.Contains(message, Error(ui));
+
+    [Fact]
+    public void TheAccent_IsReadBackFromJson_AndBelongsInUiFiles()
+    {
+        var ui = UiJson.Read(System.Text.Json.JsonSerializer.Serialize(Merge("""accent: { "": teal, dark: cyan }""").Ui));
+
+        Assert.Equal(("teal", "cyan"), (Text(ui.Accent), Text(ui.Accent, "dark")));
+        foreach (var parse in new Func<string, UiDefinition>[] { LayerLoader.ParseWorkflows, LayerLoader.ParseRules, LayerLoader.ParseEvents })
+            Assert.Contains("belongs in a UI file", Assert.Throws<ModelDefinitionException>(() => parse("accent: teal")).Message);
+    }
+
     private static List<string> Features(IEnumerable<UiFormItem> items)
         => [.. items.SelectMany(i => i.Feature != null ? [i.Feature] : Features((i.Section ?? i.Tile ?? i.Tabs)!.Items))];
 

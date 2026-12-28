@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import {
-  Accordion, ActionIcon, Alert, AppShell, Badge, Button, Card, Checkbox, Code, Group, Modal, SegmentedControl, Select, Stack, Table, Tabs, Text,
+  ActionIcon, Alert, AppShell, Badge, Button, Card, Checkbox, Code, DEFAULT_THEME, Group, Modal, SegmentedControl, Select, Stack, Table, Tabs, Text, Textarea,
   TextInput, Title, Tooltip, UnstyledButton,
 } from '@mantine/core';
 import { useDebouncedValue } from '@mantine/hooks';
@@ -8,8 +8,10 @@ import { ModelDesigner } from './Model';
 import { UiDesigner } from './Ui';
 import { LogicDesigner } from './Logic';
 import { DatabasePanel } from './Database';
-import { FilesRevision, useLeave } from './files';
-import { api, modules, type Defaults, type FrameworkVersion, type ModuleFound, type ModuleSource, type ProjectSummary, type Recent } from './api';
+import { FilesRevision, useLeave, useUnsaved } from './files';
+import { cssColor, DEFAULT_ACCENT, textOf } from './uiState';
+import { ColorField } from '../../../../Client/src/controls/ColorField';
+import { api, modules, type Defaults, type FrameworkVersion, type ModuleFound, type ModuleSource, type ModuleSummary, type ProjectChange, type ProjectSummary, type Recent } from './api';
 
 // ── Recent projects ───────────────────────────────────────────────────────────
 
@@ -60,7 +62,7 @@ function addressOf(path: string | null) {
 /** A click that opens a link elsewhere (new tab or window) instead of here. */
 const elsewhere = (e: React.MouseEvent) => e.ctrlKey || e.metaKey || e.shiftKey || e.button !== 0;
 
-/** The designer: create a project or open one, then see its layers and classes. */
+/** The designer: create a project or open one, then see the modules it builds on and edit it. */
 export function App() {
   const [project, setProject] = useState<ProjectSummary | null>(null);
   const [opening, setOpening] = useState<string | null>(projectInAddress);
@@ -75,7 +77,10 @@ export function App() {
     if (projectInAddress() !== p.path) history.pushState(null, '', addressOf(p.path));
     setProject(p); setLog(created); setCreated(created.length > 0);
   };
-  const changed = (p: ProjectSummary, done: string[]) => { setProject(p); setLog(done); setCreated(false); };
+  const changed = (p: ProjectSummary, done: string[]) => {
+    void api.remember({ path: p.path, name: p.name, version: p.version, kind: p.kind }).catch(() => { /* the list is only a help */ });
+    setProject(p); setLog(done); setCreated(false);
+  };
   const leave = useLeave();
   const close = () => leave(() => { history.pushState(null, '', addressOf(null)); setProject(null); });
   const shown = useRef<string | null>(null);
@@ -318,7 +323,7 @@ function ProjectView({ project, log, created, onChanged }: {
   const [tab, setTab] = useState<string | null>('overview');
   const leave = useLeave();
   return (
-    <Stack gap="sm">
+    <Stack gap="sm" className={tab === 'overview' ? undefined : 'designer-page'}>
       <div>
         <Group gap="sm">
           <Title order={3}>{project.name}</Title>
@@ -327,7 +332,7 @@ function ProjectView({ project, log, created, onChanged }: {
         </Group>
         <Text c="dimmed" size="sm">{project.path}</Text>
       </div>
-      <Tabs value={tab} onChange={t => t !== tab && leave(() => setTab(t))} keepMounted={false}>
+      <Tabs value={tab} onChange={t => t !== tab && leave(() => setTab(t))} keepMounted={false} className={tab === 'overview' ? undefined : 'designer-fill'}>
         <Tabs.List>
           <Tabs.Tab value="overview">Overview</Tabs.Tab>
           <Tabs.Tab value="model">Model</Tabs.Tab>
@@ -344,59 +349,107 @@ function ProjectView({ project, log, created, onChanged }: {
                 <Text className="designer-files" mt="xs">{log.map(l => <div key={l}>{l}</div>)}</Text>
               </Alert>
             )}
+            <DetailsCard key={project.path} project={project} onChanged={onChanged} />
             <Card withBorder>
                 <Group justify="space-between" mb="xs">
-                  <Title order={5}>Builds on</Title>
+                  <Title order={5}>Modules</Title>
                   <Button size="xs" variant="light" onClick={() => setAdding(true)}>Add module</Button>
                 </Group>
-                {project.references.length === 0 ? <Text size="sm" c="dimmed">No modules yet.</Text> : (
-                <Table>
-                  <Table.Tbody>
-                    {project.references.map(r => (
-                      <Table.Tr key={r.name}>
-                        <Table.Td>{r.name}{r.version && <Badge ml="xs" variant="light" tt="none">{r.version}</Badge>}</Table.Td>
-                        <Table.Td className="designer-files">{r.path ?? ''}</Table.Td>
-                        <Table.Td>
-                          {!r.path ? <Text size="sm" c="dimmed">package</Text>
-                            : r.git ? <Text size="sm">{r.git}{r.branch && <Badge ml="xs" variant="light">{r.branch}</Badge>}</Text>
-                            : <Text size="sm" c="dimmed">folder</Text>}
-                        </Table.Td>
-                      </Table.Tr>
-                    ))}
-                  </Table.Tbody>
-                </Table>
-                )}
+                <ModuleList modules={project.modules} />
               </Card>
             {project.kind === 'application' && <DatabasePanel path={project.path} />}
             <Modal opened={adding} onClose={() => setAdding(false)} title="Add module" size="xl">
               <AddModule project={project} onAdded={(p, done) => { setAdding(false); onChanged(p, done); }} />
             </Modal>
-            <Accordion multiple variant="separated" defaultValue={project.layers.filter(l => l.own).map(l => l.name)}>
-              {[...project.layers].reverse().map(layer => (
-                <Accordion.Item key={layer.name} value={layer.name}>
-                  <Accordion.Control>
-                    <Group>
-                      <Text fw={500}>{layer.name}</Text>
-                      <Badge variant="light" color={layer.own ? 'blue' : 'gray'}>{layer.own ? 'this project' : 'referenced'}</Badge>
-                      {layer.name === project.top && <Badge variant="outline">top layer</Badge>}
-                      <Text size="sm" c="dimmed">{layer.namespace}</Text>
-                    </Group>
-                  </Accordion.Control>
-                  <Accordion.Panel><LayerView layer={layer} /></Accordion.Panel>
-                </Accordion.Item>
-              ))}
-            </Accordion>
           </Stack>
         </Tabs.Panel>
-        <Tabs.Panel value="model" pt="sm"><ModelDesigner path={project.path} /></Tabs.Panel>
-        <Tabs.Panel value="ui" pt="sm"><UiDesigner path={project.path} /></Tabs.Panel>
-        <Tabs.Panel value="logic" pt="sm"><LogicDesigner path={project.path} /></Tabs.Panel>
+        <Tabs.Panel value="model" pt="sm" className="designer-fill"><ModelDesigner key={project.path} path={project.path} /></Tabs.Panel>
+        <Tabs.Panel value="ui" pt="sm" className="designer-fill"><UiDesigner path={project.path} /></Tabs.Panel>
+        <Tabs.Panel value="logic" pt="sm" className="designer-fill"><LogicDesigner path={project.path} /></Tabs.Panel>
       </Tabs>
     </Stack>
   );
 }
 
+// ── The project's own data ────────────────────────────────────────────────────
+
+/** Name, version, description and accent colour. Only what is changed here is saved, so changes of the files meanwhile stay. */
+function DetailsCard({ project, onChanged }: { project: ProjectSummary; onChanged: (p: ProjectSummary, log: string[]) => void }) {
+  const [draft, setDraft] = useState<ProjectChange>({});
+  const [saving, setSaving] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  const saved: Required<ProjectChange> = {
+    name: project.name, version: project.version ?? '', description: project.description ?? '', accent: textOf(project.accent.own, '') ?? '',
+  };
+  const now = { ...saved, ...draft };
+  const keys = (Object.keys(draft) as (keyof ProjectChange)[]).filter(k => draft[k] !== saved[k]);
+  const dirty = keys.length > 0;
+  useUnsaved(dirty);
+  const put = (key: keyof ProjectChange) => (value: string) => setDraft(d => ({ ...d, [key]: value }));
+  const save = async () => {
+    setSaving(true); setProblem(null);
+    try {
+      const changed = await api.change(project.path, Object.fromEntries(keys.map(k => [k, now[k]])));
+      setDraft({});
+      onChanged(changed, []);
+    } catch (e) {
+      setProblem((e as Error).message);
+    } finally {
+      setSaving(false);
+    }
+  };
+  const inherited = textOf(project.accent.below, '');
+  const fallback = inherited ?? DEFAULT_ACCENT;
+  const hint = DEFAULT_THEME.colors[fallback]?.[6] ?? fallback;   // as hex, as the field takes it
+  return (
+    <Card withBorder component="form" onSubmit={e => { e.preventDefault(); if (dirty && !saving) void save(); }}>
+      <Group justify="space-between" mb="xs">
+        <Title order={5}>Project</Title>
+        <Group gap="xs">
+          <Button size="xs" variant="subtle" disabled={!dirty || saving} onClick={() => { setDraft({}); setProblem(null); }}>Discard</Button>
+          <Button size="xs" type="submit" disabled={!dirty} loading={saving}>Save</Button>
+        </Group>
+      </Group>
+      {problem && <Alert color="red" mb="xs">{problem}</Alert>}
+      <Stack gap="sm">
+        <Group grow align="flex-start">
+          <TextInput label="Name" required value={now.name} onChange={e => put('name')(e.currentTarget.value)} />
+          <TextInput label="Version" placeholder="major.feature.fix" value={now.version} onChange={e => put('version')(e.currentTarget.value)} />
+          <ColorField label="Accent colour" value={now.accent} onChange={put('accent')} shown={cssColor(now.accent || fallback)}
+            placeholder={inherited && project.accent.origin ? `${hint} (${project.accent.origin})` : hint} />
+        </Group>
+        <Textarea label="Description" autosize minRows={3} maxRows={12} value={now.description} onChange={e => put('description')(e.currentTarget.value)} />
+      </Stack>
+    </Card>
+  );
+}
+
 // ── Modules ───────────────────────────────────────────────────────────────────
+
+const SOURCES: Record<ModuleSummary['source'], string> = { Folder: 'Folder', Git: 'Git', Package: 'Package', UserFile: 'Folder (.user file)' };
+
+/** The modules a project uses, the highest on top (as in the model's tree); how each is referenced (with the project it is in, if that has another name), its path on hover. */
+function ModuleList({ modules }: { modules: ModuleSummary[] }) {
+  if (modules.length === 0) return <Text size="sm" c="dimmed">No modules yet.</Text>;
+  return (
+    <Table>
+      <Table.Thead><Table.Tr><Table.Th>Name</Table.Th><Table.Th>Version</Table.Th><Table.Th>Referenced as</Table.Th></Table.Tr></Table.Thead>
+      <Table.Tbody>
+        {[...modules].reverse().map(m => (
+          <Table.Tr key={m.name}>
+            <Table.Td>{m.name}</Table.Td>
+            <Table.Td>{m.version ? <Badge variant="light" tt="none">{m.version}</Badge> : <Text size="sm" c="dimmed">none</Text>}</Table.Td>
+            <Table.Td>
+              <Tooltip label={<span className="designer-files">{m.path}</span>} multiline maw={600} events={{ hover: true, focus: true, touch: true }}>
+                <Text size="sm" span tabIndex={0}>{SOURCES[m.source]}{m.project !== m.name && ` · ${m.project}`}{m.branch && ` · ${m.branch}`}{m.via && ` · via ${m.via}`}</Text>
+              </Tooltip>
+            </Table.Td>
+          </Table.Tr>
+        ))}
+      </Table.Tbody>
+    </Table>
+  );
+}
 
 /** Search the project's package sources for modules and add one; the sources themselves below. */
 function AddModule({ project, onAdded }: { project: ProjectSummary; onAdded: (p: ProjectSummary, log: string[]) => void }) {
@@ -501,32 +554,5 @@ function Sources({ path, onChanged }: { path: string; onChanged: () => void }) {
         </Group>
       </form>
     </Card>
-  );
-}
-
-function LayerView({ layer }: { layer: ProjectSummary['layers'][number] }) {
-  return (
-    <Stack gap="sm">
-      {layer.dependsOn.length > 0 && <Text size="sm">Depends on {layer.dependsOn.join(', ')}</Text>}
-      <Text className="designer-files" c="dimmed">{layer.files.map(f => <div key={f}>{f}</div>)}</Text>
-      {layer.classes.length === 0 ? <Text size="sm" c="dimmed">No classes yet.</Text> : (
-        <Table striped>
-          <Table.Thead>
-            <Table.Tr><Table.Th>Class</Table.Th><Table.Th>Base</Table.Th><Table.Th>Properties</Table.Th><Table.Th>Interfaces</Table.Th></Table.Tr>
-          </Table.Thead>
-          <Table.Tbody>
-            {layer.classes.map(c => (
-              <Table.Tr key={c.fullName}>
-                <Table.Td title={c.fullName}>{c.name}</Table.Td>
-                <Table.Td>{c.base?.split('.').pop()}</Table.Td>
-                <Table.Td>{c.properties}</Table.Td>
-                <Table.Td>{c.interfaces.map(i => i.split('.').pop()).join(', ')}</Table.Td>
-              </Table.Tr>
-            ))}
-          </Table.Tbody>
-        </Table>
-      )}
-      {layer.extends.length > 0 && <Text size="sm">Extends {layer.extends.map(e => e.split('.').pop()).join(', ')}</Text>}
-    </Stack>
   );
 }

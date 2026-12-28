@@ -62,7 +62,11 @@ export function column(name: string, style: YamlObject | undefined): Yaml {
 }
 
 export const ACCENTS = ['blue', 'cyan', 'teal', 'green', 'lime', 'yellow', 'orange', 'red', 'pink', 'grape', 'violet', 'indigo', 'gray', 'dark'];
-export const CONTROLS = ['text', 'multiline', 'number', 'checkbox', 'date', 'select', 'dropdown', 'label', 'lookup', 'TextBox', 'Label', 'DatePicker'];
+/** The client's accent when no layer sets one. */
+export const DEFAULT_ACCENT = 'blue';
+/** An accent (a hex colour, or a name of the palette) as CSS shows it; a name only the application's client knows: transparent. */
+export const cssColor = (accent: string) => (accent.startsWith('#') ? accent : `var(--mantine-color-${accent}-6, transparent)`);
+export const CONTROLS = ['text', 'multiline', 'number', 'checkbox', 'date', 'color', 'select', 'dropdown', 'label', 'lookup', 'TextBox', 'Label', 'DatePicker', 'ColorPicker'];
 
 // ── Overrides: what this layer's file sets that a lower layer's file sets too ─
 

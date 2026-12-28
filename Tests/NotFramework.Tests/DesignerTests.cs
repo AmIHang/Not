@@ -54,6 +54,7 @@ public sealed class DesignerTests : IDisposable
         Assert.Equal((not.Id, "Not", not.Version), (definition.References[0].Id, definition.References[0].Name, definition.References[0].Version));
 
         var summary = ProjectSummary.Open(root);
+        Assert.Equal(["System", "Security"], summary.Modules.Select(m => m.Name));   // the lowest first, without the project's own layer
         Assert.Equal(("Shop", "Shop"), (summary.Name, summary.Top));
         Assert.Equal([("System", false), ("Security", false), ("Shop", true)], summary.Layers.Select(l => (l.Name, l.Own)));
         Assert.Equal("Acme.Shop", summary.Layers[2].Namespace);
@@ -155,6 +156,9 @@ public sealed class DesignerTests : IDisposable
         var summary = ProjectSummary.Open(file);
         Assert.Equal("module", summary.Kind);
         Assert.Equal(["System", "Contacts"], summary.Layers.Select(l => l.Name));   // a module builds on System only
+        var system = Assert.Single(summary.Modules);
+        Assert.Equal(("System", "Not", ReferenceSource.Folder, null, Path.Combine(Repository(), "not.notproject")),
+            (system.Name, system.Project, system.Source, system.Via, system.Path));
     }
 
     [Theory]

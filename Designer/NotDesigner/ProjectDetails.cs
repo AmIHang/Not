@@ -1,0 +1,49 @@
+using System.Text.RegularExpressions;
+using Not.Schema;
+
+namespace Not.Designer;
+
+/// <summary>
+/// What the overview changes of the project <see cref="Path"/> (its file or folder): null leaves a value as it is, ""
+/// removes it. <see cref="Accent"/>: the colour of its top layer for every theme (see <see cref="UiDefinition.Accent"/>).
+/// </summary>
+public sealed record ProjectChange(string Path, string? Name = null, string? Version = null, string? Description = null, string? Accent = null);
+
+/// <summary>The project's own data (name, version, description, accent colour), changed in place in its files.</summary>
+public static partial class ProjectDetails
+{
+    // A package's files are called after it, and its build file has it in a comment: no signs that break those.
+    [GeneratedRegex(@"^\p{L}[\p{L}\p{Nd}]*([ ._-][\p{L}\p{Nd}]+)*$")]
+    private static partial Regex ProjectName();
+
+    public static ProjectSummary Save(ProjectChange change, IProjectStore store)
+    {
+        var file = NotProjectLoader.FileIn(change.Path);
+        Edit(File.ReadAllText(file), change);   // what is wrong with it is said before anything is written
+        if (change.Accent != null)
+            UiDesign.SetAccent(file, change.Accent.Trim(), store);
+        // Read again: a first UI file of the layer is named in the project file.
+        var old = File.ReadAllText(file);
+        var text = Edit(old, change);
+        if (text != old)
+            store.Write(new Dictionary<string, string> { [file] = text });
+        return ProjectSummary.Open(file);
+    }
+
+    private static string Edit(string text, ProjectChange change)
+    {
+        var yaml = new YamlText(text);
+        if (change.Name?.Trim() is { } name)
+        {
+            if (!ProjectName().IsMatch(name))
+                throw new ArgumentException("The name starts with a letter and has letters and digits, with single spaces, dots, - or _ between them, e.g. Web Shop.");
+            yaml.Set(r => r, "name", YamlText.Scalar(name), "kind", "version", "description", "references", "layers");
+        }
+        if (change.Version?.Trim() is { } version)
+            yaml.Set(r => r, "version", version == "" ? null : NotVersion.Parse(version, "The project").ToString(), "description", "references", "layers");
+        if (change.Description?.Trim() is { } description)
+            yaml.Set(r => r, "description", description == "" ? null : YamlText.Prose(description), "references", "layers");
+        NotProjectLoader.Parse(yaml.Result);
+        return yaml.Result;
+    }
+}

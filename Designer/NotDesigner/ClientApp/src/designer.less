@@ -10,12 +10,19 @@
   &:hover { background: var(--mantine-color-default-hover); }
 }
 
+// A designer's tab fills the window below the header: its page and tabs hand their height down to the designer.
+.designer-page {
+  height: calc(100dvh - var(--app-shell-header-offset, 0px) - 2 * var(--app-shell-padding));
+  min-height: 580px;
+}
+.designer-fill { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+
 // ── The model: tools on the left, the sheet, the tree on the right ─────────────
 .er-designer {
   display: grid;
   grid-template-columns: 48px minmax(0, 1fr) clamp(200px, 20%, 300px);
-  height: calc(100dvh - 190px);
-  min-height: 420px;
+  flex: 1;
+  min-height: 0;
   border: 1px solid var(--mantine-color-default-border);
   border-radius: var(--mantine-radius-sm);
   overflow: hidden;
@@ -24,7 +31,6 @@
     grid-template-columns: 48px minmax(0, 1fr);
     grid-template-rows: minmax(0, 1fr) 240px;
     .er-tree { grid-column: 1 / -1; border-left: 0; border-top: 1px solid var(--mantine-color-default-border); }
-    .react-flow__minimap { display: none; }
   }
 }
 .er-toolbox {
@@ -89,6 +95,11 @@
 }
 .er-implements .react-flow__edge-path, .er-reference .react-flow__edge-path { stroke-dasharray: 5 4; }
 .er-reference .react-flow__edge-path { stroke: var(--mantine-color-green-7); }
+.er-edge-label {
+  position: absolute; z-index: 1; padding: 0 3px; border-radius: 3px; background: var(--mantine-color-body);
+  font-size: 10px; line-height: 1.3; text-align: center; white-space: nowrap; pointer-events: all;
+  .er-connecting & { pointer-events: none; }
+}
 .er-property-row { padding: 4px 0; & + & { border-top: 1px solid var(--mantine-color-default-border); } }
 .er-related { padding: 1px 0; & + & { border-top: 1px solid var(--mantine-color-default-border); } }
 
@@ -96,8 +107,8 @@
 .ui-designer {
   display: grid;
   grid-template-columns: minmax(0, 1fr) clamp(200px, 20%, 300px);
-  height: calc(100dvh - 190px);
-  min-height: 420px;
+  flex: 1;
+  min-height: 0;
   border: 1px solid var(--mantine-color-default-border);
   border-radius: var(--mantine-radius-sm);
   overflow: hidden;

@@ -47,11 +47,16 @@
   <Target Name="NotVersion" BeforeTargets="GetAssemblyAttributes" Condition="'$(NotVersion)' == ''">
     <Exec Command="git rev-parse --abbrev-ref HEAD" ConsoleToMSBuild="true" StandardOutputImportance="low" IgnoreExitCode="true" ContinueOnError="true">
       <Output TaskParameter="ConsoleOutput" PropertyName="NotBranch" />
+      <Output TaskParameter="ExitCode" PropertyName="NotBranchExit" />
     </Exec>
     <Exec Command="git rev-parse --short HEAD" ConsoleToMSBuild="true" StandardOutputImportance="low" IgnoreExitCode="true" ContinueOnError="true">
       <Output TaskParameter="ConsoleOutput" PropertyName="NotCommit" />
+      <Output TaskParameter="ExitCode" PropertyName="NotCommitExit" />
     </Exec>
+    <!-- When git fails, its output is its error message (e.g. a folder of another user), not a version. -->
     <PropertyGroup>
+      <NotBranch Condition="'$(NotBranchExit)' != '0'"></NotBranch>
+      <NotCommit Condition="'$(NotCommitExit)' != '0'"></NotCommit>
       <NotVersion Condition="$(NotBranch.StartsWith('release/'))">$(NotBranch.Substring(8))</NotVersion>
       <NotVersion Condition="'$(NotVersion)' == '' and '$(NotBranch)' != '' and '$(NotBranch)' != 'HEAD'">$(NotBranch) ($(NotCommit))</NotVersion>
       <NotVersion Condition="'$(NotVersion)' == '' and '$(NotCommit)' != ''">$(NotCommit)</NotVersion>
@@ -64,7 +69,11 @@
     <Exec Command="git remote get-url origin" ConsoleToMSBuild="true" StandardOutputImportance="low" IgnoreExitCode="true" ContinueOnError="true"
           Condition="'$(NotRepository)' == ''">
       <Output TaskParameter="ConsoleOutput" PropertyName="NotRepository" />
+      <Output TaskParameter="ExitCode" PropertyName="NotRepositoryExit" />
     </Exec>
+    <PropertyGroup Condition="'$(NotRepositoryExit)' != '' and '$(NotRepositoryExit)' != '0'">
+      <NotRepository></NotRepository>
+    </PropertyGroup>
     <ItemGroup>
       <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute">
         <_Parameter1>NotVersion</_Parameter1>

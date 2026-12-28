@@ -69,6 +69,44 @@ public sealed class PackageTests : IDisposable
     }
 
     [Fact]
+    public void References_AreTheProjectsOwnThenTheirs_WithWhereEachWasFound()
+    {
+        const string baseId = "33333333-3333-3333-3333-333333333333", midId = "44444444-4444-4444-4444-444444444444";
+        var package = Lib("packages/lib/1.2.3/not");
+        Write("base/base.yaml", "name: Base\n");
+        var low = Write("base/base.notproject", $"id: {baseId}\nname: Base\nkind: module\nversion: 2.0.1\nlayers: [{{ model: [base.yaml] }}]\n");
+        Write("mid/mid.yaml", "name: Mid\ndependsOn: [Base]\n");
+        var mid = Write("mid/mid.notproject",
+            $"id: {midId}\nname: Mid\nkind: module\nreferences: [{{ id: {baseId}, name: Base, path: ../base }}]\nlayers: [{{ model: [mid.yaml] }}]\n");
+        Write("app.yaml", "name: App\ndependsOn: [Lib, Mid]\n");
+        var app = Write("app.notproject", $"""
+            id: {AppId}
+            name: App
+            references:
+              - id: {midId}
+                name: Mid
+                path: mid
+                git: https://example.com/mid.git
+                branch: release/1
+              - id: {LibId}
+                name: Lib
+                version: 1.2.0
+            layers: [model: [app.yaml]]
+            """);
+
+        var references = NotProjectLoader.Resolve(app, [package]).References;
+
+        Assert.Equal([("Mid", null, Path.GetFullPath(mid), "App", ReferenceSource.Git), ("Lib", "1.2.3", Path.GetFullPath(package), "App", ReferenceSource.Package),
+            ("Base", "2.0.1", Path.GetFullPath(low), "Mid", ReferenceSource.Folder)],
+            references.Select(m => (m.Definition.Name, m.Definition.Version, m.Path, m.By, m.Source)));
+
+        Write("app.notproject.user", $"overrides: [{{ id: {LibId}, path: work }}]\n");
+        var work = Lib("work");
+        var overridden = NotProjectLoader.Resolve(app, [package]).References.Single(r => r.Definition.Name == "Lib");
+        Assert.Equal((Path.GetFullPath(work), ReferenceSource.UserFile), (overridden.Path, overridden.Source));
+    }
+
+    [Fact]
     public void AProjectsOwnCode_IsLeftToItsModelProject()
     {
         Lib();
@@ -80,7 +118,7 @@ public sealed class PackageTests : IDisposable
     {
         Lib();
         var app = App($"{{ id: {LibId}, name: Lib, path: lib, version: 1.2.1 }}");
-        File.AppendAllText(app, "version: 0.4.0\n");
+        File.AppendAllText(app, "version: 0.4.0\ndescription: |-\n  Sells\n  things.\n");
 
         var file = NotPackager.Pack(app, Path.Combine(_dir.FullName, "out"));
 
@@ -96,6 +134,8 @@ public sealed class PackageTests : IDisposable
         var packaged = NotProjectLoader.Parse(Read(zip, "not/app.notproject"));
         Assert.Equal((LibId, "1.2.1", null), (packaged.References[0].Id.ToString(), packaged.References[0].Version, packaged.References[0].Path));
         Assert.Equal(["app.settings.yaml"], packaged.Layers[0].Settings);
+        Assert.Equal("Sells\nthings.", packaged.Description);
+        Assert.Contains("<description>Sells\nthings.</description>", nuspec.ReplaceLineEndings("\n"));
         Assert.Contains("not\\app.notproject", Read(zip, $"buildTransitive/{AppId}.props"));
     }
 

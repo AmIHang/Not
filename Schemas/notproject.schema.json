@@ -29,6 +29,13 @@
       ],
       "description": "The project\u0027s own version, e.g. 1.2.0; the framework\u0027s version is the branch of its reference."
     },
+    "description": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "What the project is for, in one or several lines; its package has it as its description."
+    },
     "references": {
       "type": "array",
       "items": {

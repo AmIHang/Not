@@ -147,6 +147,7 @@ public static class DesignerHost
         // The framework's versions in a repository: release branches, with experimental ones also main and the others.
         api.MapGet("/versions", (string git, bool? experimental) => Answer(() => FrameworkVersions.Of(git, experimental == true, oldest)));
 
+        var store = new DiskStore();
         api.MapGet("/project", (string path) => Answer(() => ProjectSummary.Open(path)));
 
         api.MapPost("/project", (NewProject project, CancellationToken cancel) => AnswerAsync(async () =>
@@ -167,6 +168,9 @@ public static class DesignerHost
                 }
             return new { project = ProjectSummary.Open(file), log };
         }));
+
+        // The project's name, version, description and accent colour.
+        api.MapPut("/project", (ProjectChange change) => Answer(() => ProjectDetails.Save(change, store)));
 
         // The projects opened last, shared by every designer of the user (also those running at the same time).
         api.MapGet("/recent", () => Answer(recent.List));
@@ -218,7 +222,6 @@ public static class DesignerHost
         }));
 
         // The model as the designer draws it, and saving a layer's classes and sheets.
-        var store = new DiskStore();
         api.MapGet("/model", (string path) => Answer(() => ModelDesign.Load(path)));
         api.MapPost("/model", (ModelChange change) => Answer(() =>
         {
