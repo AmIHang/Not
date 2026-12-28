@@ -180,7 +180,7 @@ public static partial class UiDesign
         => Below(project, layer, kind, edited).LastOrDefault(f => YamlTree.Parse(File.ReadAllText(f.File))[AccentKey] != null).Layer;
 
     /// <summary>The address of the project's web app: the first applicationUrl of a launch settings file next to the project file.</summary>
-    private static string? AppUrl(string folder)
+    internal static string? AppUrl(string folder)
     {
         foreach (var settings in Directory.EnumerateDirectories(folder).Select(d => System.IO.Path.Combine(d, "Properties", "launchSettings.json")).Where(File.Exists))
             if (JsonNode.Parse(File.ReadAllText(settings))?["profiles"] is JsonObject profiles)

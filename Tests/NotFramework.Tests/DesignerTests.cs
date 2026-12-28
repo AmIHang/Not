@@ -42,6 +42,10 @@ public sealed class DesignerTests : IDisposable
         Assert.Contains("AddNotSQLite<Acme.Shop.ShopModel>", texts["Shop.Web/Program.cs"]);
         Assert.Contains("app.UpdateNotSchema(", texts["Shop.Web/Program.cs"]);   // update scripts, no EnsureCreated
         Assert.Equal(Path.Combine(root, "Shop.Web", "Shop.Web.csproj"), SchemaDesign.WebProject(file));   // the designer runs it for them
+        Assert.Contains("\"name\": \"Shop\"", texts["Shop.Web/ClientApp/public/manifest.webmanifest"]);
+        foreach (var icon in new[] { "icon-192.png", "icon-512.png" })   // binary files arrive unchanged
+            Assert.Equal(File.ReadAllBytes(Path.Combine(Repository(), "Templates", "Application", "__Name__.Web", "ClientApp", "public", icon)),
+                File.ReadAllBytes(Path.Combine(root, "Shop.Web", "ClientApp", "public", icon)));
         Assert.Contains("dotnet build Shop.slnx", texts[".github/workflows/build.yml"]);
         Assert.Contains("-p:NotFromPackages=true", texts[".github/workflows/release.yml"]);
         Assert.Contains("/not-ui@~$version", texts[".github/workflows/release.yml"]);   // the client from its npm package
@@ -60,6 +64,138 @@ public sealed class DesignerTests : IDisposable
         Assert.Equal("Acme.Shop", summary.Layers[2].Namespace);
         Assert.Equal(["Shop.Model/shop.yaml", "Shop.Model/shop.ui.yaml"], summary.Layers[2].Files);
         Assert.Contains(summary.Layers[1].Classes, c => c.FullName == "Not.Modules.Security.User");
+    }
+
+    /// <summary>The start of a PNG file: what tells its size, and something that tells it from others.</summary>
+    private static byte[] Png(int size, byte mark)
+        => [0x89, (byte)'P', (byte)'N', (byte)'G', 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 13, (byte)'I', (byte)'H', (byte)'D', (byte)'R', 0, 0, (byte)(size >> 8), (byte)size, 0, 0, (byte)(size >> 8), (byte)size, mark];
+
+    [Fact]
+    public void SetIcon_ReplacesTheImagesAndEveryPlaceThatNamesThem()
+    {
+        var file = ProjectScaffolder.Create(new NewProject(_dir.FullName, "Shop", "Acme.Shop", ProjectDatabase.Sqlite, new FrameworkSource(Path: Repository())));
+        var client = Path.Combine(Path.GetDirectoryName(file)!, "Shop.Web", "ClientApp");
+        string[] Images() => [.. Directory.GetFiles(Path.Combine(client, "public"), "*.png").Select(f => Path.GetFileName(f)).Order()];
+        Assert.Equal("Shop.Web/ClientApp/public/icon-192.png", ProjectSummary.Open(file).Web!.Icon);
+        File.WriteAllText(Path.Combine(client, "public", "logo.png"), "the user's own");
+
+        WebApp.SetIcon(file, Png(192, 1), Png(512, 1));
+
+        var images = Images();
+        Assert.Equal((3, "logo.png"), (images.Length, images[2]));   // the old icons are gone, other images stay
+        Assert.Equal(Png(192, 1), File.ReadAllBytes(WebApp.IconFile(file)!));
+        var html = File.ReadAllText(Path.Combine(client, "index.html"));
+        Assert.Contains($"<link rel=\"icon\" type=\"image/png\" href=\"/{images[0]}\" />", html);
+        Assert.Contains($"<link rel=\"apple-touch-icon\" href=\"/{images[0]}\" />", html);
+        Assert.Contains("<link rel=\"manifest\" href=\"/manifest.webmanifest\" />", html);
+        var manifest = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(Path.Combine(client, "public", "manifest.webmanifest")))!;
+        Assert.Equal("Shop", (string)manifest["name"]!);
+        Assert.Equal([$"/{images[0]}", $"/{images[1]}", $"/{images[1]}"], manifest["icons"]!.AsArray().Select(i => (string)i!["src"]!));
+
+        WebApp.SetIcon(file, Png(192, 2), Png(512, 2));
+        Assert.Empty(Images().Intersect(images[..2]));   // another icon has other names: installed apps notice only those
+        WebApp.SetIcon(file, Png(192, 2), Png(512, 2));   // the same again keeps its files
+        Assert.Equal(3, Images().Length);
+        Assert.Throws<ArgumentException>(() => WebApp.SetIcon(file, Png(512, 3), Png(512, 3)));
+        Assert.Throws<ArgumentException>(() => WebApp.SetIcon(file, "<svg/>"u8.ToArray(), Png(512, 3)));
+    }
+
+    [Fact]
+    public void SetIcon_OfAClientWithoutOne_AddsTheLinks_AndAModuleHasNoClient()
+    {
+        var client = _dir.CreateSubdirectory("Old").CreateSubdirectory("Old.Web").CreateSubdirectory("ClientApp").FullName;
+        File.WriteAllText(Path.Combine(client, "index.html"), "<html>\r\n  <head>\r\n    <link href='/favicon.svg' rel='icon'>\r\n  </head>\r\n</html>");
+        var file = Path.Combine(_dir.FullName, "Old", "old.notproject");
+        Assert.Equal(new WebAppSummary(null, false), WebApp.Of(file));
+
+        WebApp.SetIcon(file, Png(192, 1), Png(512, 1));
+
+        var icon = Path.GetFileName(WebApp.IconFile(file)!);
+        Assert.Equal($"<html>\r\n  <head>\r\n    <link rel=\"icon\" type=\"image/png\" href=\"/{icon}\" />\r\n    <link rel=\"apple-touch-icon\" href=\"/{icon}\" />\r\n  </head>\r\n</html>",
+            File.ReadAllText(Path.Combine(client, "index.html")));
+        var module = Path.Combine(_dir.CreateSubdirectory("Module").FullName, "module.notproject");
+        Assert.Null(WebApp.Of(module));
+        Assert.Throws<ArgumentException>(() => WebApp.SetIcon(module, Png(192, 1), Png(512, 1)));
+    }
+
+    private static Dictionary<string, string> FilesOf(string root)
+        => Directory.GetFiles(root, "*", SearchOption.AllDirectories).ToDictionary(f => Path.GetRelativePath(root, f).Replace('\\', '/'), f => Convert.ToHexString(File.ReadAllBytes(f)));
+
+    [Fact]
+    public void AndroidApp_IsAddedToAProject_AndRemovedWithoutATrace()
+    {
+        var file = ProjectScaffolder.Create(new NewProject(_dir.FullName, "Shop", "Acme.Shop", ProjectDatabase.Sqlite, new FrameworkSource(Path: Repository())));
+        var root = Path.GetDirectoryName(file)!;
+        var client = Path.Combine(root, "Shop.Web", "ClientApp");
+        var before = FilesOf(root);
+        Assert.False(ProjectSummary.Open(file).Web!.Android);
+
+        AndroidApp.Add(file, "com.acme.shop");
+
+        Assert.True(ProjectSummary.Open(file).Web!.Android);
+        var added = Directory.GetFiles(root, "*", SearchOption.AllDirectories).Where(f => Path.GetExtension(f) is not (".jar" or ".png")).Select(File.ReadAllText).ToList();
+        Assert.DoesNotContain(added, t => t.Contains("__AppId__") || t.Contains("__Name__") || t.Contains("__Server__") || t.Contains("__Port__"));
+        Assert.Contains("applicationId \"com.acme.shop\"", File.ReadAllText(Path.Combine(client, "android", "app", "build.gradle")));
+        Assert.Equal(File.ReadAllBytes(Path.Combine(Repository(), "Templates", "Android", "ClientApp", "android", "gradle", "wrapper", "gradle-wrapper.jar")),
+            File.ReadAllBytes(Path.Combine(client, "android", "gradle", "wrapper", "gradle-wrapper.jar")));
+        var package = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(Path.Combine(client, "package.json")))!;
+        Assert.NotNull(package["dependencies"]!["@capacitor/android"]);
+        Assert.NotNull(package["dependencies"]!["@not/ui"]);
+        Assert.Equal("tsc -b && vite build", (string)package["scripts"]!["build"]!);
+        var settings = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(Path.Combine(root, "Shop.Web", "appsettings.json")))!;
+        Assert.Equal("com.acme.shop://signin", (string)settings["Not"]!["Security"]!["AppReturnUrls"]![0]!);
+        Assert.NotNull(settings["ConnectionStrings"]!["Shop"]);
+        var main = File.ReadAllText(Path.Combine(client, "src", "main.tsx"));
+        Assert.True(main.IndexOf("import('./android')", StringComparison.Ordinal) is var at && at > main.LastIndexOf("from '", StringComparison.Ordinal)
+            && at < main.IndexOf("createRoot(", StringComparison.Ordinal));
+        Assert.Throws<ArgumentException>(() => AndroidApp.Add(file, "com.acme.shop"));   // once only
+
+        AndroidApp.Remove(file);
+
+        Assert.Equal(before, FilesOf(root));
+        Assert.Throws<ArgumentException>(() => AndroidApp.Remove(file));
+    }
+
+    [Fact]
+    public void AndroidApp_KeepsWhatIsTheUsersOwn()
+    {
+        var file = ProjectScaffolder.Create(new NewProject(_dir.FullName, "Shop", null, ProjectDatabase.Sqlite, new FrameworkSource(Path: Repository()), AndroidAppId: "app.shop"));
+        var root = Path.GetDirectoryName(file)!;
+        var android = Path.Combine(root, "Shop.Web", "ClientApp", "android");
+        Assert.Equal(File.ReadAllBytes(WebApp.LargeIcon(file)!), File.ReadAllBytes(AndroidApp.Icon(Path.GetDirectoryName(android)!)));
+        WebApp.SetIcon(file, Png(192, 1), Png(512, 1));
+        Assert.Equal(Png(512, 1), File.ReadAllBytes(AndroidApp.Icon(Path.GetDirectoryName(android)!)));
+
+        // The key the app is signed with is never deleted, and nothing else then.
+        var key = Path.Combine(android, "app", "release.jks");
+        File.WriteAllText(key, "secret");
+        var before = FilesOf(root);
+        Assert.Contains("release.jks", Assert.Throws<ArgumentException>(() => AndroidApp.Remove(file)).Message);
+        Assert.Equal(before, FilesOf(root));
+        File.Delete(key);
+
+        // Settings of the project's own stay; those with comments are not written, as the comments would be lost.
+        var settings = Path.Combine(root, "Shop.Web", "appsettings.json");
+        File.WriteAllText(settings, File.ReadAllText(settings).Replace("\"https://localhost\"", "\"https://localhost\", \"https://partner.example\""));
+        AndroidApp.Remove(file);
+        Assert.Contains("https://partner.example", File.ReadAllText(settings));
+        Assert.DoesNotContain("TokenLogin", File.ReadAllText(settings));
+        File.WriteAllText(settings, "// ours\n" + File.ReadAllText(settings));
+        before = FilesOf(root);
+        Assert.Throws<ArgumentException>(() => AndroidApp.Add(file, "app.shop"));
+        Assert.Equal(before, FilesOf(root));
+    }
+
+    [Theory]
+    [InlineData("shop")]
+    [InlineData("Com.Acme")]
+    [InlineData("com.acme_shop")]
+    [InlineData("com.1shop")]
+    public void AndroidApp_NeedsAnIdAndroidTakes(string appId)
+    {
+        Assert.Throws<ArgumentException>(() => ProjectScaffolder.Create(new NewProject(_dir.FullName, "Shop", null, ProjectDatabase.Sqlite,
+            new FrameworkSource(Path: Repository()), AndroidAppId: appId)));
+        Assert.False(Directory.Exists(Path.Combine(_dir.FullName, "Shop")));
     }
 
     [Theory]

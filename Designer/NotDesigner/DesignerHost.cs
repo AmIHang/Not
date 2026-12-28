@@ -173,6 +173,18 @@ public static class DesignerHost
 
         // The project's name, version, description, accent colour and languages.
         api.MapPut("/project", (ProjectChange change) => Answer(() => ProjectDetails.Save(change, store)));
+        // The icon of the project's application.
+        api.MapGet("/icon", IResult (string path) => WebApp.IconFile(ProjectFile(path)) is { } icon ? Results.File(icon, "image/png") : Results.NotFound());
+        api.MapPut("/icon", (IconChange change) => Answer(() => Changed(change.Path, file => WebApp.SetIcon(file, change.Small, change.Large))));
+        // Its Android app.
+        object Changed(string path, Func<string, IReadOnlyList<string>> work)
+        {
+            var file = NotProjectLoader.FileIn(path);
+            var log = work(file);
+            return new { project = ProjectSummary.Open(file), log };
+        }
+        api.MapPost("/android", (AndroidAppChange change) => Answer(() => Changed(change.Path, file => AndroidApp.Add(file, change.AppId))));
+        api.MapDelete("/android", (string path) => Answer(() => Changed(path, AndroidApp.Remove)));
         // The languages a project may name.
         api.MapGet("/languages", () => Languages.Value);
 

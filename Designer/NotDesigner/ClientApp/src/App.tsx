@@ -8,6 +8,8 @@ import { AddChoice, AddForm } from './AddButton';
 import { ModelDesigner } from './Model';
 import { UiDesigner } from './Ui';
 import { LogicDesigner } from './Logic';
+import { IconCard } from './IconCard';
+import { AndroidCard, AppIdInput, suggestedAppId } from './AndroidCard';
 import { UpdateScriptsDialog, UpdateScriptsRunning, useUpdateScripts } from './UpdateScripts';
 import { FilesRevision, useLeave, useUnsaved } from './files';
 import { cssColor, DEFAULT_ACCENT, textOf } from './uiState';
@@ -203,6 +205,9 @@ function NewProjectForm({ defaults, onCreated }: { defaults: Defaults; onCreated
   const [folder, setFolder] = useState(defaults.folder);
   const [kind, setKind] = useState<'Application' | 'Module'>('Application');
   const [database, setDatabase] = useState<'Sqlite' | 'PostgreSql'>('Sqlite');
+  const [android, setAndroid] = useState(false);
+  const [appId, setAppId] = useState<string | null>(null);   // null: follows the namespace
+  const appIdNow = appId ?? suggestedAppId(namespace || name);
   const [source, setSource] = useState<'git' | 'folder'>(defaults.git ? 'git' : 'folder');
   const [git, setGit] = useState(defaults.git ?? '');
   const [branch, setBranch] = useState<string | null>(null);
@@ -215,7 +220,7 @@ function NewProjectForm({ defaults, onCreated }: { defaults: Defaults; onCreated
     setBusy(true); setProblem(null);
     try {
       const created = await api.create({
-        kind, folder, name, namespace: namespace || null, database,
+        kind, folder, name, namespace: namespace || null, database, androidAppId: kind === 'Application' && android ? appIdNow : null,
         framework: source === 'git' ? { git, branch: branch ?? undefined } : { path },
       });
       onCreated(created.project, created.log);
@@ -247,6 +252,10 @@ function NewProjectForm({ defaults, onCreated }: { defaults: Defaults; onCreated
             <SegmentedControl value={database} onChange={v => setDatabase(v as 'Sqlite' | 'PostgreSql')} data={[{ value: 'Sqlite', label: 'SQLite' }, { value: 'PostgreSql', label: 'PostgreSQL' }]} />
           </div>
         )}
+        {kind === 'Application' && (
+          <Checkbox label="Set up an Android app" description="The same client, packed for phones. It can also be added or removed later." checked={android} onChange={e => setAndroid(e.currentTarget.checked)} />
+        )}
+        {kind === 'Application' && android && <AppIdInput value={appIdNow} onChange={setAppId} />}
         <div>
           <Text size="sm" fw={500} mb={4}>Framework</Text>
           <SegmentedControl value={source} onChange={v => setSource(v as 'git' | 'folder')} data={[{ value: 'git', label: 'Git submodule' }, { value: 'folder', label: 'Folder' }]} />
@@ -367,6 +376,8 @@ function ProjectView({ project, log, created, onChanged }: {
             )}
             <UpdateScriptsRunning scripts={scripts} />
             <DetailsCard key={project.path} project={project} onChanged={onChanged} />
+            {project.web && <IconCard project={project} icon={project.web.icon} onChanged={onChanged} />}
+            {project.web && <AndroidCard project={project} android={project.web.android} onChanged={onChanged} />}
             <LanguagesCard key={`${project.path} languages`} project={project} onChanged={onChanged} />
             <Card withBorder>
                 <Group justify="space-between" mb="xs">

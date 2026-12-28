@@ -3,7 +3,7 @@
 export { NotApp, type NotAppProps } from './NotApp';
 export { registerControl, resolveControl, type Control, type ControlProps } from './registry';
 export { ColorButton, ColorField, toHex, type ColorFieldProps } from './controls/ColorField';
-export { api, setLanguage, ValidationError } from './api';
+export { api, configureApi, setLanguage, ValidationError } from './api';
 export type * from './api';
 export { display } from './display';
 export { navigate, useRoute, href, type Route } from './route';

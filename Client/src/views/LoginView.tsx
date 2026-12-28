@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Alert, Button, Center, Divider, Paper, PasswordInput, Stack, TextInput, Title } from '@mantine/core';
+import { Alert, Button, Center, Divider, Group, Image, Paper, PasswordInput, Stack, TextInput, Title } from '@mantine/core';
 import { api, type Me } from '../api';
 
 /** A provider's sign-in came back without a user: the server says so with ?signInFailed (read once, then removed). */
@@ -21,32 +21,40 @@ export function LoginView({ me, title, onSignedIn }: { me: Me; title: string; on
   const [busy, setBusy] = useState(false);
   const providers = me.providers ?? [];
 
-  const signIn = async () => {
-    setBusy(true);
+  const signIn = async (how: () => Promise<Me>) => {
     setProblem(null);
     try {
-      onSignedIn(await api.login(username, password));
+      onSignedIn(await how());
     } catch (e) {
       setProblem((e as Error).message);
-    } finally {
-      setBusy(false);
     }
   };
+  const submit = async () => {
+    setBusy(true);
+    await signIn(() => api.login(username, password));
+    setBusy(false);
+  };
 
+  // The icon the page names for an installed app, so a new one is entered in one place; a page without one shows none.
+  const icon = document.querySelector<HTMLLinkElement>('link[rel="apple-touch-icon"]')?.href;
   const here = window.location.pathname + window.location.search + window.location.hash;
 
   return (
     <Center h="100vh" className="not-login">
       <Paper withBorder shadow="sm" p="lg" w={340}>
-        <form onSubmit={e => { e.preventDefault(); void signIn(); }}>
+        <form onSubmit={e => { e.preventDefault(); void submit(); }}>
           <Stack>
-            <Title order={3}>{title}</Title>
+            <Group wrap="nowrap" gap="sm">
+              {icon && <Image src={icon} alt="" w={48} h={48} radius="md" />}
+              <Title order={3}>{title}</Title>
+            </Group>
             {problem && <Alert color="red">{problem}</Alert>}
-            {providers.map(p => (
-              <Button key={p.name} component="a" variant="default" href={api.externalLogin(p.name, here)}>
-                {texts.signInWith.replace('{0}', p.title)}
-              </Button>
-            ))}
+            {providers.map(p => {
+              const text = texts.signInWith.replace('{0}', p.title);
+              return api.signsInOutside()
+                ? <Button key={p.name} variant="default" onClick={() => void signIn(() => api.externalSignIn(p.name))}>{text}</Button>
+                : <Button key={p.name} component="a" variant="default" href={api.externalLogin(p.name, here)}>{text}</Button>;
+            })}
             {providers.length > 0 && me.passwordLogin && <Divider />}
             {me.passwordLogin && (
               <>

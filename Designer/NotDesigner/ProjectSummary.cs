@@ -4,10 +4,11 @@ namespace Not.Designer;
 
 /// <summary>
 /// What the designer shows of an opened project: its accent colour (of its top layer), its languages (the invariant one first; the default ones if its file names none), its layers (own and those it builds on) and their classes, what its file
-/// refers to (<see cref="References"/>), and the modules it uses: the layers of other projects, the lowest first.
+/// refers to (<see cref="References"/>), the modules it uses: the layers of other projects, the lowest first, and its web client (null: none).
 /// </summary>
 public sealed record ProjectSummary(string Name, string Kind, string? Version, string? Description, string Path, string Top,
-    UiAccentView Accent, IReadOnlyList<string> Languages, IReadOnlyList<ReferenceSummary> References, IReadOnlyList<ModuleSummary> Modules, IReadOnlyList<LayerSummary> Layers)
+    UiAccentView Accent, IReadOnlyList<string> Languages, IReadOnlyList<ReferenceSummary> References, IReadOnlyList<ModuleSummary> Modules, IReadOnlyList<LayerSummary> Layers,
+    WebAppSummary? Web)
 {
     /// <summary>Opens a project file, or the one project file in a folder.</summary>
     public static ProjectSummary Open(string path)
@@ -32,7 +33,8 @@ public sealed record ProjectSummary(string Name, string Kind, string? Version, s
                 [.. l.Files.Model.Concat(l.Files.Ui).Concat(l.Files.Workflows).Concat(l.Files.Rules).Concat(l.Files.Events).Concat(l.Files.Settings).Select(Relative)],
                 [.. l.Definitions.SelectMany(d => d.DependsOn).Distinct()],
                 [.. model.Classes.Where(c => c.Layer == l.Name).Select(c => new ClassSummary(c.Name, c.FullName, c.Base, c.Properties.Count, c.Interfaces))],
-                [.. model.Classes.SelectMany(c => c.Properties.Where(p => p.Layer == l.Name && p.Interface == null && c.Layer != l.Name).Select(_ => c.FullName)).Distinct()]))]);
+                [.. model.Classes.SelectMany(c => c.Properties.Where(p => p.Layer == l.Name && p.Interface == null && c.Layer != l.Name).Select(_ => c.FullName)).Distinct()]))],
+            WebApp.Of(project.Path));
     }
 }
 
