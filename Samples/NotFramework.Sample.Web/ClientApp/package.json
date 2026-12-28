@@ -6,9 +6,15 @@
   "description": "The sample's client: @not/ui plus the sample's own controls. Builds into the host's wwwroot.",
   "scripts": {
     "dev": "vite",
-    "build": "tsc -b && vite build"
+    "build": "tsc -b && vite build",
+    "app": "tsc -b && vite build --mode app && cap sync android"
   },
   "dependencies": {
+    "@aparajita/capacitor-secure-storage": "^9.0.0",
+    "@capacitor/android": "^9.2.1",
+    "@capacitor/app": "^9.0.3",
+    "@capacitor/browser": "^9.0.3",
+    "@capacitor/core": "^9.2.1",
     "@mantine/core": "^9.9.2",
     "@mantine/dates": "^9.9.2",
     "@mantine/hooks": "^9.9.2",
@@ -18,6 +24,7 @@
     "react-dom": "^19.3.1"
   },
   "devDependencies": {
+    "@capacitor/cli": "^9.2.1",
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.4.0",

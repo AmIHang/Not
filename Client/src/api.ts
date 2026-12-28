@@ -214,12 +214,79 @@ export function setLanguage(value: string) {
 
 export const getLanguage = () => language;
 
+/** Keeps the refresh token between starts of an app; it must be a safe place (the device's keystore, not localStorage). */
+export interface TokenStore {
+  get(): Promise<string | null>;
+  /** null: signed out, forget it. */
+  set(refreshToken: string | null): Promise<void>;
+}
+
+/** Signs in with a provider in the system's browser, for an app: providers such as Google refuse a web view. */
+export interface AppBrowser {
+  /** The app's address the sign-in goes back to, one of the server's AppReturnUrls. */
+  returnUrl: string;
+  /** Opens the address in the system's browser and answers with the address the app was opened with then. */
+  open(url: string): Promise<string>;
+}
+
+interface Tokens { accessToken: string; refreshToken: string }
+
+let server = '';
+let tokens: TokenStore | undefined;
+let browser: AppBrowser | undefined;
+let access: string | null = null;   // only in memory
+let refreshing: Promise<boolean> | null = null;
+
+/**
+ * For an app that does not come from the server itself, before the first render. server: where it is, without a slash at
+ * the end (default: the origin of the page). tokens: sign in with tokens instead of the cookie, which other origins do
+ * not get. browser: with tokens, also sign in with the server's providers; without it, their buttons are not shown.
+ */
+export function configureApi(options: { server?: string; tokens?: TokenStore; browser?: AppBrowser }) {
+  server = options.server ?? '';
+  tokens = options.tokens;
+  browser = options.browser;
+}
+
+const base64Url = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes)).replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '');
+
+const send = (method: string, path: string, body?: unknown) => fetch(`${server}/ui${path}`, {
+  method,
+  headers: {
+    'Accept-Language': language,
+    ...(access ? { Authorization: `Bearer ${access}` } : {}),
+    ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
+  },
+  body: body === undefined ? undefined : JSON.stringify(body),
+});
+
+async function keep(answer: Tokens | null) {
+  access = answer?.accessToken ?? null;
+  await tokens!.set(answer?.refreshToken ?? null);
+}
+
+/** Gets a new access token with the stored refresh token, once for all calls that wait for it; false: signed out. */
+const refresh = () => refreshing ??= renew().finally(() => { refreshing = null; });
+
+async function renew() {
+  const refreshToken = await tokens!.get();
+  if (!refreshToken) return false;
+  const response = await send('POST', '/auth/refresh', { refreshToken });
+  // Only the server's no signs out; without a connection the user stays signed in.
+  if (!response.ok && response.status !== 401) throw new ProblemError(`${response.status} ${response.statusText}`, null);
+  await keep(response.ok ? await response.json() : null);
+  return response.ok;
+}
+
 async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
-  const response = await fetch(`/ui${path}`, {
-    method,
-    headers: { 'Accept-Language': language, ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
+  if (tokens && !access) await refresh();
+  const used = access;
+  let response = await send(method, path, body);
+  if (response.status === 401 && used) {
+    // The access token expired: again with a new one, which another call may have got already, or signed out.
+    if (access === used) await refresh();
+    response = await send(method, path, body);
+  }
   if (response.status === 204) return undefined as T;
   // Signed out (or the sign-in expired): the app shows its sign-in page again.
   if (response.status === 401 && !path.startsWith('/auth/')) window.dispatchEvent(new Event('not:signed-out'));
@@ -271,15 +338,38 @@ export const api = {
   remove: (entity: string, oid: number, parent?: Parent, acceptWarnings?: boolean) =>
     call<void>('DELETE', `/form/${at(entity)}/${oid}${query({ ...parentQuery(parent), acceptWarnings: acceptWarnings ? 'true' : undefined })}`),
 
-  me: () => call<Me>('GET', '/auth/me'),
-  login: (username: string, password: string) => call<Me>('POST', '/auth/login', { username, password }),
-  logout: () => call<Me>('POST', '/auth/logout'),
-  /** Where signing in with a provider starts; it comes back to `returnUrl` (a path of this site). */
-  externalLogin: (provider: string, returnUrl: string) => `/ui/auth/external/${encodeURIComponent(provider)}?returnUrl=${encodeURIComponent(returnUrl)}`,
+  /** With tokens there are providers only with a browser to sign in with: on the page, their sign-in ends in a cookie. */
+  me: () => call<Me>('GET', '/auth/me').then(me => (tokens && !browser ? { ...me, providers: [] } : me)),
+  login: (username: string, password: string) =>
+    tokens ? renewed('/auth/token', { username, password }) : call<Me>('POST', '/auth/login', { username, password }),
+  logout: async () => {
+    if (!tokens) return call<Me>('POST', '/auth/logout');
+    await refreshing?.catch(() => {});   // or it would store its token after this
+    await keep(null);
+    return api.me();
+  },
+  /** Where signing in with a provider starts; it comes back to `returnUrl` (a path of the server's site). */
+  externalLogin: (provider: string, returnUrl: string) => `${server}/ui/auth/external/${encodeURIComponent(provider)}?returnUrl=${encodeURIComponent(returnUrl)}`,
+  /** Whether signing in with a provider takes externalSignIn instead of following externalLogin. */
+  signsInOutside: () => !!tokens && !!browser,
+  /**
+   * Signs in with a provider in the system's browser. It comes back with a code that only the secret made here turns into
+   * tokens. If the user closes the browser instead, this never answers.
+   */
+  externalSignIn: async (provider: string) => {
+    const secret = base64Url(crypto.getRandomValues(new Uint8Array(32)));
+    const challenge = base64Url(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(secret))));
+    const back = await browser!.open(`${api.externalLogin(provider, browser!.returnUrl)}&challenge=${challenge}`);
+    // Without a code (?signInFailed) the server refuses, too, and says why.
+    return renewed('/auth/external/token', { code: new URL(back).searchParams.get('code'), secret });
+  },
   /** The tenant to work in, one of me.tenants. */
-  tenant: (oid: number) => call<Me>('POST', '/auth/tenant', { tenant: oid }),
+  tenant: (oid: number) => (tokens ? renewed('/auth/tenant', { tenant: oid }) : call<Me>('POST', '/auth/tenant', { tenant: oid })),
   /** A new password; a wrong current one or a too short new one is a ValidationError (current, password). */
-  changePassword: (current: string, password: string) => call<void>('POST', '/auth/password', { current, password }),
+  changePassword: async (current: string, password: string) => {
+    const answer = await call<Tokens | undefined>('POST', '/auth/password', { current, password });
+    if (tokens) await keep(answer!);   // the new password ended the old refresh token
+  },
 
   /** Choices for a feature of an entity, or (with lookup) for a filter feature of that lookup. */
   choices: (entity: string, feature: string, p: { lookup?: string; oid?: number; q?: string; take?: number }) =>
@@ -298,6 +388,12 @@ export const api = {
 
   cancelWorkflow: (run: string) => call<void>('DELETE', `/workflow/run/${run}`),
 };
+
+/** Signs in or changes the sign-in: the server answers with new tokens. */
+async function renewed(path: string, body: unknown): Promise<Me> {
+  await keep(await call<Tokens>('POST', path, body));
+  return api.me();
+}
 
 const mobileQuery = (mobile?: boolean) => ({ mobile: mobile ? 'true' : undefined });
 

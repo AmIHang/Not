@@ -63,7 +63,7 @@ export function NotApp({ title = 'NotFramework', menu = 'main', languages: only,
     if (signedIn) api.menu(menu).then(setNav).catch(e => setError(e.message));
   }, [menu, language, signedIn, who]);
 
-  if (!me) return null;
+  if (!me) return error && <MantineProvider theme={theme} defaultColorScheme={colorScheme}><Alert color="red">{error}</Alert></MantineProvider>;
   if (!signedIn)
     return <MantineProvider theme={theme} defaultColorScheme={colorScheme}><LoginView me={me} title={title} onSignedIn={setMe} /></MantineProvider>;
 

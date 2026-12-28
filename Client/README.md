@@ -27,6 +27,30 @@ host. See `Samples/NotFramework.Sample.Web/ClientApp` for a complete app.
 The sign-in page shows the app's icon next to the title: the one `index.html` links as `apple-touch-icon`. Without that
 link it shows the title only.
 
+## A server on another origin
+
+An app that does not come from the server itself, such as the sample's Android app, calls `configureApi` before the first
+render:
+
+```ts
+configureApi({ server: 'https://app.example.com', tokens: { get: readToken, set: storeToken } });
+```
+
+`server` goes in front of `/ui`. `tokens` signs in with tokens instead of the cookie, which such an app does not get: the
+client keeps the access token in memory, renews it when it has expired, and leaves the refresh token to `get` and `set`
+(`null`: forget it). Store it in the device's keystore, not in `localStorage`. Without the call, everything stays on the page's own origin with the cookie. The server must allow both, see the
+[Android app](../docs/wiki/Android-App.md) page of the wiki.
+
+With `tokens`, the buttons of sign-in providers are shown only if the app says how to sign in outside of its page:
+
+```ts
+configureApi({ server, tokens, browser: { returnUrl: 'org.example.app://signin', open: openAndWait } });
+```
+
+`open` gets a URL, opens it in the system's browser and answers with the address the app was opened with afterwards,
+which is `returnUrl` with a query. The server must have `returnUrl` among its `AppReturnUrls`. The sample's
+[app.ts](../Samples/NotFramework.Sample.Web/ClientApp/src/app.ts) does this with Capacitor.
+
 ## Controls
 
 A feature's control is found by its style's `control-source`, else its `gui`, else its type. Built in: `text`,
