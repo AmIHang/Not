@@ -1,8 +1,9 @@
 // The fields of the UI editors: a value as the layer's file sets it, or as it is below (the placeholder).
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Autocomplete, Badge, Button, Group, NumberInput, Select, Text, Textarea, TextInput, Tooltip } from '@mantine/core';
+import { TranslationsField, type TranslationsFieldProps } from '../../../../Client/src/controls/TranslationsField';
 import type { Yaml, YamlObject } from './api';
-import { effective, get, set, textOf, withText } from './uiState';
+import { effective, get, isObject, set, textOf, withText } from './uiState';
 
 // ── Fields: what the file sets, or what it starts from ────────────────────────
 
@@ -20,24 +21,43 @@ export interface FieldProps { own: YamlObject | null; below: YamlObject; path: s
 
 export const show = (v: Yaml | undefined) => (v === undefined || v === null ? '' : typeof v === 'object' ? JSON.stringify(v) : String(v));
 
+/** What a language is called: the default text (code "") as in the apps, the others by their code. */
+export const languageTitle = (code: string) => (code === '' ? 'Default' : code.toUpperCase());
+
+/** The text a text value refers to ({ ref: Entity/Name }), if it does. */
+const refOf = (value: Yaml | undefined) => (isObject(value) && typeof value.ref === 'string' ? value.ref : null);
+
+/**
+ * The control the apps edit a localized text with, on a text of the file; a change counts once the field is left. A
+ * reference to another text counts instead of texts, so it is shown alone; without it, texts can be written.
+ */
+export function LocalizedField({ languages, value, below, onChange, ...field }: {
+  languages: string[]; value: Yaml | undefined; below?: Yaml;
+  /** Gets the change, not the new value: what it is made to may start as a copy of what is below. */
+  onChange: (step: (value: Yaml | undefined) => Yaml | undefined) => void;
+} & Pick<TranslationsFieldProps, 'label' | 'badge' | 'aria-label' | 'language'>) {
+  const textsOf = (v: Yaml | undefined) => Object.fromEntries(languages.map(l => [l, textOf(v, l) ?? '']));
+  const saved = textsOf(value);
+  const [draft, setDraft] = useState(saved);
+  useEffect(() => setDraft(saved), [JSON.stringify(saved)]);
+  const leave = () => {
+    const changed = languages.filter(l => draft[l] !== saved[l]);
+    if (changed.length) onChange(v => changed.reduce((texts, l) => withText(texts, l, draft[l]), v));
+  };
+  const ref = refOf(value);
+  if (ref !== null) return (
+    <TextInput key={ref} size="xs" label={<Group gap={6} wrap="nowrap"><span>{field.label}</span>{field.badge}</Group>} leftSection={<Text size="xs" c="dimmed">ref</Text>}
+      defaultValue={ref} onBlur={e => { const v = e.currentTarget.value.trim(); if (v !== ref) onChange(() => (v ? { ref: v } : undefined)); }} />
+  );
+  return <TranslationsField {...field} size="xs" languages={languages.map(code => ({ code, title: languageTitle(code) }))}
+    values={draft} inherited={textsOf(below)} onChange={setDraft} onBlur={leave} />;
+}
+
 /** A text in every language: the file's texts, what it starts from as the placeholder. */
 export function TextsField({ label, languages, own, below, path, onChange }: FieldProps & { label: string; languages: string[] }) {
   const e = effective(own, below, path);
-  return (
-    <div>
-      <Group gap={6} mb={2}><Text size="sm" fw={500}>{label}</Text><Origin here={e.here} below={e.below} onReset={() => onChange(o => set(o, path, undefined))} /></Group>
-      <Group grow gap="xs">
-        {languages.map(culture => (
-          <TextInput key={`${culture}:${textOf(get(own ?? undefined, path), culture) ?? ''}`} size="xs" leftSection={<Text size="xs" c="dimmed">{culture || '–'}</Text>} leftSectionWidth={30}
-            placeholder={textOf(e.below, culture) ?? (culture ? textOf(e.below, '') : undefined) ?? ''} defaultValue={textOf(get(own ?? undefined, path), culture) ?? ''}
-            onBlur={ev => {
-              const text = ev.currentTarget.value;
-              if (text !== (textOf(get(own ?? undefined, path), culture) ?? '')) onChange(o => set(o, path, withText(get(o, path), culture, text)));
-            }} />
-        ))}
-      </Group>
-    </div>
-  );
+  return <LocalizedField label={label} badge={<Origin here={e.here} below={e.below} onReset={() => onChange(o => set(o, path, undefined))} />}
+    languages={languages} value={get(own ?? undefined, path)} below={e.below} onChange={step => onChange(o => set(o, path, step(get(o, path))))} />;
 }
 
 /** A value of a style or field: a choice, free text or a number; empty: not set here. */
@@ -146,7 +166,7 @@ export function MessageField({ label, value, entity, texts, languages, hint, onC
   label: string; value: Yaml | undefined; entity: string; texts: string[]; languages: string[]; hint?: string;
   onChange: (value: Yaml | undefined) => void;
 }) {
-  const ref = typeof value === 'object' && value !== null && !Array.isArray(value) && typeof value.ref === 'string' ? value.ref : null;
+  const ref = refOf(value);
   const short = entity.split('.').pop();
   return (
     <div>
@@ -156,15 +176,7 @@ export function MessageField({ label, value, entity, texts, languages, hint, onC
       </Group>
       <Select size="xs" mb={6} clearable placeholder="A text of the entity (else written here)" data={texts.map(t => ({ value: `${short}/${t}`, label: t }))}
         value={ref} onChange={v => onChange(v ? { ref: v } : undefined)} />
-      {!ref && (
-        <Group grow gap="xs">
-          {languages.map(culture => (
-            <TextInput key={`${culture}:${textOf(value, culture) ?? ''}`} size="xs" leftSection={<Text size="xs" c="dimmed">{culture || '–'}</Text>} leftSectionWidth={30}
-              defaultValue={textOf(value, culture) ?? ''}
-              onBlur={e => { const v = e.currentTarget.value; if (v !== (textOf(value, culture) ?? '')) onChange(withText(value, culture, v)); }} />
-          ))}
-        </Group>
-      )}
+      {!ref && <LocalizedField aria-label={label} languages={languages} value={value} onChange={step => onChange(step(value))} />}
     </div>
   );
 }

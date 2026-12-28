@@ -74,6 +74,21 @@ public sealed class UiDesignTests : IDisposable
     }
 
     [Fact]
+    public void AReferenceToAText_IsNoLanguage()
+    {
+        var view = Create("""
+            packages:
+              Acme.Shop:
+                entities:
+                  Order:
+                    style: { title: { ref: Order/Name } }
+                    texts: { Name: { "": Order, de: Auftrag } }
+            """);
+
+        Assert.Equal(["", "de"], view.Languages);
+    }
+
+    [Fact]
     public void ASave_ChangesTheEntitiesInPlace_AndAddsNewOnesToTheirPackage()
     {
         var view = Create();

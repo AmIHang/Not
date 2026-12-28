@@ -1,10 +1,10 @@
 import { useMemo, useState, type ReactNode } from 'react';
 import {
-  ActionIcon, Alert, Anchor, Autocomplete, Badge, Button, Checkbox, ColorSwatch, Group, Modal, MultiSelect, NavLink, NumberInput, ScrollArea, Select, Stack, Table,
+  ActionIcon, Alert, Anchor, Autocomplete, Badge, Button, Checkbox, ColorSwatch, Group, Modal, MultiSelect, NavLink, NumberInput, ScrollArea, Select, Stack,
   TagsInput, Tabs, Text, TextInput, Title, Tooltip,
 } from '@mantine/core';
 import { MenuEditor } from './MenuEditor';
-import { Origin, OtherStyles, TextsField, ValueField, type FieldProps } from './uiFields';
+import { languageTitle, Origin, OtherStyles, TextsField, ValueField, type FieldProps } from './uiFields';
 import { FormBuilder } from './FormBuilder';
 import { ui as uiApi, type UiAccent, type UiEntity, type UiKind, type UiMember, type UiView, type Yaml, type YamlObject } from './api';
 import { RulesEditor } from './RulesEditor';
@@ -302,33 +302,16 @@ function EntityEditor({ entity, own, languages, entities, layer, onChange, onDif
   );
 }
 
-/** The entity's texts (Plural, messages, ...): one row per text, a column per language. */
+/** The entity's texts (Plural, messages, ...): one field per text. */
 function EntityTexts({ languages, origin, own, below, onChange }: Omit<FieldProps, 'path'> & { languages: string[]; origin: ReactNode }) {
   const [name, setName] = useState('');
   const names = [...new Set([...Object.keys((get(below, ['texts']) as YamlObject) ?? {}), ...Object.keys((get(own ?? undefined, ['texts']) as YamlObject) ?? {})])].sort();
   return (
     <div>
       <Group gap={6} mb={4}><Text size="sm" fw={500}>Texts</Text>{origin}</Group>
-      <Table withRowBorders={false} verticalSpacing={2}>
-        <Table.Tbody>
-          {names.map(n => (
-            <Table.Tr key={n}>
-              <Table.Td w={150}><Group gap={4} wrap="nowrap"><Text size="xs" ff="monospace">{n}</Text>
-                <Origin here={get(own ?? undefined, ['texts', n]) !== undefined} below={get(below, ['texts', n])} onReset={() => onChange(o => set(o, ['texts', n], undefined))} /></Group></Table.Td>
-              {languages.map(culture => (
-                <Table.Td key={culture}>
-                  <TextInput key={textOf(get(own ?? undefined, ['texts', n]), culture) ?? ''} size="xs" leftSection={<Text size="xs" c="dimmed">{culture || '–'}</Text>} leftSectionWidth={30}
-                    placeholder={textOf(get(below, ['texts', n]), culture) ?? ''} defaultValue={textOf(get(own ?? undefined, ['texts', n]), culture) ?? ''}
-                    onBlur={ev => {
-                      const text = ev.currentTarget.value;
-                      if (text !== (textOf(get(own ?? undefined, ['texts', n]), culture) ?? '')) onChange(o => set(o, ['texts', n], withText(get(o, ['texts', n]), culture, text)));
-                    }} />
-                </Table.Td>
-              ))}
-            </Table.Tr>
-          ))}
-        </Table.Tbody>
-      </Table>
+      <Stack gap="xs">
+        {names.map(n => <TextsField key={n} label={n} languages={languages} own={own} below={below} path={['texts', n]} onChange={onChange} />)}
+      </Stack>
       <Group gap="xs" mt={4}>
         <TextInput size="xs" placeholder="New text, e.g. Plural" value={name} onChange={e => setName(e.currentTarget.value)} />
         <Button size="xs" variant="light" disabled={!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name) || names.includes(name)}
@@ -583,10 +566,10 @@ function Forms({ entity, languages, ...props }: Omit<FieldProps, 'path'> & { ent
       {({ name, value, edit }) => <>
         <Group gap="xs">
           <Text size="xs" c="dimmed">Preview in</Text>
-          <Select size="xs" w={90} allowDeselect={false} data={languages.map(l => ({ value: l, label: l || 'fallback' }))} value={language} onChange={v => setLanguage(v ?? '')} />
+          <Select size="xs" w={90} allowDeselect={false} data={languages.map(l => ({ value: l, label: languageTitle(l) }))} value={language} onChange={v => setLanguage(v ?? '')} />
           <Text size="xs" c="dimmed">Drag to place and move; click to choose.</Text>
         </Group>
-        <FormBuilder form={value} members={entity.members} forms={forms.filter(f => f !== name)} language={language} titleOf={titleOf} onChange={edit} />
+        <FormBuilder form={value} members={entity.members} forms={forms.filter(f => f !== name)} languages={languages} language={language} titleOf={titleOf} onChange={edit} />
       </>}
     </Units>
   );

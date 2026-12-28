@@ -271,14 +271,14 @@ public static partial class UiDesign
         return json;
     }
 
-    /// <summary>The cultures of texts anywhere in a value: of text styles (title: { "": ..., de: ... }) and of an entity's texts.</summary>
+    /// <summary>The cultures of texts anywhere in a value: of text styles (title: { "": ..., de: ... }) and of an entity's texts, but not of references ({ ref: ... }).</summary>
     private static void Cultures(JsonNode? node, ISet<string> cultures)
     {
         void Of(JsonNode? text)
         {
             if (text is JsonObject byCulture)
                 foreach (var (culture, value) in byCulture)
-                    if (value is JsonValue) cultures.Add(culture);
+                    if (value is JsonValue && culture != "ref") cultures.Add(culture);
         }
         if (node is JsonObject o)
             foreach (var (key, value) in o)
