@@ -192,6 +192,47 @@ public class GeneratorTests
         Assert.Single((IEnumerable<object>)employee.CrmPeople);
     }
 
+    [Fact]
+    public void AssociationOfAClassWithItself_RoundTripsAsParentAndChildren()
+    {
+        var assembly = Compile(CSharpGenerator.Generate(ModelMerger.Merge([LayerLoader.Parse("""
+            name: Tree
+            namespace: Demo.Tree
+            cidPrefix: 1
+            classes: [{ cid: 1, name: Category, properties: [{ id: 1, name: Name, type: string }] }]
+            associations:
+              - id: 1
+                source: { class: Category, property: Children, multiplicity: "*" }
+                target: { class: Category, property: Parent, multiplicity: "0..1" }
+            """)], "Tree")));
+        using var db = new SqliteMemoryDatabase();
+        DatabaseContext Open() => (DatabaseContext)Activator.CreateInstance(assembly.GetType("Demo.Tree.TreeModel", true)!,
+            db.Configure(new DbContextOptionsBuilder()).Options)!;
+        var type = assembly.GetType("Demo.Tree.Category", true)!;
+        using (var ctx = Open())
+        {
+            ctx.Database.EnsureCreated();
+            dynamic parent = Activator.CreateInstance(type)!, child = Activator.CreateInstance(type)!;
+            parent.Name = "Parent";
+            child.Name = "Child";
+            parent.Children.Add(child);
+            Assert.Same(parent, child.Parent);
+            ctx.Add((object)parent);
+            ctx.SaveChanges();
+        }
+        using (var ctx = Open())
+        {
+            var all = ((IEnumerable<object>)typeof(DbContext).GetMethod(nameof(DbContext.Set), Type.EmptyTypes)!
+                .MakeGenericMethod(type).Invoke(ctx, null)!).Cast<dynamic>().ToList();
+            var parent = all.Single(c => c.Name == "Parent");
+            var child = all.Single(c => c.Name == "Child");
+            Assert.Same(parent, child.Parent);
+            Assert.Same(child, Assert.Single((IEnumerable<object>)parent.Children));
+            Assert.Null(parent.Parent);
+            Assert.Empty((IEnumerable<object>)child.Children);
+        }
+    }
+
     // ── Migrations ────────────────────────────────────────────────────────────
 
     internal static readonly Lazy<Assembly> BaseOnly = new(() =>

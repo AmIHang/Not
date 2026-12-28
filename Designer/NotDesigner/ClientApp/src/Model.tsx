@@ -208,13 +208,12 @@ function Designer({ path, view, latest, onSaved, shown, scripts }: {
       });
       return setDialog({ box: from.id });
     }
-    if (from.id === to.id) return setProblem('An association needs two different entities.');
     if (!isAssociation(tool)) return;
     const [left, right] = countsOf(tool);
     setDialog({ layer, association: addAssociation(layer, from, to, left, right) });
   };
 
-  /** An association "L : R" in a layer: the entity from holds R of the other, the other holds L of it. Gives its id. */
+  /** An association "L : R" in a layer: the entity from holds R of the other, the other holds L of it. An entity to itself: from is the parent. Gives its id. */
   const addAssociation = (layer: string, from: Box, to: Box, left: Count, right: Count) => {
     const ns = layerNs[layer];
     const taken = (box: Box) => [
@@ -225,11 +224,15 @@ function Designer({ path, view, latest, onSaved, shown, scripts }: {
       ]),
     ];
     const id = nextAssociationId(view, current, layer);
+    const self = from.id === to.id;
+    // Exactly one of its own kind is what the first object could never have.
+    const count = (c: Count) => (self && c === '1' ? '0..1' : c);
+    const [toName, fromName] = self ? [right === '*' ? 'Children' : 'Child', 'Parent'] : [right === '*' ? plural(to.name) : to.name, left === '*' ? plural(from.name) : from.name];
     change(d => {
       d[layer].associations.push({
         id,
-        source: { class: nameFrom(ns, from), property: free(right === '*' ? plural(to.name) : to.name, taken(from)), multiplicity: right },
-        target: { class: nameFrom(ns, to), property: free(left === '*' ? plural(from.name) : from.name, taken(to)), multiplicity: left },
+        source: { class: nameFrom(ns, from), property: free(toName, taken(from)), multiplicity: count(right) },
+        target: { class: nameFrom(ns, to), property: free(fromName, taken(to)), multiplicity: count(left) },
       });
     });
     return id;
@@ -268,7 +271,7 @@ function Designer({ path, view, latest, onSaved, shown, scripts }: {
     const sides = (a: string, b: string) => (at.get(a)!.x <= at.get(b)!.x ? { sourceHandle: 'sr', targetHandle: 'tl' } : { sourceHandle: 'sl', targetHandle: 'tr' });
     const result: Edge[] = [];
     const add = (id: string, source: Box | undefined, target: Box | undefined, edge: Partial<Edge>) => {
-      if (source && target && source.id !== target.id && at.has(source.id) && at.has(target.id))
+      if (source && target && at.has(source.id) && at.has(target.id))
         result.push({ id, source: source.id, target: target.id, type: 'line', ...sides(source.id, target.id), ...edge });
     };
     // Where the ends of associations were moved to on this sheet.
@@ -597,6 +600,9 @@ function Canvas({ viewport, onViewport, nodes, edges, onNodesChange, tool, conne
         onNodeDragStop={(_, n) => onMoved(n.id, { x: Math.round(n.position.x), y: Math.round(n.position.y) })}
         nodesConnectable={connecting} connectionMode={ConnectionMode.Loose} connectionRadius={60}
         onConnect={c => c.source && c.target && onConnect(c.source, c.target)}
+        // Back on the box it started from is no connection to React Flow: an association of the entity with itself. A click that shakes a little is none.
+        connectionDragThreshold={4}
+        onConnectEnd={(_, { fromNode, toNode }) => { if (isAssociation(tool) && fromNode && fromNode.id === toNode?.id) onConnect(fromNode.id, toNode.id); }}
         zoomOnDoubleClick={false} snapToGrid snapGrid={[GRID, GRID]} defaultViewport={start} fitView={!start} fitViewOptions={{ maxZoom: 1 }} minZoom={0.2} deleteKeyCode={null}>
         <Background gap={GRID} />
         <Controls showInteractive={false} />
@@ -775,6 +781,9 @@ function nearestEnd(node: InternalNode, point: { x: number; y: number }): SheetE
   return sides.reduce((a, b) => (b[0] < a[0] ? b : a))[1];
 }
 
+/** Where the line of an entity's association with itself has its ends until they are moved: on top, clear of the lines to other boxes at its sides. */
+const loopEnd = (end: 'source' | 'target', node: InternalNode): SheetEnd => ({ side: 'Top', at: sizeOf(node).w - (end === 'source' ? 3 : 1) * GRID });
+
 /** What an association's end is dragged with. */
 function EndGrip({ node, x, y, position, selected, onDrag, onDrop, onReset }: {
   node: InternalNode; x: number; y: number; position: Position; selected: boolean;
@@ -813,8 +822,10 @@ function LineEdge({ id, source, target, sourceX, sourceY, sourcePosition, target
   const [dragged, setDragged] = useState<{ end: 'source' | 'target'; to: SheetEnd } | null>(null);
   const nodes = { source: useInternalNode(source), target: useInternalNode(target) };
   const at = (end: 'source' | 'target', x: number, y: number, position: Position) => {
-    const moved = dragged?.end === end ? dragged.to : data?.ends?.[end], node = nodes[end];
-    return moved && node ? endPoint(node, moved) : { x, y, position };
+    const node = nodes[end];
+    if (!node) return { x, y, position };
+    const moved = dragged?.end === end ? dragged.to : data?.ends?.[end] ?? (source === target ? loopEnd(end, node) : undefined);
+    return moved ? endPoint(node, moved) : { x, y, position };
   };
   const ends = { source: at('source', sourceX, sourceY, sourcePosition), target: at('target', targetX, targetY, targetPosition) };
   const [path, x, y] = getSmoothStepPath({
