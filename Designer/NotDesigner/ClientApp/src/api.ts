@@ -17,12 +17,17 @@ export interface ModuleSummary {
   name: string; project: string; version: string | null; path: string; source: 'Folder' | 'Git' | 'Package' | 'UserFile'; branch: string | null; via: string | null;
   id: string; removable: boolean;
 }
-/** references: what the project's file refers to; modules: those it uses, the lowest first; accent: the top layer's. */
+/** references: what the project's file refers to; modules: those it uses, the lowest first; accent: the top layer's; languages: codes, the invariant one first. */
 export interface ProjectSummary {
-  name: string; kind: ProjectKind; version: string | null; description: string | null; path: string; accent: UiAccent; references: ReferenceSummary[]; modules: ModuleSummary[];
+  name: string; kind: ProjectKind; version: string | null; description: string | null; path: string; accent: UiAccent; languages: string[]; references: ReferenceSummary[]; modules: ModuleSummary[];
 }
 /** What the overview changes: only the values given ("": none). accent: the top layer's colour for every theme. */
-export type ProjectChange = Partial<Record<'name' | 'version' | 'description' | 'accent', string>>;
+export type ProjectData = Partial<Record<'name' | 'version' | 'description' | 'accent', string>>;
+/** languages: all of them, the invariant one first. */
+export type ProjectChange = ProjectData & { languages?: string[] };
+
+/** A language a project may name: its code (de) and its English name. */
+export interface Language { code: string; name: string }
 
 /** An application is hosted; a module only gives layers to other projects. */
 export type ProjectKind = 'application' | 'module';
@@ -56,6 +61,7 @@ export const api = {
     call<FrameworkVersion[]>('GET', `/versions?git=${encodeURIComponent(git)}&experimental=${experimental}`),
   open: (path: string) => call<ProjectSummary>('GET', `/project?path=${encodeURIComponent(path)}`),
   change: (path: string, change: ProjectChange) => call<ProjectSummary>('PUT', '/project', { path, ...change }),
+  languages: () => call<Language[]>('GET', '/languages'),
   create: (project: NewProject) => call<{ project: ProjectSummary; log: string[] }>('POST', '/project', project),
   /**
    * Hears of changes of the project's files (by an editor, an AI agent, git or another designer): onChange with the

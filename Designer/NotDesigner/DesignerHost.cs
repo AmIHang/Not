@@ -1,9 +1,11 @@
 using System.ComponentModel;
 using System.Diagnostics;
+using System.Globalization;
 using System.Net;
 using System.Net.Sockets;
 using System.Reflection;
 using System.Text.Json.Serialization;
+using System.Text.RegularExpressions;
 using Not.Schema;
 
 namespace Not.Designer;
@@ -169,8 +171,10 @@ public static class DesignerHost
             return new { project = ProjectSummary.Open(file), log };
         }));
 
-        // The project's name, version, description and accent colour.
+        // The project's name, version, description, accent colour and languages.
         api.MapPut("/project", (ProjectChange change) => Answer(() => ProjectDetails.Save(change, store)));
+        // The languages a project may name.
+        api.MapGet("/languages", () => Languages.Value);
 
         // The projects opened last, shared by every designer of the user (also those running at the same time).
         api.MapGet("/recent", () => Answer(recent.List));
@@ -250,6 +254,11 @@ public static class DesignerHost
     }
 
     // What the user can fix (a name, a path, a file) comes back as a problem with its message.
+    /// <summary>The languages a project may name (see <see cref="NotProjectDefinition.Languages"/>), by their English name.</summary>
+    private static readonly Lazy<IReadOnlyList<LanguageName>> Languages = new(() =>
+        [.. CultureInfo.GetCultures(CultureTypes.NeutralCultures).Where(c => Regex.IsMatch(c.Name, NotProjectLoader.LanguagePattern))
+            .Select(c => new LanguageName(c.Name, c.EnglishName)).DistinctBy(l => l.Code).OrderBy(l => l.Name, StringComparer.Ordinal)]);
+
     private static IResult Answer<T>(Func<T> work) => AnswerAsync(() => Task.FromResult(work())).GetAwaiter().GetResult();
 
     private static async Task<IResult> AnswerAsync<T>(Func<Task<T>> work)

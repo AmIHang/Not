@@ -36,6 +36,15 @@
       ],
       "description": "What the project is for, in one or several lines; its package has it as its description."
     },
+    "languages": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^[a-z]{2,3}$"
+      },
+      "uniqueItems": true,
+      "description": "The languages of the application, as codes: [en, de, fr]. The first is the invariant language, the one texts without a language (\u0022\u0022) are in, which every other language falls back to; the others follow in the order they are shown in. The project that is hosted decides, not the modules it uses. Without: en, then de."
+    },
     "references": {
       "type": "array",
       "items": {

@@ -1,4 +1,5 @@
 using Microsoft.Extensions.DependencyInjection;
+using Not.Core.Localization;
 using Not.Core.Model;
 using Not.Core.Persistence;
 
@@ -16,6 +17,12 @@ public interface INotLayers
 
     /// <summary>The settings of the module services, merged over the layers: keys such as <c>Shop.Mail.MailService:Sender</c>.</summary>
     static abstract IReadOnlyDictionary<string, string?> Settings { get; }
+
+    /// <summary>
+    /// The languages the project file names, as codes, the invariant one first (see <see cref="LocalizationConfig"/>);
+    /// none: it names none, and the current configuration stays.
+    /// </summary>
+    static virtual IReadOnlyList<string> Languages => [];
 }
 
 /// <summary>
@@ -124,9 +131,12 @@ public static class NotLayerExtensions
     /// <summary>
     /// Registers what the layers bring along (module services, known objects, lookup filters) the way they declare it:
     /// <c>services.AddNotLayers&lt;ProductLayers&gt;()</c>, with the class the generator writes for the top layer.
+    /// The project's languages become the <see cref="LocalizationConfig"/>.
     /// </summary>
     public static IServiceCollection AddNotLayers<TLayers>(this IServiceCollection services) where TLayers : INotLayers
     {
+        if (TLayers.Languages is { Count: > 0 } languages)
+            LocalizationConfig.Current = LocalizationConfig.Of(languages);
         var builder = new NotLayerBuilder(services, TLayers.Settings);
         TLayers.Register(builder);
         builder.Complete();

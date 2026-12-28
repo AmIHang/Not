@@ -3,11 +3,11 @@ using Not.Schema;
 namespace Not.Designer;
 
 /// <summary>
-/// What the designer shows of an opened project: its accent colour (of its top layer), its layers (own and those it builds on) and their classes, what its file
+/// What the designer shows of an opened project: its accent colour (of its top layer), its languages (the invariant one first; the default ones if its file names none), its layers (own and those it builds on) and their classes, what its file
 /// refers to (<see cref="References"/>), and the modules it uses: the layers of other projects, the lowest first.
 /// </summary>
 public sealed record ProjectSummary(string Name, string Kind, string? Version, string? Description, string Path, string Top,
-    UiAccentView Accent, IReadOnlyList<ReferenceSummary> References, IReadOnlyList<ModuleSummary> Modules, IReadOnlyList<LayerSummary> Layers)
+    UiAccentView Accent, IReadOnlyList<string> Languages, IReadOnlyList<ReferenceSummary> References, IReadOnlyList<ModuleSummary> Modules, IReadOnlyList<LayerSummary> Layers)
 {
     /// <summary>Opens a project file, or the one project file in a folder.</summary>
     public static ProjectSummary Open(string path)
@@ -20,6 +20,7 @@ public sealed record ProjectSummary(string Name, string Kind, string? Version, s
         string Relative(string f) => System.IO.Path.GetRelativePath(folder, f).Replace('\\', '/');
         return new ProjectSummary(project.Definition.Name, project.Definition.Kind!, project.Definition.Version, project.Definition.Description, project.Path, project.Top,
             UiDesign.Accent(project),
+            project.Definition.Languages is { Count: > 0 } languages ? languages : NotProjectDefinition.DefaultLanguages,
             [.. project.Definition.References.Select(r => new ReferenceSummary(r.Id, r.Name, r.Version, r.Path, r.Git, r.Branch))],
             [.. from layer in project.Layers
                 where !layer.Own

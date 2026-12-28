@@ -117,11 +117,13 @@ public static partial class UiDesign
             return new UiEntityView(e.FullName, classes.GetValueOrDefault(e.FullName)?.Layer, Members(model, e, classes), json, own.GetValueOrDefault(e.FullName),
                 origins.GetValueOrDefault(e.FullName) ?? []);
         }).ToList();
-        var languages = new SortedSet<string>(StringComparer.Ordinal) { "" };
+        var used = new SortedSet<string>(StringComparer.Ordinal);
         foreach (var e in entities)
-            Cultures(e.Below, languages);
+            Cultures(e.Below, used);
         foreach (var o in own.Values)
-            Cultures(o, languages);
+            Cultures(o, used);
+        // The invariant texts, the project's other languages in its order, then those only the texts have.
+        var languages = project.Definition.Languages.Skip(1).Prepend("").Union(used);
         var folder = System.IO.Path.GetDirectoryName(project.Path)!;
         return new UiView(Version(project, layer, kind), layer.Name, edited == null ? null : System.IO.Path.GetRelativePath(folder, edited).Replace('\\', '/'),
             [.. languages], entities, AppUrl(folder), kind.Key,

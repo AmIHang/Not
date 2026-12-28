@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using Microsoft.Extensions.FileSystemGlobbing;
 using YamlDotNet.Serialization;
 using YamlDotNet.Serialization.NamingConventions;
@@ -31,6 +32,14 @@ public class NotProjectDefinition
     public string? Version { get; set; }
     /// <summary>What the project is for, in one or several lines; its package has it as its description.</summary>
     public string? Description { get; set; }
+    /// <summary>
+    /// The languages of the application, as codes: [en, de, fr]. The first is the invariant language, the one texts
+    /// without a language ("") are in, which every other language falls back to; the others follow in the order they
+    /// are shown in. The project that is hosted decides, not the modules it uses. Without: en, then de.
+    /// </summary>
+    public List<string> Languages { get; set; } = [];
+    /// <summary>The languages of a project that names none.</summary>
+    public static IReadOnlyList<string> DefaultLanguages { get; } = ["en", "de"];
     /// <summary>Projects whose layers this one may build on, e.g. the framework.</summary>
     public List<NotProjectReference> References { get; set; } = [];
     /// <summary>The project's own layers, the lowest first; the last one is its top layer.</summary>
@@ -151,9 +160,17 @@ public sealed class ResolvedProject(string path, NotProjectDefinition definition
             .Concat(RuleFiles.Select(LayerLoader.LoadRules)).Concat(EventFiles.Select(LayerLoader.LoadEvents)));
 }
 
-public static class NotProjectLoader
+public static partial class NotProjectLoader
 {
     public const string Extension = ".notproject";
+
+    /// <summary>
+    /// A language as a project names it: its ISO 639 code. No regions (de-AT): texts are looked up by the language alone.
+    /// </summary>
+    public const string LanguagePattern = "^[a-z]{2,3}$";
+
+    [GeneratedRegex(LanguagePattern)]
+    private static partial Regex LanguageCode();
 
     private static readonly IDeserializer Deserializer = new DeserializerBuilder().WithNamingConvention(CamelCaseNamingConvention.Instance).Build();
 
@@ -171,6 +188,9 @@ public static class NotProjectLoader
             NotVersion.Parse(project.Version, $"Project '{project.Name}'");
         Require(project.Kind is NotProjectDefinition.Application or NotProjectDefinition.Module,
             $"Project '{project.Name}': kind must be {NotProjectDefinition.Application} or {NotProjectDefinition.Module}, not '{project.Kind}'.");
+        foreach (var language in project.Languages)
+            Require(LanguageCode().IsMatch(language ?? ""), $"Project '{project.Name}': '{language}' is no language; name it by its code, e.g. en.");
+        Require(project.Languages.Distinct().Count() == project.Languages.Count, $"Project '{project.Name}': a language is named twice ({string.Join(", ", project.Languages)}).");
         return project;
     }
 
