@@ -131,7 +131,13 @@ export interface ModelInterface {
   layer: string; name: string; namespace: string; fullName: string; definition: InterfaceDefinition; referenceTargets: Record<string, string>;
 }
 /** What a workflow's dialog edits, no entity. Its properties and references have no ids in the file; the designer numbers them itself. */
-export interface ViewModelDefinition { cid: number; name: string; namespace: string | null; properties: PropertyDefinition[]; references: InterfaceReference[] }
+export interface ViewModelDefinition {
+  cid: number; name: string; namespace: string | null; properties: PropertyDefinition[]; references: InterfaceReference[]; constructors: ConstructorDefinition[];
+}
+/** values: by property or reference, the C# expression it starts with. */
+export interface ConstructorDefinition { id: number; parameters: ParameterDefinition[]; values: Record<string, string> }
+/** A value (type) or an entity (class, as the view model's layer names it). */
+export interface ParameterDefinition { id: number; name: string; type: string | null; class: string | null }
 export interface ModelViewModel {
   layer: string; name: string; namespace: string; fullName: string; definition: ViewModelDefinition; referenceTargets: Record<string, string>;
 }
@@ -188,8 +194,9 @@ export type YamlObject = { [key: string]: Yaml };
 export interface UiMember { name: string; kind: 'property' | 'reference' | 'collection' | 'custom'; type: string | null }
 
 /** below: the UI without the edited file; own: what the file sets for the entity (null: nothing). layer null: a platform type. */
+/** constructors: of a view model, the parameters of each that has some. */
 /** origins: per unit (style, texts, features/Name, lists/all, ...) the highest layer below whose UI file sets it. */
-export interface UiEntity { fullName: string; layer: string | null; members: UiMember[]; below: YamlObject; own: YamlObject | null; origins: Record<string, string>; viewModel: boolean }
+export interface UiEntity { fullName: string; layer: string | null; members: UiMember[]; below: YamlObject; own: YamlObject | null; origins: Record<string, string>; viewModel: boolean; constructors: Omit<ParameterDefinition, 'id'>[][] }
 
 /** file: the edited UI file (null until there is one); languages: "" is the fallback. */
 /** app: where the project's app runs while developing (it reads its UI again when the files change). */

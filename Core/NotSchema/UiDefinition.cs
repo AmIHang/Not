@@ -411,6 +411,11 @@ public class UiSetStep
 public class UiCreateStep
 {
     public string Entity { get; set; } = "";
+    /// <summary>
+    /// For a view model: an expression for each parameter of the constructor to call, by the parameter's name, e.g.
+    /// { company: context }. None: the constructor without parameters.
+    /// </summary>
+    public Dictionary<string, string>? Arguments { get; set; }
     public string Variable { get; set; } = "";
 }
 

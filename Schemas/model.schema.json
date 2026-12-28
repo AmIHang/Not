@@ -143,6 +143,26 @@
       },
       "additionalProperties": false
     },
+    "ConstructorDefinition": {
+      "type": "object",
+      "description": "A constructor of a view model: what it takes, and what the view model starts with.",
+      "properties": {
+        "parameters": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/ParameterDefinition"
+          }
+        },
+        "values": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "By property or reference, the C# expression it starts with, e.g. company.City; the others stay empty."
+        }
+      },
+      "additionalProperties": false
+    },
     "ExtensionDefinition": {
       "type": "object",
       "description": "Adds properties and interfaces to a class declared in a lower layer.",
@@ -220,6 +240,44 @@
         },
         "required": {
           "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "ParameterDefinition": {
+      "type": "object",
+      "description": "A parameter of a constructor: a value (Type) or an entity (Class).",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "type": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "enum": [
+            "string",
+            "localizedString",
+            "bool",
+            "byte",
+            "char",
+            "short",
+            "int",
+            "long",
+            "float",
+            "double",
+            "decimal",
+            "dateTime",
+            "guid"
+          ]
+        },
+        "class": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The class of the entity, as the view model\u0027s layer sees it."
         }
       },
       "additionalProperties": false
@@ -354,6 +412,13 @@
           "items": {
             "$ref": "#/definitions/ViewModelReferenceDefinition"
           }
+        },
+        "constructors": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/ConstructorDefinition"
+          },
+          "description": "How a workflow can create it, told apart by the names of their parameters; the one without parameters is always there. Constructors that need more than values are written in C#."
         }
       },
       "additionalProperties": false

@@ -56,6 +56,8 @@ public record ModelViewModel(string Layer, int Cid, ViewModelDefinition Definiti
     public string FullName => ModelMerger.FullName(Namespace, Name);
     /// <summary>Full name of the class each of <see cref="ViewModelDefinition.References"/> points to, by reference name.</summary>
     public Dictionary<string, string> ReferenceTargets { get; } = [];
+    /// <summary>Full name of each class the constructors' parameters name, by the name as written.</summary>
+    public Dictionary<string, string> ParameterClasses { get; } = [];
 }
 
 /// <summary>

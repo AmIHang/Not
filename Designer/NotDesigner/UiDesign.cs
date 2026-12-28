@@ -34,10 +34,11 @@ public sealed record AccentChange(JsonNode? Value);
 /// <summary>
 /// An entity: <see cref="Below"/> the UI without the edited file, <see cref="Own"/> what the file sets for it (null: nothing),
 /// <see cref="Origins"/> per unit (style, texts, features/Name, lists/complete, ...) the highest layer below whose UI file sets it;
-/// <see cref="ViewModel"/>: it is one, without lists, lookups, menus, workflows and events.
+/// <see cref="ViewModel"/>: it is one, without lists, lookups, menus, workflows and events; <see cref="Constructors"/>: its
+/// constructors with parameters, as the model files declare them.
 /// </summary>
 public sealed record UiEntityView(string FullName, string? Layer, IReadOnlyList<UiMember> Members, JsonObject Below, JsonObject? Own,
-    IReadOnlyDictionary<string, string> Origins, bool ViewModel);
+    IReadOnlyDictionary<string, string> Origins, bool ViewModel, IReadOnlyList<IReadOnlyList<ParameterDefinition>> Constructors);
 
 /// <summary>A property, reference, collection or custom feature of an entity; type: of a property, or the class referred to.</summary>
 public sealed record UiMember(string Name, string Kind, string? Type);
@@ -122,7 +123,8 @@ public static partial class UiDesign
         {
             var json = Json(e, kind);
             return new UiEntityView(e.FullName, DeclaredIn(e.FullName), Members(model, e, classes), json, own.GetValueOrDefault(e.FullName),
-                origins.GetValueOrDefault(e.FullName) ?? [], viewModels.ContainsKey(e.FullName));
+                origins.GetValueOrDefault(e.FullName) ?? [], viewModels.ContainsKey(e.FullName),
+                [.. viewModels.GetValueOrDefault(e.FullName)?.Definition.Constructors.Select(c => c.Parameters).Where(p => p.Count > 0) ?? []]);
         }).ToList();
         var used = new SortedSet<string>(StringComparer.Ordinal);
         foreach (var e in entities)

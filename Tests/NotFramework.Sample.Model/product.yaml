@@ -23,6 +23,10 @@ viewModels:
     references:
       - { name: From, class: Station, required: true }
       - { name: To, class: Station, required: true }
+    # How a workflow can create it: create: { ..., arguments: { station: context } }. One without parameters is always there.
+    constructors:
+      - parameters: [{ name: station, class: Station }]
+        values: { From: station, OnlyActive: "false" }
 extensions:
   - class: Contact
     properties:

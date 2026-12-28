@@ -774,6 +774,12 @@ public class UiMergeTests
     [InlineData("[{ name: Plan }]", "'Plan' needs a cid")]
     [InlineData("[{ cid: 1, name: Plan, properties: [{ name: A, type: int }], references: [{ name: A, class: Contact }] }]", "has two members 'A'")]
     [InlineData("[{ cid: 1, name: Plan, references: [{ name: Next, class: Plan }] }]", "View model 'Plan' references unknown class 'Plan'")]
+    [InlineData("[{ cid: 1, name: Plan, constructors: [{ values: { Nope: '1' } }] }]", "constructor () sets 'Nope', which is no property or reference")]
+    [InlineData("[{ cid: 1, name: Plan, constructors: [{ parameters: [{ name: event, class: Contact }] }] }]", "'event' is no name for a parameter")]
+    [InlineData("[{ cid: 1, name: Plan, constructors: [{ parameters: [{ name: a }] }] }]", "parameter 'a' needs either a type or a class")]
+    [InlineData("[{ cid: 1, name: Plan, constructors: [{ parameters: [{ name: a, class: Nope }] }] }]", "constructor (a) takes unknown class 'Nope'")]
+    [InlineData("[{ cid: 1, name: Plan, constructors: [{ parameters: [{ name: a, type: int }] }, { parameters: [{ name: a, type: bool }] }] }]", "constructor (a) is there twice")]
+    [InlineData("[{ cid: 1, name: Plan, constructors: [{ parameters: [{ name: a, class: Contact }] }, { parameters: [{ name: b, class: T.Contact }] }] }]", "another constructor takes the same types")]
     public void AnInvalidViewModel_IsRejected(string viewModels, string error)
         => Assert.Contains(error, Assert.Throws<ModelDefinitionException>(() => MergeViewModel([], viewModels)).Message);
 
@@ -805,6 +811,21 @@ public class UiMergeTests
         var yaml = Entity(ui, "Plan", "V");
         var file = kind switch { "ui" => LayerLoader.ParseUi(yaml), "workflows" => LayerLoader.ParseWorkflows(yaml), "rules" => LayerLoader.ParseRules(yaml), _ => LayerLoader.ParseEvents(yaml) };
         Assert.Contains(error, Assert.Throws<ModelDefinitionException>(() => MergeViewModel([file])).Message);
+    }
+
+    [Theory]
+    [InlineData("V.Plan", "{ a: context }", null)]
+    [InlineData("V.Plan", "{ b: context }", "'Plan' has no constructor with the parameters b")]
+    [InlineData("V.Plan", "{ a: '' }", "the argument 'a' has no value")]
+    [InlineData("T.Contact", "{ a: context }", "'Contact' is no view model")]
+    public void ACreateStep_GivesTheArgumentsOfAConstructor(string entity, string arguments, string? error)
+    {
+        var steps = LayerLoader.ParseWorkflows(Entity($"workflows: [{{ name: x, steps: [{{ create: {{ entity: {entity}, arguments: {arguments}, variable: plan }} }}] }}]"));
+        void Merge() => MergeViewModel([steps], "[{ cid: 1, name: Plan, constructors: [{ parameters: [{ name: a, class: Contact }] }] }]");
+        if (error == null)
+            Merge();
+        else
+            Assert.Contains(error, Assert.Throws<ModelDefinitionException>(Merge).Message);
     }
 
     [Fact]

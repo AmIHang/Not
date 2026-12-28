@@ -166,7 +166,7 @@ function Designer({ path, view, latest, onSaved, shown, scripts }: {
     const namespace = place.pkg === layerNs[place.layer] ? null : place.pkg;
     change(d => {
       if (kind === 'entity') d[place.layer].classes.push({ cid, name, namespace, base: null, mapping: null, table: null, interfaces: [], properties: [] });
-      else if (kind === 'viewModel') d[place.layer].viewModels.push({ cid, name, namespace, properties: [], references: [] });
+      else if (kind === 'viewModel') d[place.layer].viewModels.push({ cid, name, namespace, properties: [], references: [], constructors: [] });
       else d[place.layer].interfaces.push({ cid, name, namespace, external: false, properties: [], references: [] });
       sheetIn(d).classes[name] = drawn;
     });

@@ -1,6 +1,8 @@
+using System.Text.RegularExpressions;
+
 namespace Not.Schema;
 
-public static class ModelMerger
+public static partial class ModelMerger
 {
     /// <summary>
     /// Merges <paramref name="top"/> and all layers it depends on (transitively) into one model.
@@ -139,8 +141,43 @@ public static class ModelMerger
         }
         foreach (var r in v.References)
             result.ReferenceTargets[r.Name] = Find(classes, r.Class, "class", $"View model '{v.Name}' references", ns).FullName;
+
+        var byNames = new HashSet<string>();
+        var byTypes = new HashSet<string>();
+        foreach (var c in v.Constructors)
+        {
+            var at = $"View model '{v.Name}', constructor ({string.Join(", ", c.Parameters.Select(p => p.Name))})";
+            foreach (var p in c.Parameters)
+            {
+                Require(ParameterName().IsMatch(p.Name) && !Keywords.Contains(p.Name), $"{at}: '{p.Name}' is no name for a parameter (letters, digits, _; no word of C#).");
+                Require(c.Parameters.Count(x => x.Name == p.Name) == 1, $"{at} has two parameters '{p.Name}'.");
+                Require((p.Type == null) != (p.Class == null), $"{at}: parameter '{p.Name}' needs either a type or a class.");
+                if (p.Class != null)
+                    result.ParameterClasses[p.Class] = Find(classes, p.Class, "class", $"{at} takes", ns).FullName;
+            }
+            foreach (var (name, value) in c.Values)
+            {
+                Require(names.Contains(name), $"{at} sets '{name}', which is no property or reference of it.");
+                Require(!string.IsNullOrWhiteSpace(value), $"{at}: '{name}' has no value.");
+            }
+            Require(byNames.Add(string.Join(",", c.Parameters.Select(p => p.Name).Order(StringComparer.Ordinal))), $"{at} is there twice; a workflow tells constructors apart by the names of their parameters.");
+            Require(byTypes.Add(string.Join(",", c.Parameters.Select(p => p.Class != null ? result.ParameterClasses[p.Class] : $"{p.Type}"))), $"{at}: another constructor takes the same types, C# cannot tell them apart.");
+        }
         return result;
     }
+
+    [GeneratedRegex("^[A-Za-z_][A-Za-z0-9_]*$")]
+    private static partial Regex ParameterName();
+
+    private static readonly HashSet<string> Keywords =
+    [
+        "abstract", "as", "base", "bool", "break", "byte", "case", "catch", "char", "checked", "class", "const", "continue", "decimal", "default",
+        "delegate", "do", "double", "else", "enum", "event", "explicit", "extern", "false", "finally", "fixed", "float", "for", "foreach", "goto",
+        "if", "implicit", "in", "int", "interface", "internal", "is", "lock", "long", "namespace", "new", "null", "object", "operator", "out",
+        "override", "params", "private", "protected", "public", "readonly", "ref", "return", "sbyte", "sealed", "short", "sizeof", "stackalloc",
+        "static", "string", "struct", "switch", "this", "throw", "true", "try", "typeof", "uint", "ulong", "unchecked", "unsafe", "ushort",
+        "using", "virtual", "void", "volatile", "while",
+    ];
 
     public static string FullName(string ns, string name) => ns == "" ? name : $"{ns}.{name}";
 

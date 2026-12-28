@@ -46,6 +46,39 @@ public class GeneratorTests
         Assert.DoesNotContain(model.Classes, c => c.Name == "OrderPlan");
     }
 
+    [Fact]
+    public void ViewModel_StartsWithTheValuesOfItsConstructors()
+    {
+        const string yaml = """
+            name: Plans
+            namespace: Demo.Plans
+            cidPrefix: 3
+            dependsOn: [Base]
+            viewModels:
+              - cid: 1
+                name: OrderPlan
+                properties:
+                  - { name: Count, type: int, required: true }
+                  - { name: Title, type: string }
+                  - { name: Day, type: dateTime }
+                references:
+                  - { name: Customer, class: Contact }
+                constructors:
+                  - parameters: [{ name: customer, class: Contact }, { name: Count, type: int }]
+                    values: { Customer: customer, Title: customer.Name + "!", Count: Count + 1, Day: DateTime.Today }
+            """;
+        var assembly = Compile(CSharpGenerator.Generate(ModelMerger.Merge([LayerLoader.Parse(BaseYaml), LayerLoader.Parse(yaml)], "Plans")));
+
+        dynamic customer = Activator.CreateInstance(assembly.GetType("Demo.Base.Contact")!)!;
+        customer.Name = "Ada";
+        dynamic plan = Activator.CreateInstance(assembly.GetType("Demo.Plans.OrderPlan")!, (object)customer, 2)!;
+        Assert.Equal(("Ada!", 3, DateTime.Today), ((string)plan.Title, (int)plan.Count, (DateTime)plan.Day));
+        Assert.Same((object)customer, (object)plan.Customer);
+        // The one without parameters is there too.
+        dynamic empty = Activator.CreateInstance(assembly.GetType("Demo.Plans.OrderPlan")!)!;
+        Assert.Null((object?)empty.Title);
+    }
+
     internal const string BaseYaml = """
         name: Base
         namespace: Demo.Base

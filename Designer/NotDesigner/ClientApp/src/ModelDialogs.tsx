@@ -1,9 +1,10 @@
 // The dialogs a double-click opens: an entity, an interface or an association, edited in place (each change can be undone).
 import { useState } from 'react';
-import { ActionIcon, Badge, Button, Checkbox, Group, NumberInput, Select, Stack, Tabs, Text, TextInput, Title, Tooltip } from '@mantine/core';
+import { Accordion, ActionIcon, Badge, Button, Checkbox, Group, NumberInput, Select, Stack, Tabs, Text, TextInput, Title, Tooltip } from '@mantine/core';
 import { AddChoice, AddForm } from './AddButton';
-import type { AssociationDefinition, ClassDefinition, InterfaceDefinition, InterfaceReference, PropertyDefinition, ViewModelDefinition } from './api';
-import { ASSOCIATIONS, COUNT_TEXT, find, free, fullName, identifier, nameFrom, yamlType, type Box, type Count } from './modelState';
+import { ExpressionField } from './uiFields';
+import type { AssociationDefinition, ClassDefinition, ConstructorDefinition, InterfaceDefinition, InterfaceReference, PropertyDefinition, ViewModelDefinition } from './api';
+import { ASSOCIATIONS, COUNT_TEXT, editViewModel, find, free, fullName, identifier, nameFrom, renameIn, yamlType, type Box, type Count } from './modelState';
 
 const typeText = (p: { type: string; maxLength: number | null; precision: number | null; scale: number | null }) =>
   yamlType(p.type) + (p.maxLength ? `(${p.maxLength})` : p.precision ? `(${p.precision}${p.scale != null ? `,${p.scale}` : ''})` : '');
@@ -279,19 +280,130 @@ function References({ references, all, namespace: ns, hint, onEdit }: {
   );
 }
 
+const signature = (name: string, c: ConstructorDefinition | undefined) =>
+  `${name}(${(c?.parameters ?? []).map(p => `${p.class?.split('.').pop() ?? yamlType(p.type ?? '?')} ${p.name}`).join(', ')})`;
+
+/** How a workflow can create a view model: what each constructor takes, and what the members start with. */
+function Constructors({ definition: v, all, types, namespace: ns, onEdit }: {
+  definition: ViewModelDefinition; all: Box[]; types: string[]; namespace: string; onEdit: (step: (list: ConstructorDefinition[]) => void) => void;
+}) {
+  const [open, setOpen] = useState<string | null>(null);
+  const entities = all.filter(b => b.kind === 'entity').map(b => b.fullName).sort();
+  const nameOf = (entity: Box) => entity.name[0].toLowerCase() + entity.name.slice(1);
+  const rename = (c: ConstructorDefinition, id: number, name: string) => {
+    const p = c.parameters.find(x => x.id === id)!;
+    if (identifier.test(p.name) && identifier.test(name)) for (const [k, value] of Object.entries(c.values)) c.values[k] = renameIn(value, p.name, name);
+    p.name = name;
+  };
+  const nextId = (items: { id: number }[]) => Math.max(0, ...items.map(i => i.id)) + 1;
+  // The one without parameters is always there; the file has it only when it sets something.
+  const plain = v.constructors.find(c => c.parameters.length === 0 && Object.keys(c.values).length > 0) ?? v.constructors.find(c => c.parameters.length === 0);
+  const others = v.constructors.filter(c => c !== plain);
+  const add = () => {
+    const id = nextId(v.constructors);
+    // An entity none of the others takes alone (C# tells constructors apart by their types), first one it refers to.
+    const entity = [...v.references.map(r => find(all, r.class, ns, 'entity')?.fullName), ...entities].find(e => e && !v.constructors.some(c => c.parameters.length === 1 && find(all, c.parameters[0].class, ns, 'entity')?.fullName === e));
+    const target = all.find(b => b.fullName === entity);
+    const name = free(target ? nameOf(target) : 'value', v.constructors.flatMap(c => c.parameters.map(p => p.name)));
+    onEdit(list => { list.push({ id, parameters: [{ id: 1, name, type: target ? null : 'String', class: target ? nameFrom(ns, target) : null }], values: {} }); });
+    setOpen(String(id));
+  };
+  const members = [...v.properties, ...v.references].map(m => m.name);
+  const body = (c: ConstructorDefinition | undefined) => {
+    const edit = (step: (c: ConstructorDefinition) => void) => onEdit(list => {
+      let mine = list.find(o => o.id === c?.id);
+      if (!mine) list.push(mine = { id: nextId(list), parameters: [], values: {} });
+      step(mine);
+      if (!c?.parameters.length && Object.keys(mine.values).length === 0) list.splice(list.indexOf(mine), 1);
+    });
+    return (
+      <Stack gap={6}>
+        {c && c !== plain && <>
+          <Group justify="space-between">
+            <Text fw={500} size="sm">Parameters</Text>
+            <Button size="compact-xs" variant="light" onClick={() => edit(o => { o.parameters.push({ id: nextId(o.parameters), name: free('value', o.parameters.map(p => p.name)), type: 'String', class: null }); })}>Add</Button>
+          </Group>
+          {c.parameters.map(p => (
+            <Group key={p.id} gap={6} wrap="nowrap" align="flex-start">
+              <TextInput key={p.name} size="xs" style={{ flex: 1 }} defaultValue={p.name} aria-label="Parameter name"
+                error={!identifier.test(p.name) ? 'Not a name' : c.parameters.some(o => o.id !== p.id && o.name === p.name) ? 'Taken' : null}
+                onBlur={e => {
+                  const name = e.currentTarget.value.trim();
+                  if (name !== p.name) edit(o => rename(o, p.id, name));
+                }} />
+              <Select size="xs" style={{ flex: 1 }} searchable allowDeselect={false} aria-label="Parameter type"
+                data={[{ group: 'Values', items: types.map(t => ({ value: t, label: yamlType(t) })) }, { group: 'Entities', items: entities }]}
+                value={p.class ? find(all, p.class, ns, 'entity')?.fullName ?? null : p.type}
+                onChange={t => t && edit(o => {
+                  const x = o.parameters.find(y => y.id === p.id)!, target = all.find(b => b.kind === 'entity' && b.fullName === t);
+                  const old = find(all, x.class, ns, 'entity');
+                  x.type = target ? null : t;
+                  x.class = target ? nameFrom(ns, target) : null;
+                  // A name nobody chose yet follows the entity.
+                  if (target && (/^value\d*$/.test(x.name) || (old && nameOf(old) === x.name))) rename(o, x.id, free(nameOf(target), o.parameters.map(y => y.name)));
+                })} />
+              <ActionIcon mt={4} size="sm" variant="subtle" color="red" title="Delete the parameter" disabled={c.parameters.length === 1}
+                onClick={() => edit(o => { o.parameters = o.parameters.filter(x => x.id !== p.id); })}>✕</ActionIcon>
+            </Group>
+          ))}
+        </>}
+        <Text fw={500} size="sm">Start values</Text>
+        {members.length === 0 && <Text size="xs" c="dimmed">It has no properties or references yet.</Text>}
+        {members.map(m => (
+          <ExpressionField key={m} label={m} value={c?.values[m] ?? ''} names={(c?.parameters ?? []).map(p => p.name)} placeholder="empty"
+            onChange={value => edit(o => { if (value) o.values[m] = value; else delete o.values[m]; })} />
+        ))}
+        {c && c !== plain && (
+          <Group><Button size="compact-xs" color="red" variant="light" onClick={() => onEdit(list => { list.splice(list.findIndex(o => o.id === c.id), 1); })}>Delete constructor</Button></Group>
+        )}
+      </Stack>
+    );
+  };
+  return (
+    <Stack gap="xs">
+      <Group justify="space-between" wrap="nowrap">
+        <Text size="xs" c="dimmed">How a workflow can create it, and what it starts with: C# expressions, e.g. true, "text" or company.City.</Text>
+        <Button size="compact-xs" variant="light" onClick={add}>Add</Button>
+      </Group>
+      <Accordion variant="contained" value={open} onChange={setOpen} keepMounted={false}>
+        {[plain, ...others].map((c, i) => (
+          <Accordion.Item key={i === 0 ? 'plain' : c!.id} value={i === 0 ? 'plain' : String(c!.id)}>
+            <Accordion.Control><Text size="sm" ff="monospace">{signature(v.name, c)}{i === 0 && <Text span size="xs" c="dimmed" ff="text"> always there</Text>}</Text></Accordion.Control>
+            <Accordion.Panel>{body(c)}</Accordion.Panel>
+          </Accordion.Item>
+        ))}
+      </Accordion>
+    </Stack>
+  );
+}
+
 /** A view model: what a workflow's dialog edits. It is no entity: no table, base, interfaces or associations. */
 export function ViewModelDialog({ box, all, types, definition, layerNamespace, onEdit, ...actions }: BoxActions & {
   box: Box; all: Box[]; types: string[]; definition: ViewModelDefinition; layerNamespace: string; onEdit: (step: (v: ViewModelDefinition) => void) => void;
 }) {
+  const ns = definition.namespace || layerNamespace;
   return (
     <Stack gap="sm">
       <Group justify="space-between"><Title order={5}>View model</Title><Badge variant="light" color="violet" size="sm" title="Id within the layer (shared with classes and interfaces)">cid {definition.cid}</Badge></Group>
       <Text size="xs" c="dimmed">No entity: it has no table and is never saved. A workflow creates it and edits it in a dialog (steps Create and Edit form).</Text>
       <NameField box={box} all={all} onRename={actions.onRename} />
-      <Properties properties={definition.properties} types={types} onEdit={step => onEdit(v => step(v.properties))} />
-      <Text fw={500} size="sm">References</Text>
-      <References references={definition.references} all={all} namespace={definition.namespace || layerNamespace} onEdit={step => onEdit(v => step(v.references))}
-        hint="To entities, which know nothing of the view model." />
+      <Tabs defaultValue="properties" keepMounted={false} color="violet">
+        <Tabs.List>
+          <Tabs.Tab value="properties">Properties{count(definition.properties.length)}</Tabs.Tab>
+          <Tabs.Tab value="references">References{count(definition.references.length)}</Tabs.Tab>
+          <Tabs.Tab value="constructors">Constructors{count(Math.max(1, definition.constructors.length + (definition.constructors.some(c => c.parameters.length === 0) ? 0 : 1)))}</Tabs.Tab>
+        </Tabs.List>
+        <Tabs.Panel value="properties" pt="sm">
+          <Properties properties={definition.properties} types={types} onEdit={step => onEdit(v => editViewModel(v, () => step(v.properties)))} />
+        </Tabs.Panel>
+        <Tabs.Panel value="references" pt="sm">
+          <References references={definition.references} all={all} namespace={ns} onEdit={step => onEdit(v => editViewModel(v, () => step(v.references)))}
+            hint="To entities, which know nothing of the view model." />
+        </Tabs.Panel>
+        <Tabs.Panel value="constructors" pt="sm">
+          <Constructors definition={definition} all={all} types={types} namespace={ns} onEdit={step => onEdit(v => step(v.constructors))} />
+        </Tabs.Panel>
+      </Tabs>
       <Footer {...actions} what="view model" />
     </Stack>
   );

@@ -47,10 +47,27 @@ export function find(all: Box[], name: string | null | undefined, ns: string, ki
 /** How a box names another: plainly within its own namespace, else in full. */
 export const nameFrom = (ns: string, target: Box) => (target.namespace === ns ? target.name : target.fullName);
 
-/** A view model's properties and references with ids to tell them apart while they are edited. */
+const withIds = <T,>(items: T[]) => items.map((item, i) => ({ ...item, id: i + 1 }));
+
+/** A view model's properties, references, constructors and their parameters with ids to tell them apart while they are edited. */
 const numbered = (v: ViewModelDefinition): ViewModelDefinition => ({
-  ...v, properties: v.properties.map((p, i) => ({ ...p, id: i + 1 })), references: v.references.map((r, i) => ({ ...r, id: i + 1 })),
+  ...v, properties: withIds(v.properties), references: withIds(v.references), constructors: withIds(v.constructors.map(c => ({ ...c, parameters: withIds(c.parameters) }))),
 });
+
+/** Changes a view model's members; what its constructors set follows: a renamed one keeps its value, that of a removed one goes. */
+export function editViewModel(v: ViewModelDefinition, step: (v: ViewModelDefinition) => void) {
+  const names = () => new Map([...v.properties.map(p => [`p${p.id}`, p.name] as const), ...v.references.map(r => [`r${r.id}`, r.name] as const)]);
+  const before = names();
+  step(v);
+  const after = names();
+  const now = new Map([...before].map(([id, name]) => [name, after.get(id)]));
+  for (const c of v.constructors)
+    c.values = Object.fromEntries(Object.entries(c.values).map(([name, value]) => [now.has(name) ? now.get(name) : name, value]).filter(([name]) => name));
+}
+
+/** A C# expression with a parameter's new name, not in texts and not as a member of something else. */
+export const renameIn = (expression: string, from: string, to: string) =>
+  expression.replace(new RegExp(`"(?:[^"\\\\]|\\\\.)*"|(?<![\\w.])${from}(?!\\w)`, 'g'), m => (m.startsWith('"') ? m : to));
 
 /** What a layer declares of a box's kind. */
 export const declaredOf = (own: OwnLayer, kind: Kind) => (kind === 'entity' ? own.classes : kind === 'interface' ? own.interfaces : own.viewModels);
@@ -171,7 +188,7 @@ export function free(name: string, taken: string[]) {
   return candidate;
 }
 
-/** Every place a box is named in the drafts: bases, interfaces, extensions, associations and the references of interfaces and view models. */
+/** Every place a box is named in the drafts: bases, interfaces, extensions, associations, the references of interfaces and view models and what constructors take. */
 function eachName(d: Drafts, layerNs: Record<string, string>, visit: (value: string, ownerNs: string, set: (v: string) => void, kind: Kind) => void) {
   for (const [layer, draft] of Object.entries(d)) {
     for (const c of draft.classes) {
@@ -181,6 +198,8 @@ function eachName(d: Drafts, layerNs: Record<string, string>, visit: (value: str
     }
     for (const i of [...draft.interfaces, ...draft.viewModels])
       for (const r of i.references) visit(r.class, i.namespace || layerNs[layer], v => { r.class = v; }, 'entity');
+    for (const v of draft.viewModels)
+      for (const p of v.constructors.flatMap(c => c.parameters)) if (p.class) visit(p.class, v.namespace || layerNs[layer], n => { p.class = n; }, 'entity');
     for (const e of draft.extensions) {
       visit(e.class, layerNs[layer], v => { e.class = v; }, 'entity');
       e.interfaces.forEach((n, i) => visit(n, layerNs[layer], v => { e.interfaces[i] = v; }, 'interface'));
@@ -221,7 +240,7 @@ export function removeAssociations(d: Drafts, layer: string, gone: (a: Associati
   d[layer].associations = d[layer].associations.filter(a => !gone(a));
 }
 
-/** Deletes a box: and what needs it (its associations, extensions, references to it; bases and interfaces naming it are cleared), and its places on sheets. */
+/** Deletes a box: and what needs it (its associations, extensions, references to it, constructors that take it; bases and interfaces naming it are cleared), and its places on sheets. */
 export function removeBox(d: Drafts, all: Box[], layerNs: Record<string, string>, box: Box) {
   const is = (value: string, ownerNs: string) => find(all, value, ownerNs, box.kind)?.id === box.id;
   const own = d[box.layer];
@@ -243,7 +262,12 @@ export function removeBox(d: Drafts, all: Box[], layerNs: Record<string, string>
       return e.interfaces.length === had || e.interfaces.length > 0 || e.properties.length > 0;
     });
     if (box.kind === 'entity') {
-      for (const i of [...draft.interfaces, ...draft.viewModels]) i.references = i.references.filter(r => !is(r.class, i.namespace || layerNs[layer]));
+      for (const i of draft.interfaces) i.references = i.references.filter(r => !is(r.class, i.namespace || layerNs[layer]));
+      for (const v of draft.viewModels)
+        editViewModel(v, () => {
+          v.references = v.references.filter(r => !is(r.class, v.namespace || layerNs[layer]));
+          v.constructors = v.constructors.filter(c => !c.parameters.some(p => p.class && is(p.class, v.namespace || layerNs[layer])));
+        });
       removeAssociations(d, layer, a => is(a.source.class, layerNs[layer]) || is(a.target.class, layerNs[layer]));
     }
     for (const [pkg, { sheets }] of Object.entries(draft.sheets.packages))

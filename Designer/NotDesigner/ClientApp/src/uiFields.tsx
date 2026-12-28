@@ -121,6 +121,9 @@ export function ExpressionField({ label, value, names, placeholder, area, onChan
   label: string; value: string; names: string[]; placeholder?: string; area?: boolean; onChange: (value: string | undefined) => void;
 }) {
   const [text, setText] = useState(value);
+  const [shown, setShown] = useState(value);
+  // Changed from outside (an undo, a renamed parameter): shown at once, else leaving the field would write the old text back.
+  if (value !== shown) { setShown(value); setText(value); }
   const [at, setAt] = useState<number | null>(null);
   const commit = (v: string) => { if (v !== value) onChange(v.trim() === '' ? undefined : v); };
   const insert = (name: string) => {

@@ -683,10 +683,10 @@ public static partial class NotUi
     }
 
     /// <summary>Sets the initial values the UI gives the features of a new object.</summary>
-    private static void SetInitialValues(ModelAccess model, UiEntityDefinition view, object item)
+    private static void SetInitialValues(ModelAccess model, UiEntityDefinition view, object item, string[]? alreadySet = null)
     {
         foreach (var (name, feature) in view.Features)
-            if (feature.Style.GetValueOrDefault(UiStyles.InitialValue) is { } initial)
+            if (feature.Style.GetValueOrDefault(UiStyles.InitialValue) is { } initial && alreadySet?.Contains(name) != true)
                 model.SetValue(item, model.Property(item.GetType(), name), InitialJson(initial));
     }
 

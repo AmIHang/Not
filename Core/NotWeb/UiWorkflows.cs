@@ -19,7 +19,8 @@ internal abstract record Op;
 internal sealed record ScriptOp(Compiled Run) : Op;
 internal sealed record SetVariableOp(int Variable, Compiled Value) : Op;
 internal sealed record SetFeatureOp(Compiled? Target, PropertyInfo Property, Compiled Value) : Op;
-internal sealed record CreateOp(Type Type, int Variable) : Op;
+/// <param name="Constructor">Of a view model; null: an entity.</param>
+internal sealed record CreateOp(Type Type, ConstructorInfo? Constructor, Compiled[] Arguments, int Variable) : Op;
 internal sealed record SaveOp : Op;
 internal sealed record DeleteOp(Compiled? Target) : Op;
 internal sealed record JumpUnlessOp(Compiled Test, int Target) : Op;
@@ -104,7 +105,8 @@ internal static class UiWorkflows
                     set.Property.SetValue(target, value);
                 break;
             case CreateOp create:
-                run.Values[create.Variable] = typeof(IViewModel).IsAssignableFrom(create.Type) ? Activator.CreateInstance(create.Type) : run.Model.Create(create.Type);
+                run.Values[create.Variable] = create.Constructor == null ? run.Model.Create(create.Type)
+                    : create.Constructor.Invoke(BindingFlags.DoNotWrapExceptions, null, [.. create.Arguments.Select(Eval)], null);
                 break;
             case DeleteOp delete:
                 run.Session.Broker.Delete((delete.Target == null ? run.Context : Eval(delete.Target)) as BusinessObject
@@ -185,6 +187,9 @@ internal static class UiWorkflows
             return variables[index].Type == variableType ? index
                 : throw new ModelDefinitionException($"{at}: variable '{name}' holds a {variables[index].Type.Name} already, not a {variableType.Name}.");
         }
+        ConstructorInfo Constructor(Type viewModel, Dictionary<string, string> arguments, string at)
+            => viewModel.GetConstructors().Where(c => arguments.Keys.ToHashSet().SetEquals(c.GetParameters().Select(p => p.Name!))).ToList() is [var only] ? only
+                : throw new ModelDefinitionException($"{at}: '{viewModel.Name}' needs exactly one public constructor with the parameters ({string.Join(", ", arguments.Keys)}).");
         Type Class(string entity, string at)
             => classOf(entity) ?? throw new ModelDefinitionException($"{at}: the compiled model has no class '{entity}'.");
 
@@ -213,7 +218,9 @@ internal static class UiWorkflows
                         break;
                     case { Create: { } create }:
                         var created = Class(create.Entity, here);
-                        ops.Add(new CreateOp(created, Declare(create.Variable, created, here)));
+                        var constructor = typeof(IViewModel).IsAssignableFrom(created) ? Constructor(created, create.Arguments ?? [], here) : null;
+                        var arguments = constructor?.GetParameters().Select(p => Value(create.Arguments![p.Name!], p.ParameterType, $"{here}, argument '{p.Name}'")).ToArray();
+                        ops.Add(new CreateOp(created, constructor, arguments ?? [], Declare(create.Variable, created, here)));
                         break;
                     case { Save: not null }:
                         ops.Add(new SaveOp());

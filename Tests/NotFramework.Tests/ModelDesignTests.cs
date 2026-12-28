@@ -173,6 +173,39 @@ public sealed class ModelDesignTests : IDisposable
     }
 
     [Fact]
+    public void TheConstructorsOfAViewModel_AreChanged_WithoutTouchingTheOthers()
+    {
+        var create = Create();
+        static ConstructorDefinition Constructor(string name, string? @class, params (string Name, string Value)[] values) => new()
+        {
+            Parameters = [new ParameterDefinition { Name = name, Class = @class, Type = @class == null ? PropertyType.Int : null }], Values = values.ToDictionary(v => v.Name, v => v.Value),
+        };
+        ModelChange With(ModelView model, params ConstructorDefinition[] constructors)
+        {
+            var change = Change(model, (_, _, _) => { });
+            return change with { Layers = [change.Layers[0] with { ViewModels = [new ViewModelDefinition
+            {
+                Cid = 3, Name = "Plan", Properties = [new ValuePropertyDefinition { Name = "Count", Type = PropertyType.Int }],
+                References = [new ViewModelReferenceDefinition { Name = "First", Class = "Line" }], Constructors = [.. constructors],
+            }] }] };
+        }
+        string Written() => File.ReadAllText(ModelFile).ReplaceLineEndings("\n");
+
+        ModelDesign.Save(With(create, Constructor("line", "Line", ("First", "line"), ("Count", "1"))), new Store());
+        Assert.Contains("    constructors:\n      - { parameters: [{ name: line, class: Line }], values: { First: line, Count: \"1\" } }\nassociations:", Written());
+
+        File.WriteAllText(ModelFile, Written().Replace("Count: \"1\" } }", "Count: \"1\" } }   # the usual one"));
+        var line = Constructor("line", "Line", ("First", "line"), ("Count", "1"));
+        ModelDesign.Save(With(ModelDesign.Load(Project), line, Constructor("days", null, ("Count", "days ?? 0"))), new Store());
+        Assert.Contains("# the usual one\n      - parameters: [{ name: days, type: int }]\n        values: { Count: days ?? 0 }\nassociations:", Written());
+
+        ModelDesign.Save(With(ModelDesign.Load(Project), line), new Store());
+        Assert.Contains("# the usual one\nassociations:", Written());
+        ModelDesign.Save(With(ModelDesign.Load(Project)), new Store());
+        Assert.DoesNotContain("constructors", Written());
+    }
+
+    [Fact]
     public void ARenamedViewModel_GetsItsNewName_InTheOtherFiles()
     {
         CreateWithUi();
