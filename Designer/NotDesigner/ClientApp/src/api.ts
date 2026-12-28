@@ -130,6 +130,11 @@ export interface InterfaceDefinition {
 export interface ModelInterface {
   layer: string; name: string; namespace: string; fullName: string; definition: InterfaceDefinition; referenceTargets: Record<string, string>;
 }
+/** What a workflow's dialog edits, no entity. Its properties and references have no ids in the file; the designer numbers them itself. */
+export interface ViewModelDefinition { cid: number; name: string; namespace: string | null; properties: PropertyDefinition[]; references: InterfaceReference[] }
+export interface ModelViewModel {
+  layer: string; name: string; namespace: string; fullName: string; definition: ViewModelDefinition; referenceTargets: Record<string, string>;
+}
 export type Multiplicity = 'ZeroOrOne' | 'One' | 'Many';
 /** multiplicity: how many of the other side the property holds; property "" on the target of an interface's reference. */
 export interface AssociationEnd { class: string; property: string; multiplicity: Multiplicity }
@@ -156,6 +161,7 @@ export interface ModelView {
   layers: { name: string; namespace: string; own: boolean }[];
   classes: ModelClass[];
   interfaces: ModelInterface[];
+  viewModels: ModelViewModel[];
   associations: ModelAssociation[];
   /** What the project's own layers declare, as their files have it: what the designer edits. */
   own: Record<string, OwnLayer>;
@@ -163,7 +169,7 @@ export interface ModelView {
 }
 /** What a layer adds to a class of a layer below (class: as the layer names it), without an interface or a derived class. */
 export interface ExtensionDefinition { class: string; interfaces: string[]; properties: PropertyDefinition[] }
-export interface OwnLayer { classes: ClassDefinition[]; interfaces: InterfaceDefinition[]; associations: AssociationDefinition[]; extensions: ExtensionDefinition[] }
+export interface OwnLayer { classes: ClassDefinition[]; interfaces: InterfaceDefinition[]; associations: AssociationDefinition[]; extensions: ExtensionDefinition[]; viewModels: ViewModelDefinition[] }
 
 export const model = {
   load: (path: string) => call<ModelView>('GET', `/model?path=${encodeURIComponent(path)}`),
@@ -183,7 +189,7 @@ export interface UiMember { name: string; kind: 'property' | 'reference' | 'coll
 
 /** below: the UI without the edited file; own: what the file sets for the entity (null: nothing). layer null: a platform type. */
 /** origins: per unit (style, texts, features/Name, lists/all, ...) the highest layer below whose UI file sets it. */
-export interface UiEntity { fullName: string; layer: string | null; members: UiMember[]; below: YamlObject; own: YamlObject | null; origins: Record<string, string> }
+export interface UiEntity { fullName: string; layer: string | null; members: UiMember[]; below: YamlObject; own: YamlObject | null; origins: Record<string, string>; viewModel: boolean }
 
 /** file: the edited UI file (null until there is one); languages: "" is the fallback. */
 /** app: where the project's app runs while developing (it reads its UI again when the files change). */

@@ -7,7 +7,7 @@ using System.Threading.Tasks;
 namespace Not.Core.Model.Metadata.Property
 {
     public class IntPropertyInfo<BO> : PropertyInfo<BO, int>
-        where BO : BusinessObject
+        where BO : class
     {
         public IntPropertyInfo(string propertyName)
             : base(propertyName)

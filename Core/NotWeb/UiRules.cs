@@ -37,6 +37,18 @@ internal sealed class UiRules(UiRepository ui) : ICommitInterceptor
             throw new RuleException(violations);
     }
 
+    /// <summary>The rules a view model breaks, checked when its dialog is confirmed (nothing saves it).</summary>
+    public IReadOnlyList<(string Text, IReadOnlyList<string> Features, bool IsWarning)> Broken(ISession session, IViewModel item)
+    {
+        var view = ui.GetEntity(item.GetType());
+        var model = new ModelAccess(session);
+        return [.. from rule in view.Rules
+            where rule.Enabled != false && UiExpressions.Holds(item, rule.Filter, session, view.CustomFeatures)
+            let broken = Check(session, model, view, rule, item, [])
+            where broken != null
+            select (broken.Value.Text, broken.Value.Features, rule.Severity == "warning")];
+    }
+
     private static bool Applies(UiRule rule, EntityState state)
         => (rule.When ?? (rule.EmptyOnDelete != null ? "delete" : "save")) switch
         {
@@ -47,14 +59,14 @@ internal sealed class UiRules(UiRepository ui) : ICommitInterceptor
 
     /// <summary>The message of a broken rule and the features it is about, or null if the object keeps it.</summary>
     private (string Text, IReadOnlyList<string> Features)? Check(ISession session, ModelAccess model, UiEntityDefinition view, UiRule rule,
-        BusinessObject item, IReadOnlyList<CommitChange> changes)
+        object item, IReadOnlyList<CommitChange> changes)
     {
         object? Get(string feature) => item.GetType().GetProperty(feature)!.GetValue(item);
         (string, IReadOnlyList<string>) Broken(string feature, string message, params object?[] args)
             => (Message(session, view, rule, item, message, [.. args.Select(a => a is DateTime { TimeOfDay.Ticks: 0 } day ? day.ToString("d", CultureInfo.CurrentCulture) : a)]), [feature]);
 
         if (rule.Unique is { } unique)
-            return IsUnique(session, model, rule, item, unique, changes) ? null : (Message(session, view, rule, item, UiMessages.NotUnique), unique);
+            return IsUnique(session, model, rule, (BusinessObject)item, unique, changes) ? null : (Message(session, view, rule, item, UiMessages.NotUnique), unique);
         if (rule.Required is { } required)
             return IsEmpty(Get(required)) ? Broken(required, UiMessages.Required) : null;
         if (rule.Range is { } range)
@@ -96,7 +108,7 @@ internal sealed class UiRules(UiRepository ui) : ICommitInterceptor
             if (model.Property(item.GetType(), collection) is not NavigationPropertyInfo { InverseNavigation: { } inverse } navigation)
                 return null;
             var deleted = changes.Where(c => c.State == EntityState.Deleted && navigation.TargetType.IsInstanceOfType(c.Object)).Select(c => c.Object.OID).ToList();
-            return AnyOf(model, navigation.TargetType, $"{inverse}.OID == @0 && !@1.Contains(OID)", [item.OID, deleted], null)
+            return AnyOf(model, navigation.TargetType, $"{inverse}.OID == @0 && !@1.Contains(OID)", [((BusinessObject)item).OID, deleted], null)
                 ? Broken(collection, UiMessages.NotEmpty, ui.GetDisplayText(item), ui.GetFeature(navigation).Style.ContainsKey(UiStyles.Title)
                     ? ui.GetTitle(navigation) : ui.GetPlural(navigation.TargetType)) : null;
         }
@@ -140,7 +152,7 @@ internal sealed class UiRules(UiRepository ui) : ICommitInterceptor
     }
 
     /// <summary>The rule's own text with its arguments, else the message of its kind with <paramref name="args"/>.</summary>
-    private string Message(ISession session, UiEntityDefinition view, UiRule rule, BusinessObject item, string message, params object?[] args)
+    private string Message(ISession session, UiEntityDefinition view, UiRule rule, object item, string message, params object?[] args)
     {
         if (rule.Text == null)
             return ui.GetMessage(message, args);

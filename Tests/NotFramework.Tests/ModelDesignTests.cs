@@ -49,7 +49,7 @@ public sealed class ModelDesignTests : IDisposable
         List<InterfaceDefinition> interfaces = [.. own.Interfaces];
         List<AssociationDefinition> associations = [.. own.Associations];
         change?.Invoke(classes, interfaces, associations);
-        return new ModelChange(Project, model.Version, [new LayerChange("Shop", classes, interfaces, associations, own.Extensions, sheets ?? new SheetsDefinition())]);
+        return new ModelChange(Project, model.Version, [new LayerChange("Shop", classes, interfaces, associations, own.Extensions, own.ViewModels, sheets ?? new SheetsDefinition())]);
     }
 
     private sealed class Store : IProjectStore
@@ -129,6 +129,65 @@ public sealed class ModelDesignTests : IDisposable
         Assert.Equal(["Customer", "Line", "Purchase"], saved.Classes.Where(c => c.Layer == "Shop").Select(c => c.Name).Order());
         Assert.Equal(["Acme.Shop.IKnown"], saved.Interfaces.Select(i => i.FullName));
         Assert.Equal(40, saved.Sheets["Shop"].Packages["Acme.Shop"].Sheets[0].Classes["Purchase"].X);
+    }
+
+    [Fact]
+    public void AViewModel_IsAdded_ChangedInPlace_AndRemoved()
+    {
+        ModelChange With(ModelView model, params ViewModelDefinition[] viewModels)
+        {
+            var change = Change(model, (classes, _, _) => { if (model.ViewModels.Count > 0) classes[1].Name = "Row"; });
+            return change with { Layers = [change.Layers[0] with { ViewModels = viewModels }] };
+        }
+        ModelDesign.Save(With(Create(), new ViewModelDefinition
+        {
+            Cid = 3, Name = "Plan", Properties = [new ValuePropertyDefinition { Name = "Count", Type = PropertyType.Int }, new ValuePropertyDefinition { Name = "Title", Type = PropertyType.String }],
+            References = [new ViewModelReferenceDefinition { Name = "First", Class = "Line" }],
+        }), new Store());
+
+        Assert.Contains("viewModels:\n  - cid: 3\n    name: Plan\n    properties:\n      - { name: Count, type: int }\n      - { name: Title, type: string }\n    references:\n      - { name: First, class: Line }\nassociations:",
+            File.ReadAllText(ModelFile).ReplaceLineEndings("\n"));
+        var model = ModelDesign.Load(Project);
+        var view = Assert.Single(model.ViewModels);
+        Assert.Equal(("Acme.Shop.Plan", "Acme.Shop.Line"), (view.FullName, view.ReferenceTargets["First"]));
+
+        // Renamed with a class it refers to; its properties are told apart by their names.
+        File.WriteAllText(ModelFile, File.ReadAllText(ModelFile).Replace("- { name: Title, type: string }", "- { name: Title, type: string }   # shown on top"));
+        model = ModelDesign.Load(Project);
+        var plan = model.Own["Shop"].ViewModels[0];
+        var changed = With(model, new ViewModelDefinition
+        {
+            Cid = 3, Name = "Planning", Properties = [plan.Properties[1] with { MaxLength = 20 }, new ValuePropertyDefinition { Name = "Days", Type = PropertyType.Int, Required = true }],
+            References = [new ViewModelReferenceDefinition { Name = "First", Class = "Row", Required = true }],
+        });
+        changed.Layers[0].Associations[0].Target.Class = "Row";
+        ModelDesign.Save(changed, new Store());
+        Assert.Contains("    name: Planning\n    properties:\n      - { name: Title, type: string, maxLength: 20 }   # shown on top\n      - { name: Days, type: int, required: true }\n    references:\n      - { name: First, class: Row, required: true }\n",
+            File.ReadAllText(ModelFile).ReplaceLineEndings("\n"));
+
+        model = ModelDesign.Load(Project);
+        Assert.Contains("have the id 1", Assert.Throws<ArgumentException>(() => ModelDesign.Save(With(model, new ViewModelDefinition { Cid = 1, Name = "Plan" }), new Store())).Message);
+        Assert.Contains("have the name Count", Assert.Throws<ArgumentException>(() => ModelDesign.Save(With(model, new ViewModelDefinition { Cid = 3, Name = "Plan", Properties = [plan.Properties[0], plan.Properties[0]] }), new Store())).Message);
+        ModelDesign.Save(With(model), new Store());
+        Assert.Empty(ModelDesign.Load(Project).ViewModels);
+    }
+
+    [Fact]
+    public void ARenamedViewModel_GetsItsNewName_InTheOtherFiles()
+    {
+        CreateWithUi();
+        Write("Shop.Model/shop.yaml", Read("Shop.Model/shop.yaml") + "\nviewModels:\n  - { cid: 9, name: Plan, properties: [{ name: Days, type: int }] }\n");
+        Write("shop.workflows.yaml", Read("shop.workflows.yaml").Replace("- selectObject:", "- create: { entity: Acme.Shop.Plan, variable: plan }\n              - editForm: { object: plan }\n              - selectObject:"));
+        Write("shop.rules.yaml", Read("shop.rules.yaml") + "\n  Acme.Shop:\n    entities:\n      Plan:\n        rules: [{ required: Days }]\n");
+        var model = ModelDesign.Load(Project);
+        var own = model.Own["Shop"];
+        own.ViewModels[0].Name = "Planning";
+
+        ModelDesign.Save(new ModelChange(Project, model.Version, [new LayerChange("Shop", own.Classes, own.Interfaces, own.Associations, own.Extensions, own.ViewModels, new SheetsDefinition())]), new Store());
+
+        Assert.Contains("name: Planning", Read("Shop.Model/shop.yaml"));
+        Assert.Contains("create: { entity: Acme.Shop.Planning, variable: plan }", Read("shop.workflows.yaml"));
+        Assert.Contains("      Planning:\n        rules:", Read("shop.rules.yaml"));
     }
 
     [Fact]
@@ -361,7 +420,7 @@ public sealed class ModelDesignTests : IDisposable
         LayerChange Layer(string layer)
         {
             var own = model.Own[layer];
-            return new LayerChange(layer, own.Classes, own.Interfaces, own.Associations, own.Extensions, new SheetsDefinition());
+            return new LayerChange(layer, own.Classes, own.Interfaces, own.Associations, own.Extensions, own.ViewModels, new SheetsDefinition());
         }
         LayerChange lower = Layer("Base"), higher = Layer("Shop");
         (lower.Classes[0].Name, lower.Classes[0].Namespace) = (name, ns);
@@ -557,6 +616,6 @@ public sealed class ModelDesignTests : IDisposable
         var sheets = new SheetsDefinition { Packages = { ["Acme.Shop"] = new SheetsPackage { Sheets = [new SheetDefinition { Name = "All", Classes = { ["Nope"] = new SheetPlace() } }] } } };
 
         var e = Assert.Throws<ArgumentException>(() => ModelDesign.Save(Change(model, sheets: sheets), new Store()));
-        Assert.Contains("no class or interface Nope", e.Message);
+        Assert.Contains("no class, interface or view model Nope", e.Message);
     }
 }

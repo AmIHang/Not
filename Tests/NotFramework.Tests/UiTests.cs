@@ -122,7 +122,7 @@ public sealed class UiTests : IAsyncLifetime
         var open = masterData["items"]![0]!["open"]!;
         Assert.Equal(("Sample.Base.Contact", "complete", "default"), ((string?)open["list"], (string?)open["name"], (string?)open["lookup"]));
         var create = items[1]!["items"]!;
-        Assert.Equal(["newStation", "newContact", "shortContacts", "countContacts"], Names(create));   // the referenced menu's commands in place, by priority
+        Assert.Equal(["newStation", "newContact", "shortContacts", "countContacts", "moveResidents"], Names(create));   // the referenced menu's commands in place, by priority
         var newContact = Item(create, "newContact");
         Assert.Equal(("Neuer Kontakt", "Ctrl+N"), ((string?)newContact["title"], (string?)newContact["shortcut"]));
         Assert.Equal(("Sample.Base.Contact", "add", "new"), ((string?)newContact["open"]!["form"], (string?)newContact["open"]!["name"], (string?)newContact["open"]!["oid"]));
@@ -621,6 +621,131 @@ public sealed class UiTests : IAsyncLifetime
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
         Assert.Contains("Workflow 'deactivate' of 'Sample.Base.Contact', step 2: expression 'context.Retire()' does not work", await response.Content.ReadAsStringAsync());
     }
+
+    [Fact]
+    public async Task Workflow_EditsAViewModelInADialog()
+    {
+        var client = await Start();
+        var move = "Sample.Product.ResidentsMove";
+        var (_, asked) = await Post(client, "/ui/workflow/System.Object/moveResidents");
+        var form = asked!["ask"]!["form"]!;
+        Assert.Equal(("editForm", move, "Move residents", null), ((string?)asked["ask"]!["kind"], (string?)form["entity"], (string?)form["title"], (int?)form["oid"]));
+        Assert.True((bool)Feature(form, "OnlyActive")["value"]!);                                    // its initial value
+        Assert.True((bool)Feature(form, "From")["required"]!);
+        var url = $"/ui/workflow/run/{(string?)asked["run"]}";
+        async Task<(HttpStatusCode Status, JsonNode? Body)> Send(object? answer, bool acceptWarnings = false) => await Post(client, url, new { step = 1, answer, acceptWarnings });
+
+        // Its references are chosen as those of an entity.
+        Assert.Equal(["S1", "S2"], (await Get(client, $"/ui/lookup/{move}/To"))["items"]!.AsArray().Select(i => (string?)i!["text"]));
+        // Unsaved values show in the form, and are gone again.
+        var (_, evaluated) = await Post(client, url + "/evaluate", new { step = 1, values = new { From = _stationOid, OnlyActive = false } });
+        Assert.Equal((1, "S1"), ((int)Feature(evaluated!, "Residents")["value"]!, (string?)Feature(evaluated!, "From")["value"]!["text"]));
+        (_, evaluated) = await Post(client, url + "/evaluate", new { step = 1, values = new { } });
+        Assert.Equal((0, null), ((int)Feature(evaluated!, "Residents")["value"]!, Feature(evaluated!, "From")["value"]));
+
+        // What does not fit is refused at its feature; the run waits still.
+        var (status, problem) = await Send(new { From = _stationOid });
+        Assert.Equal((HttpStatusCode.BadRequest, "Required."), (status, (string?)problem!["errors"]!["To"]![0]));
+        (status, problem) = await Send(new { From = _stationOid, To = _stationOid });
+        Assert.Equal((HttpStatusCode.BadRequest, "Choose another station."), (status, (string?)problem!["errors"]!["To"]![0]));
+        Assert.Equal(HttpStatusCode.BadRequest, (await Send(new { From = _stationOid, To = 999 })).Status);
+        var values = new { From = _stationOid, To = _bareStationOid, OnlyActive = false };
+        (status, problem) = await Send(values);
+        Assert.Equal((HttpStatusCode.Conflict, "To: The station has no region."), (status, (string?)problem!["warnings"]![0]));
+
+        // Confirmed: it lives on through the next questions, its stations with it.
+        (_, asked) = await Send(values, acceptWarnings: true);
+        Assert.Equal("Move 1 residents from S1 to S2?", (string?)asked!["ask"]!["text"]);
+        var told = await Answer(client, asked, true);
+        Assert.Equal("1 residents live in S2 now.", (string?)told["ask"]!["text"]);
+        Assert.True((bool)(await Answer(client, told, null))["saved"]!);
+        Assert.Equal("S2", (string?)Feature(await Get(client, $"/ui/form/Contact/{_adaOid}"), "HomeStation")["value"]!["text"]);
+
+        (_, asked) = await Post(client, "/ui/workflow/System.Object/moveResidents");
+        Assert.True((bool)(await Answer(client, asked!, null))["cancelled"]!);
+
+        // It is no entity: no list, no form or lookup of its own.
+        foreach (var path in new[] { $"list/{move}", $"form/{move}/new", $"lookup/{move}" })
+            Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync($"/ui/{path}")).StatusCode);
+    }
+
+    [Fact]
+    public async Task Workflow_EditsAnEntityInADialog_AndSavesItOnlyWithAStep()
+    {
+        var (client, watch) = await StartWithWorkflow("""
+            - editForm: { form: add }
+            - create: { entity: Sample.Product.Region, variable: region }
+            - editForm: { object: region }
+            - question: { text: "{0}, {1}?", args: [Phone, region.Name] }
+            - save: {}
+            """);
+        async Task<JsonNode> Begin()
+        {
+            var (_, asked) = await Post(client, $"/ui/workflow/Contact/test?oid={_adaOid}");
+            Assert.Equal((_adaOid, "Ada"), ((int?)asked!["ask"]!["form"]!["oid"], (string?)Feature(asked["ask"]!["form"]!, "Name")["value"]));
+            Assert.True(watch.AllClosed);
+            var next = await Answer(client, asked, new { Phone = "555" });
+            Assert.Null(next["ask"]!["form"]!["oid"]);
+            var question = await Answer(client, next, new { Name = "West" });
+            Assert.Equal("555, West?", (string?)question["ask"]!["text"]);
+            return question;
+        }
+        async Task<string?> Phone() => (string?)Feature(await Get(client, $"/ui/form/Contact/{_adaOid}"), "Phone")["value"];
+
+        Assert.True((bool)(await Answer(client, await Begin(), false))["cancelled"]!);
+        Assert.Equal("123", await Phone());
+        Assert.True((bool)(await Answer(client, await Begin(), true))["saved"]!);
+        Assert.Equal("555", await Phone());
+        using var check = _apps[0].Services.GetRequiredService<ISessionFactory>().Create();
+        Assert.Equal(1, check.Query<Region>().Count(r => r.Name == "West"));
+    }
+
+    [Fact]
+    public async Task Workflow_KeepsWhatTheConstructorOfAViewModelSet_WhileItWaits()
+    {
+        var (client, _) = await StartWithWorkflow("""
+            - set: { variable: move, value: ResidentsMove(context) }
+            - editForm: { object: move }
+            - set: { object: move.StartedFor, feature: Phone, value: '"555"' }
+            - save: {}
+            """);
+        var (_, asked) = await Post(client, $"/ui/workflow/Contact/test?oid={_adaOid}");
+        Assert.Equal("S1", (string?)Feature(asked!["ask"]!["form"]!, "From")["value"]!["text"]);
+
+        var (_, ended) = await Post(client, $"/ui/workflow/run/{(string?)asked["run"]}",
+            new { step = 1, answer = new { From = _stationOid, To = _bareStationOid }, acceptWarnings = true });
+
+        Assert.True((bool)ended!["saved"]!);
+        // The contact of the new session, not the one of the closed session: its change is saved.
+        Assert.Equal("555", (string?)Feature(await Get(client, $"/ui/form/Contact/{_adaOid}"), "Phone")["value"]);
+    }
+
+    /// <summary>A view model with objects in a field of its own.</summary>
+    public sealed class MovePlan : Not.Core.Model.IViewModel
+    {
+        private readonly List<Contact> _contacts = [];
+        public int Count() => _contacts.Count;
+    }
+
+    [Fact]
+    public async Task Start_RejectsAViewModelWithAListOfObjects_ThatWouldHaveToWait()
+    {
+        UiExpressions.AllowMethodsOf([typeof(MovePlan)]);
+        var error = await Assert.ThrowsAsync<Not.Schema.ModelDefinitionException>(() => StartWithWorkflow("""
+            - set: { variable: plan, value: MovePlan() }
+            - question: { text: "Go on?" }
+            - message: { text: "{0}", args: [plan.Count()] }
+            """));
+        Assert.Contains("variable 'plan' holds a MovePlan, which cannot be kept", error.Message);
+    }
+
+    [Theory]
+    [InlineData("- editForm: { form: nope }", "step 1: 'Contact' has no form 'nope' to edit")]
+    [InlineData("- editForm: { object: Name }", "'Name' is no object of the model")]
+    [InlineData("- create: { entity: Sample.Product.ResidentsMove, variable: move }\n- delete: { object: move }", "'move' is no object of the model")]
+    [InlineData("- create: { entity: Sample.Product.ResidentsMove, variable: move }\n- showForm: { object: move }", "'move' is no object of the model")]
+    public async Task Start_RejectsAFormThatCannotBeEdited(string steps, string error)
+        => Assert.Contains(error, (await Assert.ThrowsAsync<Not.Schema.ModelDefinitionException>(() => StartWithWorkflow(steps))).Message);
 
     /// <summary>Counts the sessions in use and the objects that came into one as new.</summary>
     private sealed class Watch(ISessionFactory? inner = null) : ISessionFactory, ICommitInterceptor

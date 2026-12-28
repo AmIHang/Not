@@ -13,7 +13,7 @@ namespace Not.Core.Model.Metadata.Property
     }
 
     public class StringPropertyInfo<BO> : PropertyInfo<BO, string>, IMaxLengthProperty
-        where BO : BusinessObject
+        where BO : class
     {
         public int MaxLength { get; set; }
         public StringPropertyInfo(string propertyName) 

@@ -212,7 +212,7 @@ function ItemSettings({ node, entities, languages, replaces, onChange, onRename,
   const field = { own: node.own, below: node.below ?? {}, onChange };
   const [name, setName] = useState(node.name);
   const fromBelow = !!node.below && !replaces;
-  const full = entities.map(e => e.fullName);
+  const full = entities.filter(e => !e.viewModel).map(e => e.fullName);
   return (
     <Paper withBorder p="sm">
       <Stack gap={6}>

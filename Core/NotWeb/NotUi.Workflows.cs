@@ -14,14 +14,14 @@ using Compiled = System.Func<object?, Not.Core.Persistence.ISession?, object?[],
 namespace Not.Web;
 
 // Workflows: POST workflow/{entity}/{name}?oid= starts one (for the object, or for none); when it asks the user, the
-// answer goes to POST workflow/run/{id} ({ "step": ..., "answer": ... }) and DELETE workflow/run/{id} cancels it.
+// answer goes to POST workflow/run/{id} ({ "step": ..., "answer": ..., "acceptWarnings": true }) and DELETE workflow/run/{id} cancels it.
 public static partial class NotUi
 {
     private static UiEntityDefinition? RootEntity(UiRepository ui) => ui.Source.Current.ByFullName.GetValueOrDefault(Root);
 
     private static WorkflowProgram ProgramOf(UiRepository ui, ModelAccess model, UiEntityDefinition owner, UiWorkflow workflow)
-        => UiWorkflows.Program(ui.Source.Definition, owner, workflow, name => model.FindClass(name)?.Type ?? FindType(name),
-            name => model.FindClass(name)?.Type, ui.ServiceType);
+        => UiWorkflows.Program(ui.Source.Definition, owner, workflow, name => model.TypeOf(name) ?? FindType(name),
+            model.TypeOf, ui.ServiceType);
 
     /// <summary>Prepares every workflow, which compiles and checks it (see <see cref="UiWorkflows.Program"/>).</summary>
     private static void CheckWorkflows(UiDefinition definition, ModelAccess model, Func<string, Type?> serviceOf)
@@ -29,10 +29,10 @@ public static partial class NotUi
         foreach (var owner in definition.AllEntities())
         {
             foreach (var workflow in owner.Workflows)
-                UiWorkflows.Program(definition, owner, workflow, name => model.FindClass(name)?.Type ?? FindType(name),
-                    name => model.FindClass(name)?.Type, serviceOf);
+                UiWorkflows.Program(definition, owner, workflow, name => model.TypeOf(name) ?? FindType(name),
+                    model.TypeOf, serviceOf);
             foreach (var e in owner.Events.Where(e => e.Steps.Count > 0))
-                UiWorkflows.Program(definition, owner, e, name => model.FindClass(name)?.Type, name => model.FindClass(name)?.Type, serviceOf);
+                UiWorkflows.Program(definition, owner, e, model.TypeOf, model.TypeOf, serviceOf);
         }
     }
 
@@ -75,10 +75,34 @@ public static partial class NotUi
             // An answer to an earlier question (sent twice): what the workflow asks now, without taking it for that.
             if (body?["step"] is JsonValue value && value.TryGetValue(out int step) && step != run.Step)
                 return Results.Ok(run.Asked);
-            return await Answer(run, ui, sessions, runs, body?["answer"]);
+            return await Answer(run, ui, sessions, runs, body?["answer"], body?["acceptWarnings"] is JsonValue accept && accept.TryGetValue(out bool yes) && yes);
         }
         finally
         {
+            run.Lock.Release();
+        }
+    }
+
+    /// <summary>The form of the dialog a run waits at as it would be with the values set; the run keeps none of them.</summary>
+    private static async Task<IResult> EvaluateWorkflowForm(Guid id, JsonObject body, HttpContext http, UiRepository ui, ISessionFactory sessions,
+        UiWorkflowRuns runs)
+    {
+        if (Find(id, http, runs) is not { } run)
+            return Results.NotFound();
+        await run.Lock.WaitAsync();
+        try
+        {
+            if (Find(id, http, runs) == null || body["step"] is not JsonValue value || !value.TryGetValue(out int step) || step != run.Step
+                || run.Program.Ops[run.Position] is not EditFormOp edit || !await run.ResumeAsync(sessions.Create()))
+                return Results.NotFound();
+            var view = ui.GetEntity(run.Edited!.GetType());
+            await Apply(ui, run.Model, run.Edited, view, view.Forms[edit.Form], body["values"] as JsonObject ?? [], []);
+            runs.Wait(run);   // whoever fills in a form is still there
+            return Results.Ok(Form(ui, run.Model, run.Edited, edit.Form, view.Forms[edit.Form]));
+        }
+        finally
+        {
+            run.Dispose();
             run.Lock.Release();
         }
     }
@@ -103,7 +127,8 @@ public static partial class NotUi
     }
 
     /// <summary>Takes the answer the run waits for and goes on in a new session, if there is anything left to do.</summary>
-    private static async Task<IResult> Answer(WorkflowRun run, UiRepository ui, ISessionFactory sessions, UiWorkflowRuns runs, JsonNode? answer)
+    private static async Task<IResult> Answer(WorkflowRun run, UiRepository ui, ISessionFactory sessions, UiWorkflowRuns runs, JsonNode? answer,
+        bool acceptWarnings)
     {
         var op = run.Program.Ops[run.Position];
         var kind = answer?.GetValueKind();
@@ -112,10 +137,12 @@ public static partial class NotUi
             case QuestionOp when kind is not (JsonValueKind.True or JsonValueKind.False):
                 return Problem(400, "The answer to a question is true or false.");
             case QuestionOp { Variable: null } when kind == JsonValueKind.False:
-            case SelectOp when answer == null:
+            case SelectOp or EditFormOp when answer == null:
                 return Ended(run, runs, cancelled: true);
             case SelectOp when kind != JsonValueKind.Number:
                 return Problem(400, "The answer to a selection is the OID of the chosen object, or null.");
+            case EditFormOp when answer is not JsonObject:
+                return Problem(400, "The answer to a form is an object with its values by feature, or null.");
         }
         if (run.Program.EndsAfter(run.Position))
             return Ended(run, runs);
@@ -143,6 +170,16 @@ public static partial class NotUi
                 }
                 run.Values[select.Variable] = chosen;
             }
+            else if (op is EditFormOp edit)
+            {
+                if (await Edit(run, ui, edit, (JsonObject)answer!, acceptWarnings) is { } refused)
+                {
+                    run.Dispose();   // it waits still, with the object as it was before this answer
+                    runs.Wait(run);
+                    return refused;
+                }
+                run.Edited = null;
+            }
             run.Position++;
         }
         catch (Exception e)
@@ -150,6 +187,29 @@ public static partial class NotUi
             return Failed(run, runs, e);
         }
         return await Go(run, ui, runs);
+    }
+
+    /// <summary>
+    /// Sets what the user entered in the dialog; returns why it is refused, or null. The rules of a view model are checked
+    /// here, those of an entity when it is saved.
+    /// </summary>
+    private static async Task<IResult?> Edit(WorkflowRun run, UiRepository ui, EditFormOp edit, JsonObject values, bool acceptWarnings)
+    {
+        var item = run.Edited!;
+        var errors = await SetValues(ui, run.Model, item, ui.GetEntity(item.GetType()).Forms[edit.Form], values);
+        if (errors.Count > 0)
+            return Results.ValidationProblem(errors);
+        if (item is not IViewModel viewModel)
+            return null;
+        var broken = new UiRules(ui).Broken(run.Session, viewModel);
+        if (broken.Any(b => !b.IsWarning))
+            return Results.ValidationProblem(broken.Where(b => !b.IsWarning)
+                .SelectMany(b => b.Features.DefaultIfEmpty("").Select(f => (Key: f, b.Text)))
+                .GroupBy(x => x.Key).ToDictionary(g => g.Key, g => g.Select(x => x.Text).Distinct().ToArray()));
+        if (broken.Count == 0 || acceptWarnings)
+            return null;
+        string Title(string feature) => run.Model.PropertiesOf(item.GetType()).FirstOrDefault(p => p.PropertyName == feature) is { } p ? ui.GetTitle(p) : feature;
+        return Warned(ui, [.. broken.Select(b => b.Features.Count == 0 ? b.Text : $"{string.Join(", ", b.Features.Select(Title))}: {b.Text}")]);
     }
 
     /// <summary>
@@ -173,7 +233,9 @@ public static partial class NotUi
                         await run.Session.CommitAsync();
                         run.Saved = true;
                         break;
-                    case MessageOp or QuestionOp or SelectOp:
+                    case MessageOp or QuestionOp or SelectOp or EditFormOp:
+                        if (op is EditFormOp edit)
+                            run.Edited = (edit.Target == null ? run.Context : Eval(edit.Target)) ?? throw new InvalidOperationException("there is no object to edit.");
                         var asked = run.Pause(Ask(ui, run, op));
                         runs.Wait(run);
                         return Results.Ok(asked);
@@ -183,6 +245,8 @@ public static partial class NotUi
                         break;
                     default:
                         run.Position = await UiWorkflows.RunAsync(run, op, run.Position);
+                        if (op is CreateOp create && run.Values[create.Variable] is IViewModel created)
+                            SetInitialValues(run.Model, ui.GetEntity(create.Type), created);   // an entity gets them in the form that adds it
                         continue;
                 }
                 run.Position++;
@@ -218,7 +282,7 @@ public static partial class NotUi
         return Results.Ok(new JsonObject { ["done"] = true, ["saved"] = run.Saved, ["cancelled"] = cancelled, ["navigate"] = navigate });
     }
 
-    /// <summary>What the client shows to get an answer: a message, a question or a lookup to choose from.</summary>
+    /// <summary>What the client shows to get an answer: a message, a question, a lookup to choose from or a form to fill in.</summary>
     private static JsonObject Ask(UiRepository ui, WorkflowRun run, Op op)
     {
         string Text(object? text, Compiled[] args)
@@ -226,7 +290,7 @@ public static partial class NotUi
             var format = UiRepository.Resolve(text, "");
             if (args.Length == 0)
                 return format;
-            var values = args.Select(a => a(run.Context, run.Session, run.Values)).Select(v => v is BusinessObject bo ? ui.GetDisplayText(bo) : v);
+            var values = args.Select(a => a(run.Context, run.Session, run.Values)).Select(v => v is BusinessObject or IViewModel ? ui.GetDisplayText(v) : v);
             return string.Format(CultureInfo.CurrentCulture, format, [.. values]);
         }
         JsonObject Buttons(params string[] names) => new(names.Select(n => KeyValuePair.Create(n.ToLowerInvariant(), (JsonNode?)ui.GetMessage(n))));
@@ -253,6 +317,12 @@ public static partial class NotUi
                 ["lookup"] = select.Lookup ?? UiNames.DefaultLookup,
                 ["list"] = select.List,
                 ["title"] = UiRepository.Resolve(select.Title, ui.GetTitle(select.Type)),
+                ["buttons"] = Buttons(UiMessages.Ok, UiMessages.Cancel),
+            },
+            EditFormOp edit => new JsonObject
+            {
+                ["kind"] = "editForm",
+                ["form"] = Form(ui, run.Model, run.Edited!, edit.Form, ui.GetEntity(run.Edited!.GetType()).Forms[edit.Form]),
                 ["buttons"] = Buttons(UiMessages.Ok, UiMessages.Cancel),
             },
             _ => throw new InvalidOperationException($"{op} asks nothing."),

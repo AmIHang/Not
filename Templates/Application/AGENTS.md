@@ -38,7 +38,7 @@ The JSON schemas of every kind of file are in `__Not__/Schemas` (VS Code checks 
 
 ## Rules
 
-- Ids stay the same for good. This covers `cid` of classes and interfaces, `id` of properties and associations, and
+- Ids stay the same for good. This covers `cid` of classes, interfaces and view models, `id` of properties and associations, and
   the layer's `cidPrefix`. Never renumber or reuse an id. A new one is the highest so far plus one.
 - Change only this project's own layers. A class of a lower layer (e.g. `User` of Security) gets properties through an
   `extensions` entry, never by editing the framework.

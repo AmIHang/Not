@@ -53,8 +53,7 @@ internal sealed class UiEvents(UiRepository ui) : ICommitInterceptor
                         Cascade(session, model, item, e.CascadeDelete);
                     continue;
                 }
-                var program = UiWorkflows.Program(ui.Source.Definition, view, e, name => model.FindClass(name)?.Type,
-                    name => model.FindClass(name)?.Type, ui.ServiceType);
+                var program = UiWorkflows.Program(ui.Source.Definition, view, e, model.TypeOf, model.TypeOf, ui.ServiceType);
                 if (!program.IsAvailable(item, session))
                     continue;
                 var run = new WorkflowRun(program, session, item);   // not disposed: the session is the caller's

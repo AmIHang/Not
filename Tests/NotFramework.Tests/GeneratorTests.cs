@@ -18,6 +18,34 @@ namespace Not.Core.Tests;
 /// <summary>Generates C# from a two-layer model, compiles it and round-trips data through SQLite.</summary>
 public class GeneratorTests
 {
+    [Fact]
+    public void ViewModel_IsAClassWithoutATable()
+    {
+        const string yaml = """
+            name: Plans
+            namespace: Demo.Plans
+            cidPrefix: 3
+            dependsOn: [Base]
+            viewModels:
+              - cid: 1
+                name: OrderPlan
+                properties:
+                  - { name: Count, type: int, required: true }
+                  - { name: Title, type: string, maxLength: 20 }
+                references:
+                  - { name: Customer, class: Contact, required: true }
+            """;
+        var model = ModelMerger.Merge([LayerLoader.Parse(BaseYaml), LayerLoader.Parse(yaml)], "Plans");
+        var code = CSharpGenerator.Generate(model);
+
+        Assert.Contains("public partial class OrderPlan : global::Not.Core.Model.IViewModel", code);
+        Assert.Contains("public global::Demo.Base.Contact? Customer { get; set; }", code);
+        Assert.Contains("StringPropertyInfo<OrderPlan> TitleInfo = new(\"Title\") { MaxLength = 20 };", code);
+        Assert.Contains("GetViewModels() => [typeof(global::Demo.Plans.OrderPlan)]", code);
+        Assert.DoesNotContain("OrderPlan.ClassInfo", code);
+        Assert.DoesNotContain(model.Classes, c => c.Name == "OrderPlan");
+    }
+
     internal const string BaseYaml = """
         name: Base
         namespace: Demo.Base

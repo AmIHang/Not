@@ -1,7 +1,7 @@
 namespace Not.Core.Model.Metadata.Property
 {
     public class CharPropertyInfo<BO> : PropertyInfo<BO, char>
-        where BO : BusinessObject
+        where BO : class
     {
         public CharPropertyInfo(string propertyName)
             : base(propertyName) { }

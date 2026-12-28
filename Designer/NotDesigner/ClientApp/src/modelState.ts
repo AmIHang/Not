@@ -1,19 +1,19 @@
 // The model as the designer draws and edits it: the own layers' declarations as drafts, and boxes for every class and interface.
-import type { AssociationDefinition, ExtensionDefinition, ModelView, OwnLayer, PropertyDefinition, Sheets } from './api';
+import type { AssociationDefinition, ExtensionDefinition, ModelView, OwnLayer, PropertyDefinition, Sheets, ViewModelDefinition } from './api';
 
 /** What an own layer declares as it is being edited, and its sheets. */
 export interface Draft extends OwnLayer { sheets: Sheets }
 export type Drafts = Record<string, Draft>;
 
-export type Kind = 'entity' | 'interface';
+export type Kind = 'entity' | 'interface' | 'viewModel';
 
 /** A property as a box shows it; from: the interface or layer it comes from, if not the box itself. */
 export interface BoxProperty { name: string; type: string; required: boolean; maxLength: number | null; precision: number | null; scale: number | null; from: string | null }
 
-/** An interface's reference; target: the full name of its class, if found. */
+/** A reference of an interface or view model; target: the full name of its class, if found. */
 export interface BoxReference { id: number; name: string; target: string | null; required: boolean }
 
-/** A class or interface as drawn: id stays the same while it is renamed (own ones: layer#cid). Base and interfaces as full names. */
+/** A class, interface or view model as drawn: id stays the same while it is renamed (own ones: layer#cid). Base and interfaces as full names. */
 export interface Box {
   id: string; kind: Kind; layer: string; cid: number | null; name: string; namespace: string; fullName: string;
   base: string | null; interfaces: string[]; properties: BoxProperty[]; references: BoxReference[]; editable: boolean;
@@ -48,9 +48,18 @@ export function find(all: Box[], name: string | null | undefined, ns: string, ki
 /** How a box names another: plainly within its own namespace, else in full. */
 export const nameFrom = (ns: string, target: Box) => (target.namespace === ns ? target.name : target.fullName);
 
+/** A view model's properties and references with ids to tell them apart while they are edited. */
+const numbered = (v: ViewModelDefinition): ViewModelDefinition => ({
+  ...v, properties: v.properties.map((p, i) => ({ ...p, id: i + 1 })), references: v.references.map((r, i) => ({ ...r, id: i + 1 })),
+});
+
+/** What a layer declares of a box's kind. */
+export const declaredOf = (own: OwnLayer, kind: Kind) => (kind === 'entity' ? own.classes : kind === 'interface' ? own.interfaces : own.viewModels);
+
 export function drafts(view: ModelView): Drafts {
   return Object.fromEntries(Object.entries(view.own).map(([layer, own]) => [layer, {
     ...structuredClone(own),
+    viewModels: own.viewModels.map(numbered),
     sheets: structuredClone(view.sheets[layer] ?? { packages: {} }),
   }]));
 }
@@ -76,6 +85,12 @@ export function boxes(view: ModelView, current: Drafts): Box[] {
           interfaces: [], editable: false, properties: i.definition.properties.map(p => ({ ...p, from: null })),
           references: i.definition.references.map(r => ({ id: r.id, name: r.name, target: i.referenceTargets[r.name] ?? null, required: r.required })),
         });
+      for (const v of view.viewModels.filter(v => v.layer === layer.name).map(v => ({ ...v, definition: numbered(v.definition) })))
+        result.push({
+          id: v.fullName, kind: 'viewModel', layer: v.layer, cid: null, name: v.name, namespace: v.namespace, fullName: v.fullName, base: null,
+          interfaces: [], editable: false, properties: v.definition.properties.map(p => ({ ...p, from: null })),
+          references: v.definition.references.map(r => ({ id: r.id, name: r.name, target: v.referenceTargets[r.name] ?? null, required: r.required })),
+        });
       continue;
     }
     for (const c of draft.classes) {
@@ -88,10 +103,10 @@ export function boxes(view: ModelView, current: Drafts): Box[] {
       result.push(box);
       raw.set(box.id, { base: c.base, interfaces: c.interfaces, references: [] });
     }
-    for (const i of draft.interfaces) {
+    for (const [kind, i] of [...draft.interfaces.map(i => ['interface', i] as const), ...draft.viewModels.map(v => ['viewModel', v] as const)]) {
       const namespace = i.namespace || ns[layer.name];
       const box: Box = {
-        id: `${layer.name}#${i.cid}`, kind: 'interface', layer: layer.name, cid: i.cid, name: i.name, namespace, fullName: fullName(namespace, i.name),
+        id: `${layer.name}#${i.cid}`, kind, layer: layer.name, cid: i.cid, name: i.name, namespace, fullName: fullName(namespace, i.name),
         base: null, interfaces: [], editable: true, properties: i.properties.map(p => ({ ...p, from: null })),
         references: i.references.map(r => ({ id: r.id, name: r.name, target: null, required: r.required })),
       };
@@ -135,10 +150,10 @@ export function editExtension(d: Drafts, all: Box[], layer: string, layerNs: str
   if (extension.properties.length === 0 && extension.interfaces.length === 0) d[layer].extensions = d[layer].extensions.filter(e => e !== extension);
 }
 
-/** The next free id of a layer's classes and interfaces (they share one), not reusing one that was saved. */
+/** The next free id of a layer's classes, interfaces and view models (they share one), not reusing one that was saved. */
 export function nextCid(view: ModelView, current: Drafts, layer: string) {
   const d = current[layer], o = view.own[layer];
-  return Math.max(0, ...[...d.classes, ...d.interfaces, ...o.classes, ...o.interfaces].map(c => c.cid)) + 1;
+  return Math.max(0, ...[...d.classes, ...d.interfaces, ...d.viewModels, ...o.classes, ...o.interfaces, ...o.viewModels].map(c => c.cid)) + 1;
 }
 
 export function nextAssociationId(view: ModelView, current: Drafts, layer: string) {
@@ -152,7 +167,7 @@ export function free(name: string, taken: string[]) {
   return candidate;
 }
 
-/** Every place a box is named in the drafts: bases, interfaces, extensions, associations and interfaces' references. */
+/** Every place a box is named in the drafts: bases, interfaces, extensions, associations and the references of interfaces and view models. */
 function eachName(d: Drafts, layerNs: Record<string, string>, visit: (value: string, ownerNs: string, set: (v: string) => void, kind: Kind) => void) {
   for (const [layer, draft] of Object.entries(d)) {
     for (const c of draft.classes) {
@@ -160,7 +175,7 @@ function eachName(d: Drafts, layerNs: Record<string, string>, visit: (value: str
       if (c.base) visit(c.base, ns, v => { c.base = v; }, 'entity');
       c.interfaces.forEach((n, i) => visit(n, ns, v => { c.interfaces[i] = v; }, 'interface'));
     }
-    for (const i of draft.interfaces)
+    for (const i of [...draft.interfaces, ...draft.viewModels])
       for (const r of i.references) visit(r.class, i.namespace || layerNs[layer], v => { r.class = v; }, 'entity');
     for (const e of draft.extensions) {
       visit(e.class, layerNs[layer], v => { e.class = v; }, 'entity');
@@ -189,7 +204,7 @@ export function renameBox(d: Drafts, all: Box[], layerNs: Record<string, string>
             sheet.classes[pkg === ns ? name : newFull] = spot;
           }
   const own = d[box.layer];
-  const declared = box.kind === 'entity' ? own.classes.find(c => c.cid === box.cid)! : own.interfaces.find(i => i.cid === box.cid)!;
+  const declared = declaredOf(own, box.kind).find(c => c.cid === box.cid)!;
   declared.name = name;
   declared.namespace = namespace;
 }
@@ -208,7 +223,8 @@ export function removeBox(d: Drafts, all: Box[], layerNs: Record<string, string>
   const is = (value: string, ownerNs: string) => find(all, value, ownerNs, box.kind)?.id === box.id;
   const own = d[box.layer];
   if (box.kind === 'entity') own.classes = own.classes.filter(c => c.cid !== box.cid);
-  else own.interfaces = own.interfaces.filter(i => i.cid !== box.cid);
+  else if (box.kind === 'interface') own.interfaces = own.interfaces.filter(i => i.cid !== box.cid);
+  else own.viewModels = own.viewModels.filter(v => v.cid !== box.cid);
   for (const [layer, draft] of Object.entries(d)) {
     for (const c of draft.classes) {
       const ns = c.namespace || layerNs[layer];
@@ -218,12 +234,13 @@ export function removeBox(d: Drafts, all: Box[], layerNs: Record<string, string>
     // An extension of an entity goes with it; one left without anything goes too.
     draft.extensions = draft.extensions.filter(e => {
       if (box.kind === 'entity') return !is(e.class, layerNs[layer]);
+      if (box.kind === 'viewModel') return true;
       const had = e.interfaces.length;
       e.interfaces = e.interfaces.filter(n => !is(n, layerNs[layer]));
       return e.interfaces.length === had || e.interfaces.length > 0 || e.properties.length > 0;
     });
     if (box.kind === 'entity') {
-      for (const i of draft.interfaces) i.references = i.references.filter(r => !is(r.class, i.namespace || layerNs[layer]));
+      for (const i of [...draft.interfaces, ...draft.viewModels]) i.references = i.references.filter(r => !is(r.class, i.namespace || layerNs[layer]));
       removeAssociations(d, layer, a => is(a.source.class, layerNs[layer]) || is(a.target.class, layerNs[layer]));
     }
     for (const [pkg, { sheets }] of Object.entries(draft.sheets.packages))

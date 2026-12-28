@@ -37,6 +37,8 @@ packages:
               - command: { name: newStation, workflowType: Add, workflowEntity: Sample.Product.Station, priority: 1 }
               # Runs the workflow countContacts of System.Object, for no object.
               - command: { name: countContacts, title: { "": Count contacts, de: Kontakte zählen }, workflowType: Custom, workflowName: countContacts }
+              # Asks for its input with a form of the view model ResidentsMove.
+              - command: { name: moveResidents, title: { "": Move residents, de: Bewohner umziehen }, workflowType: Custom, workflowName: moveResidents }
   Sample.Base:
     entities:
       Contact:
@@ -195,6 +197,26 @@ packages:
             filter: WithRegion
             textFilter: [Code]
             style: { list: choices }
+      ResidentsMove:
+        style: { title: { "": Move residents, de: Bewohner umziehen } }
+        texts:
+          ReallyMove: { "": "Move {0} residents from {1} to {2}?", de: "{0} Bewohner von {1} nach {2} umziehen?" }
+          Moved: { "": "{0} residents live in {1} now.", de: "{0} Bewohner wohnen jetzt in {1}." }
+          SameStation: { "": Choose another station., de: Bitte einen anderen Bahnhof wählen. }
+          NoRegion: { "": The station has no region., de: Der Bahnhof hat keine Region. }
+        features:
+          From: { style: { title: { "": From, de: Von } } }
+          To: { style: { title: { "": To, de: Nach } } }
+          OnlyActive: { style: { title: { "": Only active contacts, de: Nur aktive Kontakte }, initial-value: true } }
+        customFeatures:
+          Residents: { data-type: int, expression: Count(), style: { title: { "": Residents, de: Bewohner } } }
+        forms:
+          default:
+            items:
+              - feature: From
+              - feature: To
+              - feature: OnlyActive
+              - feature: Residents
       Region:
         features:
           Name: { lookup: { items: [North, South, East, West] } }

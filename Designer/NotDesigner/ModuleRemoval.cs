@@ -148,7 +148,8 @@ public static class ModuleRemoval
     private static List<string> TakeOffSheets(string projectFile, MergedModel before, HashSet<string> gone, IProjectStore store)
     {
         var classes = before.Classes.Where(c => gone.Contains(c.Layer)).Select(c => c.FullName)
-            .Concat(before.Interfaces.Where(i => gone.Contains(i.Layer)).Select(i => i.FullName)).ToHashSet();
+            .Concat(before.Interfaces.Where(i => gone.Contains(i.Layer)).Select(i => i.FullName))
+            .Concat(before.ViewModels.Where(v => gone.Contains(v.Layer)).Select(v => v.FullName)).ToHashSet();
         var changed = new List<string>();
         foreach (var layer in ModelDesign.Load(projectFile).Own.Keys)
         {
@@ -167,7 +168,7 @@ public static class ModuleRemoval
             if (removed == 0)
                 continue;
             var own = view.Own[layer];
-            ModelDesign.Save(new ModelChange(projectFile, view.Version, [new LayerChange(layer, own.Classes, own.Interfaces, own.Associations, own.Extensions, sheets)]), store);
+            ModelDesign.Save(new ModelChange(projectFile, view.Version, [new LayerChange(layer, own.Classes, own.Interfaces, own.Associations, own.Extensions, own.ViewModels, sheets)]), store);
             changed.Add(layer);
         }
         return changed;

@@ -13,7 +13,7 @@ namespace Not.Designer;
 /// <param name="Own">What the project's own layers declare, as their files have it: what the designer edits.</param>
 public sealed record ModelView(string Version, IReadOnlyList<string> Types, IReadOnlyList<ModelLayerView> Layers, IReadOnlyList<ModelClassView> Classes,
     IReadOnlyList<ModelInterfaceView> Interfaces, IReadOnlyList<ModelAssociation> Associations, IReadOnlyDictionary<string, OwnLayerView> Own,
-    IReadOnlyDictionary<string, SheetsDefinition> Sheets);
+    IReadOnlyDictionary<string, SheetsDefinition> Sheets, IReadOnlyList<ModelViewModelView> ViewModels);
 
 public sealed record ModelLayerView(string Name, string Namespace, bool Own);
 
@@ -24,16 +24,21 @@ public sealed record ModelClassView(string Layer, string Name, string Namespace,
 public sealed record ModelInterfaceView(string Layer, string Name, string Namespace, string FullName, InterfaceDefinition Definition,
     IReadOnlyDictionary<string, string> ReferenceTargets);
 
+/// <summary>A view model; <see cref="ReferenceTargets"/>: the full name of the class each reference points to.</summary>
+public sealed record ModelViewModelView(string Layer, string Name, string Namespace, string FullName, ViewModelDefinition Definition,
+    IReadOnlyDictionary<string, string> ReferenceTargets);
+
 /// <param name="Extensions">What the layer adds to classes of the layers below: one per class, as the files name it.</param>
 public sealed record OwnLayerView(IReadOnlyList<ClassDefinition> Classes, IReadOnlyList<InterfaceDefinition> Interfaces, IReadOnlyList<AssociationDefinition> Associations,
-    IReadOnlyList<ExtensionDefinition> Extensions);
+    IReadOnlyList<ExtensionDefinition> Extensions, IReadOnlyList<ViewModelDefinition> ViewModels);
 
 /// <summary>A save: the own layers that changed, checked and written together, so one may use what another renames or adds.</summary>
 public sealed record ModelChange(string Path, string Version, IReadOnlyList<LayerChange> Layers);
 
 /// <summary>What a layer declares as it shall be (ids decide what stays the same) and its sheets.</summary>
 public sealed record LayerChange(string Layer, IReadOnlyList<ClassDefinition> Classes, IReadOnlyList<InterfaceDefinition> Interfaces,
-    IReadOnlyList<AssociationDefinition> Associations, IReadOnlyList<ExtensionDefinition> Extensions, SheetsDefinition Sheets);
+    IReadOnlyList<AssociationDefinition> Associations, IReadOnlyList<ExtensionDefinition> Extensions,
+    IReadOnlyList<ViewModelDefinition> ViewModels, SheetsDefinition Sheets);
 
 /// <summary>Where the designer writes a project's files: the local disk; a hosted designer would commit them to git instead.</summary>
 public interface IProjectStore
@@ -79,9 +84,10 @@ public static class ModelDesign
             model.Associations,
             project.Layers.Where(l => l.Own).ToDictionary(l => l.Name, l => new OwnLayerView(
                 [.. l.Definitions.SelectMany(d => d.Classes)], [.. l.Definitions.SelectMany(d => d.Interfaces)], [.. l.Definitions.SelectMany(d => d.Associations)],
-                Merged(l.Definitions.SelectMany(d => d.Extensions), e => e.Class))),
+                Merged(l.Definitions.SelectMany(d => d.Extensions), e => e.Class), [.. l.Definitions.SelectMany(d => d.ViewModels)])),
             project.Layers.Where(l => l.Files.Sheets.Count > 0 && File.Exists(l.Files.Sheets[0]))
-                .ToDictionary(l => l.Name, l => SheetsDefinition.Parse(File.ReadAllText(l.Files.Sheets[0]))));
+                .ToDictionary(l => l.Name, l => SheetsDefinition.Parse(File.ReadAllText(l.Files.Sheets[0]))),
+            [.. model.ViewModels.Select(v => new ModelViewModelView(v.Layer, v.Name, v.Namespace, v.FullName, v.Definition, v.ReferenceTargets))]);
     }
 
     /// <summary>The extensions with those of the same class in one (a layer may extend a class in several places).</summary>
@@ -135,14 +141,14 @@ public static class ModelDesign
         var model = ModelMerger.Merge(definitions, project.Top,
             project.UiFiles.Select(f => LayerLoader.ParseUi(Text(f))).Concat(project.WorkflowFiles.Select(f => LayerLoader.ParseWorkflows(Text(f))))
                 .Concat(project.RuleFiles.Select(f => LayerLoader.ParseRules(Text(f)))).Concat(project.EventFiles.Select(f => LayerLoader.ParseEvents(Text(f)))));
-        var types = model.Classes.Select(c => c.FullName).Concat(model.Interfaces.Select(i => i.FullName)).ToHashSet();
+        var types = model.Classes.Select(c => c.FullName).Concat(model.Interfaces.Select(i => i.FullName)).Concat(model.ViewModels.Select(v => v.FullName)).ToHashSet();
         foreach (var (package, sheets) in change.Layers.SelectMany(l => l.Sheets.Packages))
             foreach (var sheet in sheets.Sheets)
             {
                 if (sheet.Name.Trim() == "" || sheets.Sheets.Count(s => s.Name == sheet.Name) > 1)
                     throw new ArgumentException($"Package {package}: every sheet needs a name of its own.");
                 if (sheet.Classes.Keys.FirstOrDefault(k => !types.Contains(k.Contains('.') ? k : FullName(package, k))) is { } missing)
-                    throw new ArgumentException($"Sheet {sheet.Name} of {package}: the model has no class or interface {missing}.");
+                    throw new ArgumentException($"Sheet {sheet.Name} of {package}: the model has no class, interface or view model {missing}.");
             }
 
         foreach (var (layerChange, layer) in layers)
@@ -156,17 +162,18 @@ public static class ModelDesign
 
     private static string Type(PropertyType type) => JsonNamingPolicy.CamelCase.ConvertName(type.ToString());
 
-    private static string Id(int id) => id.ToString(CultureInfo.InvariantCulture);
+    private static string Id(object id) => Convert.ToString(id, CultureInfo.InvariantCulture)!;
 
-    private static void Unique<T>(IEnumerable<T> items, Func<T, int> id, string what)
+    private static void Unique<T>(IEnumerable<T> items, Func<T, object> id, string what, string key = "id")
     {
         if (items.GroupBy(id).FirstOrDefault(g => g.Count() > 1) is { } dupe)
-            throw new ArgumentException($"Two {what} have the id {dupe.Key}.");
+            throw new ArgumentException($"Two {what} have the {key} {dupe.Key}.");
     }
 
     // The order the keys are written in: a new one goes before those after it.
-    private static readonly string[] LayerKeys = ["name", "namespace", "cidPrefix", "dependsOn", "interfaces", "classes", "extensions", "associations"];
+    private static readonly string[] LayerKeys = ["name", "namespace", "cidPrefix", "dependsOn", "interfaces", "classes", "viewModels", "extensions", "associations"];
     private static readonly string[] ClassKeys = ["cid", "name", "namespace", "base", "mapping", "table", "interfaces", "properties"];
+    private static readonly string[] ViewModelKeys = ["cid", "name", "namespace", "properties", "references"];
     private static readonly string[] ExtensionKeys = ["class", "interfaces", "properties"];
     private static readonly string[] InterfaceKeys = ["cid", "name", "namespace", "external", "properties", "references"];
     private static readonly string[] PropertyKeys = ["id", "name", "type", "required", "maxLength", "precision", "scale"];
@@ -178,10 +185,11 @@ public static class ModelDesign
     /// <summary>The texts of the layer's model files that change, by path.</summary>
     private static Dictionary<string, string> Changed(ResolvedLayer layer, LayerChange change, ClassNames before, ClassNames after)
     {
-        Unique(change.Classes.Select(c => c.Cid).Concat(change.Interfaces.Select(i => i.Cid)), c => c, "classes or interfaces");
+        Unique(change.Classes.Select(c => c.Cid).Concat(change.Interfaces.Select(i => i.Cid)).Concat(change.ViewModels.Select(v => v.Cid)), c => c, "classes, interfaces or view models");
         Unique(change.Associations, a => a.Id, "associations");
         var classes = change.Classes.ToDictionary(c => c.Cid);
         var interfaces = change.Interfaces.ToDictionary(i => i.Cid);
+        var viewModels = change.ViewModels.ToDictionary(v => v.Cid);
         var associations = change.Associations.ToDictionary(a => a.Id);
         var texts = new Dictionary<string, string>();
         for (var f = 0; f < layer.Files.Model.Count; f++)
@@ -193,6 +201,8 @@ public static class ModelDesign
                 c => c.Cid, "cid", classes.GetValueOrDefault, (at, old, want) => Class(yaml, at, old, want), NewClass, After(LayerKeys, "classes"), reorder: false);
             Items(yaml, r => r, "interfaces", definition.Interfaces, f == 0 ? change.Interfaces.Where(i => !layer.Definitions.Any(d => d.Interfaces.Any(o => o.Cid == i.Cid))).ToList() : [],
                 i => i.Cid, "cid", interfaces.GetValueOrDefault, (at, old, want) => Interface(yaml, at, old, want), NewInterface, After(LayerKeys, "interfaces"), reorder: false);
+            Items(yaml, r => r, "viewModels", definition.ViewModels, f == 0 ? change.ViewModels.Where(v => !layer.Definitions.Any(d => d.ViewModels.Any(o => o.Cid == v.Cid))).ToList() : [],
+                v => v.Cid, "cid", viewModels.GetValueOrDefault, (at, old, want) => ViewModel(yaml, at, old, want), NewViewModel, After(LayerKeys, "viewModels"), reorder: false);
             Items(yaml, r => r, "associations", definition.Associations, f == 0 ? change.Associations.Where(a => !layer.Definitions.Any(d => d.Associations.Any(o => o.Id == a.Id))).ToList() : [],
                 a => a.Id, "id", associations.GetValueOrDefault, (at, old, want) =>
                 {
@@ -251,14 +261,14 @@ public static class ModelDesign
     }
 
     /// <summary>
-    /// A list of items with ids (classes, properties, associations, ...): those no longer wanted are removed, the others
+    /// A list of items with ids (classes, properties, associations, ...; those of a view model have names only): those no longer wanted are removed, the others
     /// changed, new ones added at the end; with <paramref name="reorder"/> then put in the wanted order.
     /// </summary>
-    private static void Items<T>(YamlText yaml, YamlText.At parent, string key, IReadOnlyList<T> olds, IReadOnlyList<T> added, Func<T, int> id, string idKey,
-        Func<int, T?> wanted, Action<YamlText.At, T, T> edit, Func<T, string> text, string[] before, bool reorder, IReadOnlyList<T>? order = null)
-        where T : class
+    private static void Items<T, TId>(YamlText yaml, YamlText.At parent, string key, IReadOnlyList<T> olds, IReadOnlyList<T> added, Func<T, TId> id, string idKey,
+        Func<TId, T?> wanted, Action<YamlText.At, T, T> edit, Func<T, string> text, string[] before, bool reorder, IReadOnlyList<T>? order = null)
+        where T : class where TId : notnull
     {
-        YamlText.At At(int itemId) => r => YamlText.Items(parent(r), key).OfType<YamlMappingNode>().First(i => YamlText.Value(i, idKey) == Id(itemId));
+        YamlText.At At(TId itemId) => r => YamlText.Items(parent(r), key).OfType<YamlMappingNode>().First(i => YamlText.Value(i, idKey) == Id(itemId));
         foreach (var old in olds.Reverse())
             if (wanted(id(old)) is not { } want)
                 yaml.RemoveAt(parent, key, YamlText.Items(parent(yaml.Root), key).ToList().IndexOf(At(id(old))(yaml.Root)));
@@ -314,19 +324,40 @@ public static class ModelDesign
             }, Reference, [], reorder: true, want.References);
     }
 
+    // shortcut: without ids, a renamed property or reference is written anew (a comment behind it goes); give them ids if that hurts.
+    private static void ViewModel(YamlText yaml, YamlText.At at, ViewModelDefinition old, ViewModelDefinition want)
+    {
+        Set(yaml, at, ViewModelKeys, "name", old.Name, want.Name);
+        Set(yaml, at, ViewModelKeys, "namespace", old.Namespace, Blank(want.Namespace));
+        Unique(want.Properties, p => p.Name, $"properties of {want.Name}", "name");
+        var properties = want.Properties.ToDictionary(p => p.Name);
+        Items(yaml, at, "properties", old.Properties, [.. want.Properties.Where(p => old.Properties.All(o => o.Name != p.Name))], p => p.Name, "name",
+            properties.GetValueOrDefault, (item, before, after) => Value(yaml, item, before, after), Property, After(ViewModelKeys, "properties"), reorder: true, want.Properties);
+        Unique(want.References, r => r.Name, $"references of {want.Name}", "name");
+        var references = want.References.ToDictionary(r => r.Name);
+        Items(yaml, at, "references", old.References, [.. want.References.Where(r => old.References.All(o => o.Name != r.Name))], r => r.Name, "name",
+            references.GetValueOrDefault, (item, before, after) =>
+            {
+                Set(yaml, item, ReferenceKeys, "class", before.Class, after.Class);
+                Set(yaml, item, ReferenceKeys, "required", before.Required ? true : null, after.Required ? true : null);
+            }, Reference, [], reorder: true, want.References);
+    }
+
+    private static void Value(YamlText yaml, YamlText.At item, ValuePropertyDefinition before, ValuePropertyDefinition after)
+    {
+        Set(yaml, item, PropertyKeys, "name", before.Name, after.Name);
+        Set(yaml, item, PropertyKeys, "type", Type(before.Type), Type(after.Type));
+        Set(yaml, item, PropertyKeys, "required", before.Required ? true : null, after.Required ? true : null);
+        Set(yaml, item, PropertyKeys, "maxLength", before.MaxLength, after.MaxLength);
+        Set(yaml, item, PropertyKeys, "precision", before.Precision, after.Precision);
+        Set(yaml, item, PropertyKeys, "scale", before.Scale, after.Scale);
+    }
+
     private static void Properties(YamlText yaml, YamlText.At at, IReadOnlyList<PropertyDefinition> olds, IReadOnlyList<PropertyDefinition> wants, string owner)
     {
         Unique(wants, p => p.Id, $"properties of {owner}");
         var wanted = wants.ToDictionary(p => p.Id);
-        Items(yaml, at, "properties", olds, [.. wants.Where(p => olds.All(o => o.Id != p.Id))], p => p.Id, "id", wanted.GetValueOrDefault, (item, before, after) =>
-        {
-            Set(yaml, item, PropertyKeys, "name", before.Name, after.Name);
-            Set(yaml, item, PropertyKeys, "type", Type(before.Type), Type(after.Type));
-            Set(yaml, item, PropertyKeys, "required", before.Required ? true : null, after.Required ? true : null);
-            Set(yaml, item, PropertyKeys, "maxLength", before.MaxLength, after.MaxLength);
-            Set(yaml, item, PropertyKeys, "precision", before.Precision, after.Precision);
-            Set(yaml, item, PropertyKeys, "scale", before.Scale, after.Scale);
-        }, Property, ["references"], reorder: true, wants);
+        Items(yaml, at, "properties", olds, [.. wants.Where(p => olds.All(o => o.Id != p.Id))], p => p.Id, "id", wanted.GetValueOrDefault, (item, before, after) => Value(yaml, item, before, after), Property, ["references"], reorder: true, wants);
     }
 
     private static void End(YamlText yaml, YamlText.At at, AssociationEndDefinition old, AssociationEndDefinition want)
@@ -336,10 +367,12 @@ public static class ModelDesign
         Set(yaml, at, EndKeys, "multiplicity", old.Multiplicity, want.Multiplicity);
     }
 
-    private static string Property(PropertyDefinition p) => YamlText.Flow(("id", p.Id), ("name", p.Name), ("type", Type(p.Type)),
+    private static string Property(ValuePropertyDefinition p) => YamlText.Flow(("id", (p as PropertyDefinition)?.Id), ("name", p.Name), ("type", Type(p.Type)),
         ("required", p.Required ? true : null), ("maxLength", p.MaxLength), ("precision", p.Precision), ("scale", p.Scale));
 
     private static string Reference(InterfaceReferenceDefinition r) => YamlText.Flow(("id", r.Id), ("name", r.Name), ("class", r.Class), ("required", r.Required ? true : null));
+
+    private static string Reference(ViewModelReferenceDefinition r) => YamlText.Flow(("name", r.Name), ("class", r.Class), ("required", r.Required ? true : null));
 
     private static string EndText(AssociationEndDefinition e) => YamlText.Flow(("class", e.Class), ("property", e.Property), ("multiplicity", e.Multiplicity));
 
@@ -379,6 +412,17 @@ public static class ModelDesign
         lines.AddRange(Lines("properties", i.Properties, Property));
         if (i.References.Count > 0)
             lines.AddRange(Lines("references", i.References, Reference));
+        return string.Join('\n', lines);
+    }
+
+    private static string NewViewModel(ViewModelDefinition v)
+    {
+        var lines = new List<string> { $"cid: {v.Cid}", $"name: {YamlText.Scalar(v.Name)}" };
+        if (Blank(v.Namespace) is { } ns)
+            lines.Add($"namespace: {YamlText.Scalar(ns)}");
+        lines.AddRange(Lines("properties", v.Properties, Property));
+        if (v.References.Count > 0)
+            lines.AddRange(Lines("references", v.References, Reference));
         return string.Join('\n', lines);
     }
 

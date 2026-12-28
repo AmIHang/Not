@@ -7,7 +7,7 @@ public static class ModelMerger
     /// A layer may be split over several files; files with the same layer name are combined. <paramref name="ui"/>
     /// are the UI files in their configured load order.
     /// <para>
-    /// Classes and interfaces are identified by namespace and name, so layers may declare the same name in different
+    /// Classes, interfaces and view models are identified by namespace and name, so layers may declare the same name in different
     /// namespaces. A reference to one (base, interfaces, extensions, associations) may use the plain name while it is
     /// unique, else the full name.
     /// </para>
@@ -27,13 +27,14 @@ public static class ModelMerger
         // By full name (namespace and name).
         var classes = new Dictionary<string, ModelClass>();
         var interfaces = new Dictionary<string, ModelInterface>();
+        var viewModels = new Dictionary<string, ModelViewModel>();
         var prefixes = new Dictionary<int, string>();
         var navigations = new Dictionary<string, HashSet<string>>();
         var associations = new List<ModelAssociation>();
 
         foreach (var layer in order)
         {
-            if (layer.Interfaces.Count > 0 || layer.Classes.Count > 0)
+            if (layer.Interfaces.Count > 0 || layer.Classes.Count > 0 || layer.ViewModels.Count > 0)
             {
                 Require(layer.CidPrefix is > 0 and <= LayerDefinition.MaxCidPrefix,
                     $"Layer '{layer.Name}' declares types and needs a cidPrefix between 1 and {LayerDefinition.MaxCidPrefix}.");
@@ -45,7 +46,7 @@ public static class ModelMerger
             foreach (var i in layer.Interfaces)
             {
                 var ns = i.Namespace ?? layer.Namespace;
-                var cid = AddType(layer, i.Cid, i.Name, FullName(ns, i.Name), cids, classes, interfaces);
+                var cid = AddType(layer, i.Cid, i.Name, FullName(ns, i.Name), cids, classes, interfaces, viewModels);
                 interfaces[FullName(ns, i.Name)] = new ModelInterface(layer.Name, cid, i, ns);
                 CheckProperties(i.Name, layer.Name, i.Properties);
             }
@@ -53,7 +54,7 @@ public static class ModelMerger
             foreach (var c in layer.Classes)
             {
                 var ns = c.Namespace ?? layer.Namespace;
-                var cid = AddType(layer, c.Cid, c.Name, FullName(ns, c.Name), cids, classes, interfaces);
+                var cid = AddType(layer, c.Cid, c.Name, FullName(ns, c.Name), cids, classes, interfaces, viewModels);
                 classes[FullName(ns, c.Name)] = new ModelClass(layer.Name, cid, c, ns);
                 navigations[FullName(ns, c.Name)] = [];
             }
@@ -69,6 +70,13 @@ public static class ModelMerger
                         $"Interface '{i.Name}': reference '{r.Name}' or its id {r.Id} is used twice.");
                     mi.ReferenceTargets[r.Name] = Find(classes, r.Class, "class", $"Interface '{i.Name}' references", i.Namespace ?? layer.Namespace).FullName;
                 }
+            }
+
+            foreach (var v in layer.ViewModels)
+            {
+                var ns = v.Namespace ?? layer.Namespace;
+                var cid = AddType(layer, v.Cid, v.Name, FullName(ns, v.Name), cids, classes, interfaces, viewModels);
+                viewModels[FullName(ns, v.Name)] = ViewModel(layer.Name, cid, v, ns, classes);
             }
 
             // References resolve against what this layer sees: its own and lower layers' types, so a higher layer
@@ -114,9 +122,24 @@ public static class ModelMerger
             Namespace = order[^1].Namespace,
             Interfaces = interfaces.Values.ToList(),
             Classes = classList,
+            ViewModels = viewModels.Values.ToList(),
             Associations = associations,
-            Ui = UiMerger.Merge(ui ?? [], classList, associations),
+            Ui = UiMerger.Merge(ui ?? [], classList, associations, viewModels.Values.ToList()),
         };
+    }
+
+    private static ModelViewModel ViewModel(string layer, int cid, ViewModelDefinition v, string ns, Dictionary<string, ModelClass> classes)
+    {
+        var result = new ModelViewModel(layer, cid, v, ns);
+        var names = new HashSet<string>();
+        foreach (var name in v.Properties.Select(p => p.Name).Concat(v.References.Select(r => r.Name)))
+        {
+            Require(name != "", $"View model '{v.Name}': a property or reference has no name.");
+            Require(names.Add(name), $"View model '{v.Name}' has two members '{name}'.");
+        }
+        foreach (var r in v.References)
+            result.ReferenceTargets[r.Name] = Find(classes, r.Class, "class", $"View model '{v.Name}' references", ns).FullName;
+        return result;
     }
 
     public static string FullName(string ns, string name) => ns == "" ? name : $"{ns}.{name}";
@@ -150,6 +173,7 @@ public static class ModelMerger
             DependsOn = [.. a.DependsOn.Union(b.DependsOn)],
             Interfaces = [.. a.Interfaces, .. b.Interfaces],
             Classes = [.. a.Classes, .. b.Classes],
+            ViewModels = [.. a.ViewModels, .. b.ViewModels],
             Extensions = [.. a.Extensions, .. b.Extensions],
             Associations = [.. a.Associations, .. b.Associations],
         };
@@ -167,13 +191,13 @@ public static class ModelMerger
         order.Add(layer);
     }
 
-    /// <summary>Validates a class or interface and returns its full cid (layer prefix in the upper bits).</summary>
+    /// <summary>Validates a class, interface or view model and returns its full cid (layer prefix in the upper bits).</summary>
     private static int AddType(LayerDefinition layer, int cid, string name, string fullName, Dictionary<int, string> layerCids,
-        Dictionary<string, ModelClass> classes, Dictionary<string, ModelInterface> interfaces)
+        Dictionary<string, ModelClass> classes, Dictionary<string, ModelInterface> interfaces, Dictionary<string, ModelViewModel> viewModels)
     {
-        Require(name != "", $"Layer '{layer.Name}': a class or interface has no name.");
+        Require(name != "", $"Layer '{layer.Name}': a class, interface or view model has no name.");
         Require(cid is > 0 and <= LayerDefinition.MaxCid, $"'{name}' needs a cid between 1 and {LayerDefinition.MaxCid}.");
-        Require(!classes.ContainsKey(fullName) && !interfaces.ContainsKey(fullName), $"'{fullName}' is defined twice.");
+        Require(!classes.ContainsKey(fullName) && !interfaces.ContainsKey(fullName) && !viewModels.ContainsKey(fullName), $"'{fullName}' is defined twice.");
         Require(layerCids.TryAdd(cid, name), $"Cid {cid} of '{name}' is already used by '{layerCids[cid]}'.");
         return LayerDefinition.FullCid(layer.CidPrefix, cid);
     }

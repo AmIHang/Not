@@ -7,7 +7,7 @@ namespace Not.Core.Model.Metadata.Property
     }
 
     public class DecimalPropertyInfo<BO> : PropertyInfo<BO, decimal>, IDecimalProperty
-        where BO : BusinessObject
+        where BO : class
     {
         public int Precision { get; set; } = 18;
         public int Scale { get; set; } = 2;

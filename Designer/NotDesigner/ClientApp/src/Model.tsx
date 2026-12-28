@@ -6,11 +6,11 @@ import {
 import '@xyflow/react/dist/style.css';
 import { ActionIcon, Alert, Badge, Button, Group, Menu, Modal, NavLink, ScrollArea, Text, Textarea, TextInput, Tooltip } from '@mantine/core';
 import { model as modelApi, type AssociationDefinition, type ModelView, type Multiplicity, type PropertyDefinition, type Sheet, type SheetAssociation, type SheetComment, type SheetEnd, type SheetPlace, type Sheets } from './api';
-import { AssociationDialog, EntityDialog, ForeignDialog, InterfaceDialog, typeText, type EntityAssociation, type Extension } from './ModelDialogs';
+import { AssociationDialog, EntityDialog, ForeignDialog, InterfaceDialog, typeText, ViewModelDialog, type EntityAssociation, type Extension } from './ModelDialogs';
 import { OutdatedNotice, useFollowedView, useOutdated, useUnsaved } from './files';
 import type { UpdateScripts } from './UpdateScripts';
 import {
-  associationKey, ASSOCIATIONS, AUTO, boxes, COUNT_TEXT, COUNT_WORDS, drafts, editExtension, extensionsOf, find, free, keyOf, type Count, nameFrom, nextAssociationId, nextCid, plural, removeAssociations, removeBox, renameBox, resolveKey,
+  associationKey, ASSOCIATIONS, AUTO, boxes, COUNT_TEXT, COUNT_WORDS, declaredOf, drafts, editExtension, extensionsOf, find, free, keyOf, type Count, nameFrom, nextAssociationId, nextCid, plural, removeAssociations, removeBox, renameBox, resolveKey,
   type Box, type Drafts, type Kind,
 } from './modelState';
 
@@ -22,7 +22,7 @@ const DRAG_TYPE = 'application/x-not-type';
 /** A sheet: its layer and package; sheet null: the package's classes in a grid, until something on it changes. */
 interface Place { layer: string; pkg: string; sheet: string | null }
 
-/** What a drag on the sheet does: select and move, draw a new entity, interface or comment, or connect two boxes. */
+/** What a drag on the sheet does: select and move, draw a new entity, interface, view model or comment, or connect two boxes. */
 /** An association "L : R": dragged from the entity on the L side to the one on the R side (1 : n from Customer to Order). */
 type AssociationTool = `association ${Count} ${Count}`;
 /** What is drawn on the sheet: a new box, or a comment. */
@@ -155,17 +155,18 @@ function Designer({ path, view, latest, onSaved, shown, scripts }: {
   const snap = (v: number) => Math.round(v / GRID) * GRID;
 
   // ── Making things ──
-  /** A new entity or interface where it was drawn; its dialog opens to name it. A comment is there once it has a text. */
+  /** A new entity, interface or view model where it was drawn; its dialog opens to name it. A comment is there once it has a text. */
   const create = (kind: Drawable, drawn: SheetPlace) => {
     if (kind === 'comment') {
       setTool('select');
       return setCommenting({ index: null, ...drawn, text: '' });
     }
     const cid = nextCid(view, current, place.layer);
-    const name = free(kind === 'entity' ? 'NewEntity' : 'INewInterface', all.filter(b => b.namespace === place.pkg).map(b => b.name));
+    const name = free({ entity: 'NewEntity', interface: 'INewInterface', viewModel: 'NewViewModel' }[kind], all.filter(b => b.namespace === place.pkg).map(b => b.name));
     const namespace = place.pkg === layerNs[place.layer] ? null : place.pkg;
     change(d => {
       if (kind === 'entity') d[place.layer].classes.push({ cid, name, namespace, base: null, mapping: null, table: null, interfaces: [], properties: [] });
+      else if (kind === 'viewModel') d[place.layer].viewModels.push({ cid, name, namespace, properties: [], references: [] });
       else d[place.layer].interfaces.push({ cid, name, namespace, external: false, properties: [], references: [] });
       sheetIn(d).classes[name] = drawn;
     });
@@ -194,13 +195,14 @@ function Designer({ path, view, latest, onSaved, shown, scripts }: {
       if (from.interfaces.includes(to.fullName)) return;
       return change(d => { d[from.layer].classes.find(x => x.cid === from.cid)!.interfaces.push(nameFrom(from.namespace, to)); });
     }
-    // An association; from an interface: a reference of the interface.
-    if (to.kind !== 'entity') return setProblem('An association or reference points to an entity, not to an interface.');
-    if (from.kind === 'interface') {
+    // An association; from an interface or view model: a reference it has.
+    if (to.kind !== 'entity') return setProblem('An association or reference points to an entity, not to an interface or view model.');
+    if (from.kind !== 'entity') {
+      const kind = from.kind;
       if (!from.editable) return setProblem(`${from.name} belongs to ${from.layer}, a layer this project builds on.`);
       change(d => {
-        const i = d[from.layer].interfaces.find(x => x.cid === from.cid)!;
-        // Each class with the interface holds one of the other side: required for exactly one.
+        const i = d[from.layer][kind === 'interface' ? 'interfaces' : 'viewModels'].find(x => x.cid === from.cid)!;
+        // Each class with the interface, or the view model, holds one of the other side: required for exactly one.
         const required = isAssociation(tool) && countsOf(tool)[1] === '1';
         i.references.push({ id: Math.max(0, ...i.references.map(r => r.id)) + 1, name: free(to.name, i.references.map(r => r.name)), class: nameFrom(from.namespace, to), required });
       });
@@ -307,8 +309,7 @@ function Designer({ path, view, latest, onSaved, shown, scripts }: {
 
   // ── Editing ──
   const editBox = (box: Box) => <T,>(step: (x: T) => void) => change(d => {
-    const own = d[box.layer];
-    step((box.kind === 'entity' ? own.classes.find(c => c.cid === box.cid) : own.interfaces.find(i => i.cid === box.cid)) as T);
+    step(declaredOf(d[box.layer], box.kind).find(c => c.cid === box.cid) as T);
   });
   const takeOff = (box: Box) => change(d => {
     const sheet = sheetIn(d);
@@ -473,6 +474,10 @@ function Designer({ path, view, latest, onSaved, shown, scripts }: {
             })}
             definition={current[dialogBox.layer].interfaces.find(i => i.cid === dialogBox.cid)!} onEdit={editBox(dialogBox)} {...boxActions(dialogBox)} />
         )}
+        {dialogBox?.editable && dialogBox.kind === 'viewModel' && (
+          <ViewModelDialog key={dialogBox.id} box={dialogBox} all={all} types={view.types} layerNamespace={layerNs[dialogBox.layer]}
+            definition={current[dialogBox.layer].viewModels.find(v => v.cid === dialogBox.cid)!} onEdit={editBox(dialogBox)} {...boxActions(dialogBox)} />
+        )}
         {dialogAssociation && dialog && 'layer' in dialog && (
           <AssociationDialog key={dialogAssociation.id} association={dialogAssociation}
             onEdit={step => change(d => step(d[dialog.layer].associations.find(a => a.id === dialog.association)!))}
@@ -496,10 +501,11 @@ function Designer({ path, view, latest, onSaved, shown, scripts }: {
 function hint(tool: Tool) {
   if (isAssociation(tool)) {
     const [left, right] = countsOf(tool);
-    return `Drag from the entity on the ${COUNT_TEXT[left]} side to the one on the ${COUNT_TEXT[right]} side: each of it has ${COUNT_WORDS[right]} of the other, each of the other ${COUNT_WORDS[left]} of it (from an interface: a reference)`;
+    return `Drag from the entity on the ${COUNT_TEXT[left]} side to the one on the ${COUNT_TEXT[right]} side: each of it has ${COUNT_WORDS[right]} of the other, each of the other ${COUNT_WORDS[left]} of it (from an interface or view model: a reference)`;
   }
   return {
     select: '', entity: 'Draw on the sheet where the new entity goes', interface: 'Draw on the sheet where the new interface goes',
+    viewModel: 'Draw on the sheet where the new view model goes',
     comment: 'Draw on the sheet where the new comment goes',
     inherit: 'Drag from the entity to its base entity', implement: 'Drag from the entity to its interface',
   }[tool];
@@ -511,6 +517,7 @@ const TOOLS: { tool: Tool; label: string; icon: ReactNode }[] = [
   { tool: 'select', label: 'Select and move', icon: <path d="M5 3l12 8-5 1 3 6-2 1-3-6-4 4z" fill="currentColor" /> },
   { tool: 'entity', label: 'Entity: draw a new one', icon: <><rect x="3" y="5" width="16" height="13" rx="1.5" fill="none" stroke="currentColor" strokeWidth="1.6" /><path d="M3 9h16" stroke="currentColor" strokeWidth="1.6" /></> },
   { tool: 'interface', label: 'Interface: draw a new one', icon: <><rect x="3" y="5" width="16" height="13" rx="1.5" fill="none" stroke="currentColor" strokeWidth="1.6" strokeDasharray="3 2" /><text x="11" y="15.5" textAnchor="middle" fontSize="7" fill="currentColor">I</text></> },
+  { tool: 'viewModel', label: 'View model: draw a new one (what a workflow\'s dialog edits, without a table)', icon: <><rect x="3" y="5" width="16" height="13" rx="4" fill="none" stroke="currentColor" strokeWidth="1.6" /><path d="M6 9.5h3M11 9.5h5M6 13.5h3M11 13.5h5" stroke="currentColor" strokeWidth="1.4" /></> },
   { tool: 'comment', label: 'Comment: a text on the sheet', icon: <><rect x="3" y="5" width="16" height="13" rx="1.5" fill="none" stroke="currentColor" strokeWidth="1.6" /><path d="M6 9.5h10M6 13.5h6" stroke="currentColor" strokeWidth="1.4" /></> },
   ...ASSOCIATIONS.map(([left, right]) => ({
     tool: `association ${left} ${right}` as Tool, label: `Association ${COUNT_TEXT[left]} : ${COUNT_TEXT[right]}`,
@@ -535,7 +542,7 @@ function Toolbox({ tool, setTool, editable }: { tool: Tool; setTool: (t: Tool) =
     <div className="er-toolbox">
       {TOOLS.map((t, i) => (
         <Tooltip key={t.tool} label={t.label} position="right">
-          <ActionIcon size="lg" variant={tool === t.tool ? 'filled' : 'subtle'} color={t.tool === 'interface' ? 'green' : t.tool === 'comment' ? 'orange' : 'blue'}
+          <ActionIcon size="lg" variant={tool === t.tool ? 'filled' : 'subtle'} color={t.tool === 'interface' ? 'green' : t.tool === 'viewModel' ? 'violet' : t.tool === 'comment' ? 'orange' : 'blue'}
             disabled={!editable && t.tool !== 'select'} aria-label={t.label} onClick={() => setTool(t.tool)}
             // A gap between drawing, associations and the other connections.
             mt={i > 0 && connects(t.tool) !== connects(TOOLS[i - 1].tool) || (t.tool === 'inherit') ? 'sm' : undefined}>
@@ -571,7 +578,7 @@ function Canvas({ viewport, onViewport, nodes, edges, onNodesChange, tool, conne
   const [start] = useState(viewport);
   const [drawn, setDrawn] = useState<{ x0: number; y0: number; x1: number; y1: number } | null>(null);
   const area = useRef<HTMLDivElement>(null);
-  const drawing = tool === 'entity' || tool === 'interface' || tool === 'comment';
+  const drawing = tool === 'entity' || tool === 'interface' || tool === 'viewModel' || tool === 'comment';
   const local = (e: React.PointerEvent) => { const r = area.current!.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
 
   return (
@@ -659,6 +666,7 @@ function BoxNode({ id, data, selected }: NodeProps<Node<BoxData, 'box'>>) {
       {connecting && <Handle type="source" position={Position.Top} id="all" className="er-handle-all" />}
       <div className="er-head" title={box.fullName}>
         {box.kind === 'interface' && <div className="er-stereotype">«interface»</div>}
+        {box.kind === 'viewModel' && <div className="er-stereotype">«view model»</div>}
         {box.interfaces.length > 0 && <div className="er-stereotype" title={box.interfaces.join(', ')}>«{box.interfaces.map(short).join(', ')}»</div>}
         <span className="er-name">{box.name}</span>
         {box.base && <span className="er-base"> : {short(box.base)}</span>}
@@ -837,7 +845,7 @@ function LineEdge({ id, source, target, sourceX, sourceY, sourcePosition, target
 
 const edgeTypes = { line: LineEdge };
 
-// ── The tree: the namespaces of all layers (nested), in each its interfaces, entities and sheets ─
+// ── The tree: the namespaces of all layers (nested), in each its interfaces, entities, view models and sheets ─
 
 /** A sheet of a namespace, in the layer whose file has it; name null: the grid of a package without sheets. */
 interface SheetNode { layer: string; name: string | null }
@@ -867,9 +875,10 @@ function namespaces(packages: Package[], types: Box[], hit: (text: string) => bo
     const whole = shown || hit(node.name);
     const children = node.children.map(c => keep(c, whole)).filter((c): c is NsNode => c != null).sort((a, b) => a.name.localeCompare(b.name));
     const sheets = node.sheets.filter(s => whole || hit(s.name ?? AUTO)).sort((a, b) => (a.name ?? AUTO).localeCompare(b.name ?? AUTO));
-    // Interfaces first, then entities, each by name.
+    // Interfaces first, then entities, then view models, each by name.
+    const order: Kind[] = ['interface', 'entity', 'viewModel'];
     const types = node.types.filter(t => whole || hit(t.name))
-      .sort((a, b) => (a.kind === b.kind ? a.name.localeCompare(b.name) : a.kind === 'interface' ? -1 : 1));
+      .sort((a, b) => order.indexOf(a.kind) - order.indexOf(b.kind) || a.name.localeCompare(b.name));
     return whole || children.length || sheets.length || types.length ? { ...node, children, sheets, types } : null;
   };
   return root.children.map(c => keep(c, false)).filter((c): c is NsNode => c != null).sort((a, b) => a.name.localeCompare(b.name));
@@ -909,7 +918,7 @@ function Tree({ view, all, place, setPlace, sheetsOf, own, onOpen, onNewSheet, o
           <div key={t.id} draggable onDragStart={e => { e.dataTransfer.setData(DRAG_TYPE, t.id); e.dataTransfer.effectAllowed = 'copy'; }}
             onDoubleClick={() => onOpen(t.id)} title={`${t.fullName}, declared in ${t.layer}: drag onto a sheet, double-click to open`}>
             <NavLink label={t.name} className={`er-tree-type er-tree-${t.kind}`}
-              leftSection={<span className="er-tree-icon">{t.kind === 'interface' ? '◇' : '▭'}</span>} />
+              leftSection={<span className="er-tree-icon">{t.kind === 'interface' ? '◇' : t.kind === 'viewModel' ? '▢' : '▭'}</span>} />
           </div>
         ))}
         {n.sheets.map(({ layer, name }) => (

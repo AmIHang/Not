@@ -31,7 +31,7 @@ namespace Not.Core.Model.Metadata.Property
     }
 
     public abstract class PropertyInfo<BO, PV> : PropertyInfo
-        where BO: BusinessObject
+        where BO : class
     {
         public PropertyInfo(string propertyName)
         {

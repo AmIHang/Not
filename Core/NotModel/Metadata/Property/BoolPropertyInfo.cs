@@ -7,7 +7,7 @@ using System.Threading.Tasks;
 namespace Not.Core.Model.Metadata.Property
 {
     public class BoolPropertyInfo<BO> : PropertyInfo<BO, bool>
-        where BO : BusinessObject
+        where BO : class
     {
         public BoolPropertyInfo(string propertyName) 
             : base(propertyName) { }
