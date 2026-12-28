@@ -250,6 +250,12 @@ internal sealed class ModelAccess
                 .MakeGenericMethod(typeof(T), key.Type)
                 .Invoke(null, [ordered ?? query, Expression.Lambda(key, x)])!;
         }
+        if (typeof(T).IsAssignableTo(typeof(IOrdered)))
+        {
+            // Those without a position last: databases differ in where they sort null.
+            Expression<Func<T, int>> position = o => ((IOrdered)o).Position ?? int.MaxValue;
+            ordered = ordered == null ? query.OrderBy(position) : ordered.ThenBy(position);
+        }
         return ordered == null ? query.OrderBy(o => o.OID) : ordered.ThenBy(o => o.OID); // stable pages
     }
 

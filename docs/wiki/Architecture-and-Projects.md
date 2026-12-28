@@ -51,4 +51,40 @@ Keep model identifiers stable when renaming a class, property, or association. T
 
 The [generated schemas](../../Schemas) describe the supported declaration syntax. The sample project shows how the file types fit together.
 
+## Interfaces of the framework
+
+A class takes on an interface with `interfaces: [...]`, a class of a lower layer with an extension. It gets the properties of the interface, and code can handle all classes that have it alike. The framework's layers declare these:
+
+| Interface | Properties | What the framework does with it |
+| --- | --- | --- |
+| `Not.Core.Model.IKnown` | none | The class can have known objects, which the server creates when it starts |
+| `Not.Core.Model.INamed` | `Name` (required, 200 characters) | Nothing by itself |
+| `Not.Core.Model.IDescribed` | `Description` (1000 characters) | Nothing by itself |
+| `Not.Core.Model.IOrdered` | `Position` | Puts new objects last and shows objects by position |
+| `Not.Core.Model.IValidityPeriod` | `ValidFrom`, `ValidTo` | Offers `ValidAt` and `IsValidAt` |
+| `Not.Core.Model.ITenantObject` | `Tenant` | Shows a user only the objects of the current tenant |
+| `Not.Modules.Security.IAudit` | `CreatedAt`, `CreatedBy` | [Records who changed an object](UI-and-Behaviour.md#record-who-changed-an-object) |
+
+```yaml
+classes:
+  - cid: 1
+    name: Tariff
+    interfaces: [Not.Core.Model.INamed, Not.Core.Model.IOrdered, Not.Core.Model.IValidityPeriod]
+```
+
+A class that already has a property of the interface keeps its column. The definitions must be the same except for the length of a text, where the longer one counts. So a `Name` that is not required, or a localized `Name` or `Description`, does not fit `INamed` and `IDescribed`.
+
+**`IOrdered`:** a new object without a `Position` gets the one after the last object of its class when it is saved. Positions count over the whole class, also where the objects belong to different owners, so those of one owner can have gaps but are in the right order. Lists and lookups show the objects by position unless they name an order, and use it to decide between equal values. Objects without a position come last.
+
+**`IValidityPeriod`:** an object is valid from `ValidFrom` until just before `ValidTo`; an empty one leaves that side open. Queries, lists and lookups also return objects that are not valid, unless you filter them:
+
+```csharp
+var current = session.Query<Tariff>().ValidAt(DateTime.Today).ToList();
+
+// A lookup offers only valid ones with `filter: Valid`.
+layer.LookupFilter<Tariff>("Valid", tariffs => tariffs.ValidAt(DateTime.Today));
+```
+
+A class that takes on one of these interfaces gets new columns, so existing databases need an [update script](Database-Updates.md). Objects that exist already have no `Position`.
+
 [Back to the wiki](Home.md)
