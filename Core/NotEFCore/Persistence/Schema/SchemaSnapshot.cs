@@ -5,6 +5,7 @@ using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Metadata;
 using Not.Core.EF.Persistence.Model;
 using Not.Core.Model.Metadata;
+using Not.Core.Persistence;
 
 namespace Not.Core.EF.Persistence.Schema;
 
@@ -48,7 +49,7 @@ public sealed record SchemaSnapshot(string Provider, List<SchemaTable> Tables)
     }
 
     /// <summary>
-    /// What a column holds in the model: "OID", "@CID" (the class of a row), or the model id of its property (a
+    /// What a column holds in the model: "OID", "@CID" (the class of a row), "@Version", or the model id of its property (a
     /// reference's for its FK), with ":de" for a language of a localized string.
     /// </summary>
     private static string ColumnId(IColumn column, Dictionary<Type, ClassInfo> classes)
@@ -58,6 +59,8 @@ public sealed record SchemaSnapshot(string Provider, List<SchemaTable> Tables)
             return "OID";
         if (p.DeclaringType is IEntityType e && e.GetRootType().FindDiscriminatorProperty() == p)
             return "@CID";
+        if (p.Name == DatabaseContext.VersionProperty)
+            return DatabaseContext.VersionProperty;
         Type owner = p.DeclaringType.ClrType;
         var name = p.Name;
         string? culture = null;

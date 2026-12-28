@@ -90,14 +90,83 @@ namespace Not.Core.Persistence
         {
             EnsureTrackerSubscribed();
             SyncLocalizedStringsToShadow();
-            return base.SaveChanges(acceptAllChangesOnSuccess);
+            RaiseVersions();
+            while (true)
+                try
+                {
+                    return base.SaveChanges(acceptAllChangesOnSuccess);
+                }
+                catch (DbUpdateConcurrencyException e)
+                {
+                    if (!TakeCurrentVersions(e))
+                        throw;
+                }
         }
 
-        public override Task<int> SaveChangesAsync(bool acceptAllChangesOnSuccess, CancellationToken cancellationToken = default)
+        public override async Task<int> SaveChangesAsync(bool acceptAllChangesOnSuccess, CancellationToken cancellationToken = default)
         {
             EnsureTrackerSubscribed();
             SyncLocalizedStringsToShadow();
-            return base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
+            RaiseVersions();
+            while (true)
+                try
+                {
+                    return await base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
+                }
+                catch (DbUpdateConcurrencyException e)
+                {
+                    if (!TakeCurrentVersions(e))
+                        throw;
+                }
+        }
+
+        // ── Versions ──────────────────────────────────────────────────────────
+
+        /// <summary>The column (and shadow property) with an object's version; like "@CID", no property of a model has this name.</summary>
+        public const string VersionProperty = "@Version";
+
+        private readonly HashSet<object> _expected = new(ReferenceEqualityComparer.Instance);
+
+        /// <summary>The version of an object of this context as it was loaded or last saved.</summary>
+        public int VersionOf(object entity) => (int)Entry(entity).Property(VersionProperty).OriginalValue!;
+
+        /// <summary>
+        /// Whether the object still has the version the caller knows. From now on, saving or deleting it fails with a
+        /// <see cref="DbUpdateConcurrencyException"/> once someone else saved it; objects without this are saved regardless.
+        /// </summary>
+        public bool ExpectVersion(object entity, int version)
+        {
+            _expected.Add(entity);
+            return VersionOf(entity) == version;
+        }
+
+        private void RaiseVersions()
+        {
+            foreach (var entry in ChangeTracker.Entries().Where(e => e.State == Microsoft.EntityFrameworkCore.EntityState.Modified))
+                if (entry.Metadata.FindProperty(VersionProperty) != null)
+                    entry.Property(VersionProperty).CurrentValue = (int)entry.Property(VersionProperty).OriginalValue! + 1;
+        }
+
+        /// <summary>
+        /// Someone else saved objects in the meantime for which no version is expected: takes their versions, so that saving
+        /// again writes what changed here over them. False if that does not help: a version is expected, or an object is gone.
+        /// </summary>
+        private bool TakeCurrentVersions(DbUpdateConcurrencyException conflict)
+        {
+            foreach (var entry in conflict.Entries)
+            {
+                if (_expected.Contains(entry.Entity) || entry.Metadata.FindProperty(VersionProperty) == null
+                    || entry.GetDatabaseValues() is not { } values)
+                    return false;
+                var version = entry.Property(VersionProperty);
+                var current = values.GetValue<int>(VersionProperty);
+                if (current == (int)version.OriginalValue!)
+                    return false;
+                version.OriginalValue = current;
+                if (entry.State == Microsoft.EntityFrameworkCore.EntityState.Modified)
+                    version.CurrentValue = current + 1;
+            }
+            return conflict.Entries.Count > 0;
         }
 
         private void SyncLocalizedStringsToShadow()

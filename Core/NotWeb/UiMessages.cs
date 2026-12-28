@@ -60,6 +60,16 @@ public static class UiMessages
     public const string RuleBroken = "RuleBroken";
     /// <summary>Asked when only warnings of rules stop saving or deleting.</summary>
     public const string GoOnAnyway = "GoOnAnyway";
+    /// <summary>
+    /// Someone else saved the object since it was loaded; {0} is its display text. Shown with the buttons Reload and
+    /// Overwrite (saving) or DeleteAnyway (deleting).
+    /// </summary>
+    public const string ChangedMeanwhile = "ChangedMeanwhile";
+    public const string ChangedBeforeDelete = "ChangedBeforeDelete";
+    public const string DeletedMeanwhile = "DeletedMeanwhile";
+    public const string Reload = "Reload";
+    public const string Overwrite = "Overwrite";
+    public const string DeleteAnyway = "DeleteAnyway";
     /// <summary>A localized feature: the tab of its default text, which every other language falls back to.</summary>
     public const string DefaultLanguage = "DefaultLanguage";
     /// <summary>A list's search bar: the quick search, the button that shows the filters, {0} of RemoveFilter: the filter's title.</summary>
@@ -108,6 +118,12 @@ public static class UiMessages
         [NotEmpty] = "{0} still has {1}.",
         [RuleBroken] = "{0} breaks the rule {1}.",
         [GoOnAnyway] = "Go on anyway?",
+        [ChangedMeanwhile] = "{0} was changed in the meantime. Reload shows the current state and discards your input; overwrite saves your changes nevertheless.",
+        [ChangedBeforeDelete] = "{0} was changed in the meantime. Delete it anyway?",
+        [DeletedMeanwhile] = "This does not exist any more: it was deleted in the meantime.",
+        [Reload] = "Reload",
+        [Overwrite] = "Overwrite",
+        [DeleteAnyway] = "Delete anyway",
         [DefaultLanguage] = "Default",
         [Search] = "Search",
         [Filter] = "Filter",

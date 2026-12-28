@@ -33,6 +33,22 @@ A layer that declares a list or form again replaces it as a whole, including its
 
 Workflows run on the server and can pause for user input. The [sample workflows](../../Tests/NotFramework.Sample.Model/product.workflows.yaml) show a form command that confirms deactivation, a workflow that lets the user pick a station, and a menu command that calls a module service. For additional declarations, see the sample's [rules](../../Tests/NotFramework.Sample.Model/product.rules.yaml) and [events](../../Tests/NotFramework.Sample.Model/product.events.yaml).
 
+## Two people change the same object
+
+Every object has a version, which each saved change raises by one. A form sends the version it was loaded with when it saves or deletes. If someone else saved the object in the meantime, nothing is saved and the user is asked:
+
+- **Reload** shows the current state and discards the input.
+- **Overwrite** (or **Delete anyway**) goes on. Only the features the user changed are written, the rest stays as the other user saved it. If the object changes once more before that, the user is asked again.
+- **Cancel** returns to the form with the input still there.
+
+The version belongs to the object as a whole: two users who change different features of it get the question too. Adding or deleting an object of a collection does not change the version of the collection's owner. When an event changes another object, that object's version rises as well, so an open form of it is out of date.
+
+Workflows do not ask: they save what they changed over what others saved in the meantime.
+
+The endpoints take the version as the query parameter `version` and answer a conflict with status 409 and a `conflict` object in the problem, which no other 409 has. Its `reason` is `changed` (with the current `version`) or `deleted`. Calls without `version` overwrite what others saved. In a custom control, `conflictOf(error)` of `@not/ui` recognizes the conflict. Server code that saves through a session overwrites too, unless it calls `ExpectVersion` on the `DatabaseContext`. The texts are messages of the `System` layer (`ChangedMeanwhile`, `Overwrite`, and so on) and can be replaced like the others.
+
+Existing databases need an [update script](Database-Updates.md#add-the-version-column-to-an-existing-database) for the version.
+
 ## Themes
 
 Set the accent in a layer's UI file or in the designer under **Overview** or **UI → Application**.

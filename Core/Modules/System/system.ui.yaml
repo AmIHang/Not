@@ -44,6 +44,12 @@ packages:
           NotEmpty: { de: "{0} hat noch {1}." }
           RuleBroken: { de: "{0} verletzt die Regel {1}." }
           GoOnAnyway: { de: Trotzdem fortfahren? }
+          ChangedMeanwhile: { de: "{0} wurde inzwischen geändert. Neu laden zeigt den aktuellen Stand und verwirft die eigenen Eingaben, Überschreiben speichert sie trotzdem." }
+          ChangedBeforeDelete: { de: "{0} wurde inzwischen geändert. Trotzdem löschen?" }
+          DeletedMeanwhile: { de: "Das gibt es nicht mehr: Es wurde inzwischen gelöscht." }
+          Reload: { de: Neu laden }
+          Overwrite: { de: Überschreiben }
+          DeleteAnyway: { de: Trotzdem löschen }
           DefaultLanguage: { de: Standard }
           Search: { de: Suchen }
           Filter: { de: Filter }

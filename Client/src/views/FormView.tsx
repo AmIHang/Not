@@ -29,7 +29,8 @@ export function FormView({ entity, oid, form, parent }: { entity: string; oid: n
   const fixed = useRef(new Map<string, Value>());
   const show = (f: Form, fresh: boolean) => {
     if (fresh) fixed.current = new Map();
-    setData({ ...f, items: keep(f.items, fixed.current) });
+    // Evaluated for the unsaved values, a form is read again, but the user still edits the version they loaded.
+    setData(d => ({ ...f, version: fresh || !d ? f.version : d.version, items: keep(f.items, fixed.current) }));
   };
 
   useEffect(() => {
@@ -56,8 +57,11 @@ export function FormView({ entity, oid, form, parent }: { entity: string; oid: n
   const save = async () => {
     setSaving(true); setProblem(null);
     try {
-      const done = await warnings.run(accept => api.save(entity, oid, toServer(changes), data.form, parent, accept));
-      if (!done.ok) return;
+      const done = await warnings.run((accept, seen) => api.save(entity, oid, toServer(changes), data.form, parent, accept, seen), data.version);
+      if (!done.ok) {
+        if (done.reload) setVersion(v => v + 1);
+        return;
+      }
       const saved = done.value;
       setChanges({}); setErrors({});
       // A new object of a collection: back to the object it was added to.
@@ -77,8 +81,9 @@ export function FormView({ entity, oid, form, parent }: { entity: string; oid: n
 
   const remove = async () => {
     try {
-      if ((await warnings.run(accept => api.remove(entity, data.oid!, undefined, accept))).ok)
-        navigate({ view: 'list', entity: data.entity });
+      const done = await warnings.run((accept, seen) => api.remove(entity, data.oid!, undefined, accept, seen), data.version);
+      if (done.ok) navigate({ view: 'list', entity: data.entity });
+      else if (done.reload) setVersion(v => v + 1);
     } catch (e) {
       setProblem((e as Error).message);
     }

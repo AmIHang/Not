@@ -34,8 +34,8 @@ export function CollectionView({ field, label, owner }: { field: Field; label?: 
   const warnings = useWarnings();
   const remove = (row: Row) => {
     setDeleting(null);
-    warnings.run(accept => api.remove(row.entity, row.oid, { entity: owner.entity, oid: owner.oid!, habitat: field.name }, accept))
-      .then(done => done.ok && setVersion(v => v + 1))
+    warnings.run((accept, seen) => api.remove(row.entity, row.oid, { entity: owner.entity, oid: owner.oid!, habitat: field.name }, accept, seen), row.version)
+      .then(done => (done.ok || done.reload) && setVersion(v => v + 1))
       .catch(e => setProblem(e.message));
   };
 
