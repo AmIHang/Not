@@ -5,9 +5,10 @@ namespace Sample.Product;
 
 public partial class ResidentsMove
 {
-    public ResidentsMove() { }
-
-    /// <summary>For the station of a contact: <c>ResidentsMove(context)</c> in a workflow.</summary>
+    /// <summary>
+    /// For the station of a contact: <c>ResidentsMove(context)</c> in a workflow. In code, as it sets what the YAML files do
+    /// not declare; the other constructors are in product.yaml.
+    /// </summary>
     public ResidentsMove(Contact startedFor)
     {
         StartedFor = startedFor;

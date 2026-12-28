@@ -57,7 +57,7 @@ steps:
   - save: {}
 ```
 
-- To fill a view model from an object, give it a constructor in C# and call it by the class's name instead of the `create` step: `set: { variable: move, value: ResidentsMove(context) }`. It needs a public constructor without parameters as well.
+- To fill a view model from an object, give it [constructors](#constructors-of-a-view-model).
 - Only what the YAML declares can be shown in a form. The class can have more fields and properties of its own.
 - `form` is optional; the default is the form `default`. Cancelling the dialog ends the workflow without saving.
 - The dialog checks required values, lengths, and lookups, and the view model's own rules. A view model can have `required`, `range`, `length`, `regex`, `expression`, and `fail` rules; warnings can be confirmed.
@@ -66,6 +66,34 @@ steps:
 - A view model has no lists, lookups, menus, workflows, or events, and no menu command opens it directly.
 
 The sample's `moveResidents` workflow uses [ResidentsMove](../../Tests/NotFramework.Sample.Model/ResidentsMove.Logic.cs). In the designer, draw a view model with its own tool on the model sheet, set its form under **UI**, and add the **Edit form** step under **Logic → Workflows**.
+
+#### Constructors of a view model
+
+A view model can have several constructors. Each takes parameters, which are entities (`class`) or values (`type`), and says what the properties and references start with. The start values are C# expressions; what is not named stays empty.
+
+```yaml
+viewModels:
+  - cid: 3
+    name: ResidentsMove
+    # properties and references as above
+    constructors:
+      - parameters: [{ name: station, class: Station }]
+        values: { From: station, OnlyActive: "false" }
+```
+
+The `create` step calls the one whose parameters its `arguments` name. The arguments are expressions of the workflow. Without arguments it calls the constructor without parameters:
+
+```yaml
+- create: { entity: Sample.Product.ResidentsMove, arguments: { station: context.HomeStation }, variable: move }
+```
+
+- The constructor without parameters is always there. To give it start values, declare one with `values` only.
+- Two constructors of a view model need different parameter names, and different types.
+- A start value wins over the `initial-value` of the UI, which fills the rest.
+- An argument for a value parameter such as `int` must not be empty: use an expression like `Count ?? 0` for a property that can be. A reference can be empty, so write `company?.City` in the start value then.
+- For more than values, such as a loop or a field the YAML does not declare, write the constructor in C# in the partial class and call it by the class's name: `set: { variable: move, value: ResidentsMove(context) }`. The UI's initial values do not apply then. The class needs a public constructor without parameters as well: the generator writes it once the YAML declares a constructor, so remove your own then.
+
+In the designer, double-click the view model and open **Constructors**. The **Create** step under **Logic → Workflows** then offers them.
 
 ### While a workflow waits for the user
 

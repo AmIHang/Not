@@ -209,7 +209,7 @@ public static class ModelDesign
     // The order the keys are written in: a new one goes before those after it.
     private static readonly string[] LayerKeys = ["name", "namespace", "cidPrefix", "dependsOn", "interfaces", "classes", "viewModels", "extensions", "associations"];
     private static readonly string[] ClassKeys = ["cid", "name", "namespace", "base", "mapping", "table", "interfaces", "properties"];
-    private static readonly string[] ViewModelKeys = ["cid", "name", "namespace", "properties", "references"];
+    private static readonly string[] ViewModelKeys = ["cid", "name", "namespace", "properties", "references", "constructors"];
     private static readonly string[] ExtensionKeys = ["class", "interfaces", "properties"];
     private static readonly string[] InterfaceKeys = ["cid", "name", "namespace", "external", "properties", "references"];
     private static readonly string[] PropertyKeys = ["id", "name", "type", "required", "maxLength", "precision", "scale"];
@@ -376,8 +376,43 @@ public static class ModelDesign
             {
                 Set(yaml, item, ReferenceKeys, "class", before.Class, after.Class);
                 Set(yaml, item, ReferenceKeys, "required", before.Required ? true : null, after.Required ? true : null);
-            }, Reference, [], reorder: true, want.References);
+            }, Reference, After(ViewModelKeys, "references"), reorder: true, want.References);
+        Constructors(yaml, at, old.Constructors, want.Constructors);
     }
+
+    /// <summary>They have no ids: one that changed is written anew, the others stay as they are written.</summary>
+    private static void Constructors(YamlText yaml, YamlText.At at, IReadOnlyList<ConstructorDefinition> olds, IReadOnlyList<ConstructorDefinition> wants)
+    {
+        var wanted = wants.Select(c => Constructor(c)).ToList();
+        var there = olds.Select(c => Constructor(c)).ToList();
+        for (var i = there.Count - 1; i >= 0; i--)
+            if (!wanted.Contains(there[i]))
+                Remove(i);
+        for (var i = 0; i < wanted.Count; i++)
+            if (there.ElementAtOrDefault(i) != wanted[i])
+            {
+                var map = at(yaml.Root);
+                var flow = YamlText.IsFlow(map) || (YamlText.Get(map, "constructors") is YamlSequenceNode { Children.Count: > 0 } list && YamlText.IsFlow(list));
+                yaml.Insert(at, "constructors", i, flow ? $"{{ {Constructor(wants[i], ", ")} }}" : wanted[i], block: true);
+                there.Insert(i, wanted[i]);
+            }
+        while (there.Count > wanted.Count)
+            Remove(there.Count - 1);
+        if (olds.Count > 0 && wanted.Count == 0)
+            yaml.Set(at, "constructors", null);
+
+        void Remove(int index)
+        {
+            yaml.RemoveAt(at, "constructors", index);
+            there.RemoveAt(index);
+        }
+    }
+
+    private static string Constructor(ConstructorDefinition c, string separator = "\n") => string.Join(separator, new[]
+    {
+        c.Parameters.Count == 0 ? null : $"parameters: [{string.Join(", ", c.Parameters.Select(p => YamlText.Flow(("name", p.Name), ("type", p.Type is { } type ? Type(type) : null), ("class", p.Class))))}]",
+        c.Values.Count == 0 ? null : $"values: {YamlText.Flow([.. c.Values.Select(v => (v.Key, (object?)v.Value))])}",
+    }.OfType<string>());
 
     private static void Value(YamlText yaml, YamlText.At item, ValuePropertyDefinition before, ValuePropertyDefinition after)
     {
@@ -459,6 +494,8 @@ public static class ModelDesign
         lines.AddRange(Lines("properties", v.Properties, Property));
         if (v.References.Count > 0)
             lines.AddRange(Lines("references", v.References, Reference));
+        if (v.Constructors.Count > 0)
+            lines.AddRange(Lines("constructors", v.Constructors, c => $"{{ {Constructor(c, ", ")} }}"));
         return string.Join('\n', lines);
     }
 

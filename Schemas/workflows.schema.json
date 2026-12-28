@@ -28,6 +28,16 @@
         "entity": {
           "type": "string"
         },
+        "arguments": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "For a view model: an expression for each parameter of the constructor to call, by the parameter\u0027s name, e.g. { company: context }. None: the constructor without parameters."
+        },
         "variable": {
           "type": "string"
         }

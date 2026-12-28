@@ -720,6 +720,24 @@ public sealed class UiTests : IAsyncLifetime
         Assert.Equal("555", (string?)Feature(await Get(client, $"/ui/form/Contact/{_adaOid}"), "Phone")["value"]);
     }
 
+    [Fact]
+    public async Task Workflow_CreatesAViewModel_WithTheConstructorOfItsArguments()
+    {
+        var (client, _) = await StartWithWorkflow("""
+            - create: { entity: Sample.Product.ResidentsMove, arguments: { station: context.HomeStation }, variable: move }
+            - editForm: { object: move }
+            """);
+        var (_, asked) = await Post(client, $"/ui/workflow/Contact/test?oid={_adaOid}");
+        var form = asked!["ask"]!["form"]!;
+        Assert.Equal("S1", (string?)Feature(form, "From")["value"]!["text"]);
+        Assert.False((bool)Feature(form, "OnlyActive")["value"]!);   // the constructor's value, not the initial one of the UI
+    }
+
+    [Fact]
+    public async Task Start_RejectsAnArgumentOfAnotherType()
+        => Assert.Contains("step 1, argument 'station': expression 'Name' does not work", (await Assert.ThrowsAsync<Not.Schema.ModelDefinitionException>(
+            () => StartWithWorkflow("- create: { entity: Sample.Product.ResidentsMove, arguments: { station: Name }, variable: move }"))).Message);
+
     /// <summary>A view model with objects in a field of its own.</summary>
     public sealed class MovePlan : Not.Core.Model.IViewModel
     {

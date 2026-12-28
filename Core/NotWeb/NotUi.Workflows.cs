@@ -246,7 +246,7 @@ public static partial class NotUi
                     default:
                         run.Position = await UiWorkflows.RunAsync(run, op, run.Position);
                         if (op is CreateOp create && run.Values[create.Variable] is IViewModel created)
-                            SetInitialValues(run.Model, ui.GetEntity(create.Type), created);   // an entity gets them in the form that adds it
+                            SetInitialValues(run.Model, ui.GetEntity(create.Type), created, create.Constructor!.GetCustomAttribute<StartValuesAttribute>()?.Names);   // an entity gets them in the form that adds it
                         continue;
                 }
                 run.Position++;

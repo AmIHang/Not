@@ -4,6 +4,7 @@ import { useState, type DragEvent, type ReactNode } from 'react';
 import { Badge, Button, Checkbox, Group, Paper, Select, Stack, TagsInput, Text, TextInput, Title, Tooltip } from '@mantine/core';
 import type { UiEntity, Yaml, YamlObject } from './api';
 import { ExpressionField, MessageField } from './uiFields';
+import { yamlType } from './modelState';
 import { get, isObject, set, textOf } from './uiState';
 
 type Kind = 'script' | 'set' | 'create' | 'save' | 'delete' | 'if' | 'message' | 'question' | 'selectObject' | 'editForm' | 'showForm' | 'service';
@@ -69,7 +70,10 @@ function summary(step: Step, language: string): string {
   switch (kind) {
     case 'script': return str(b);
     case 'set': return `${str(get(b, ['variable'])) || `${str(get(b, ['object'])) ? `${str(get(b, ['object']))}.` : ''}${str(get(b, ['feature']))}`} = ${str(get(b, ['value']))}`;
-    case 'create': return `${str(get(b, ['variable']))} = new ${str(get(b, ['entity'])).split('.').pop()}`;
+    case 'create': {
+      const values = get(b, ['arguments']);
+      return `${str(get(b, ['variable']))} = new ${str(get(b, ['entity'])).split('.').pop()}${isObject(values) ? `(${Object.values(values).map(str).join(', ')})` : ''}`;
+    }
     case 'save': return 'save the changes';
     case 'delete': return `delete ${str(get(b, ['object'])) || 'the object'}`;
     case 'if': return `if ${str(get(b, ['test']))}`;
@@ -224,8 +228,12 @@ function StepSettings({ step, entity, entities, languages, names, onChange, onRe
     <TextInput key={`variable:${str(value(['variable']))}`} size="xs" label={label} defaultValue={str(value(['variable']))}
       onBlur={e => { const v = e.currentTarget.value.trim(); if (v !== str(value(['variable']))) put(['variable'], v); }} />
   );
-  const entitySelect = (label: string, viewModels = false) => (
-    <Select size="xs" label={label} searchable data={entities.filter(e => viewModels || !e.viewModel).map(e => e.fullName)} value={str(value(['entity'])) || null} onChange={v => put(['entity'], v ?? undefined)} />
+  // The constructor a create step calls: told apart by the names of its arguments, in any order.
+  const created = kind === 'create' ? entities.find(e => e.fullName === str(value(['entity']))) : undefined;
+  const given = kind === 'create' && isObject(value(['arguments'])) ? Object.keys(value(['arguments']) as YamlObject) : [];
+  const sorted = (parameters: string[]) => [...parameters].sort().join(',');
+  const entitySelect = (label: string) => (
+    <Select size="xs" label={label} searchable data={entities.filter(e => !e.viewModel).map(e => e.fullName)} value={str(value(['entity'])) || null} onChange={v => put(['entity'], v ?? undefined)} />
   );
   const texts = Object.keys((get(entity.below, ['texts']) as YamlObject) ?? {});
   const message = (
@@ -255,7 +263,27 @@ function StepSettings({ step, entity, entities, languages, names, onChange, onRe
           {!value(['variable']) && expr('Of the object (default: the context)', ['object'], 'e.g. chosen')}
           {expr('Value (expression)', ['value'], 'e.g. "text", 5, true, null, station')}
         </>}
-        {kind === 'create' && <>{entitySelect('Entity or view model', true)}{variable('As the variable')}</>}
+        {kind === 'create' && <>
+          <Select size="xs" label="Entity or view model" searchable data={entities.map(e => e.fullName)} value={str(value(['entity'])) || null}
+            onChange={v => { const next = structuredClone(step); const b = next.create as YamlObject; b.entity = v ?? ''; delete b.arguments; onChange(next); }} />
+          {created?.viewModel && (created.constructors.length > 0 || given.length > 0) && (
+            <Select size="xs" label="Constructor" allowDeselect={false} value={sorted(given)} error={given.length > 0 && !created.constructors.some(c => sorted(c.map(p => p.name)) === sorted(given)) ? 'The view model has no such constructor.' : null}
+              data={[[], ...created.constructors].map(c => ({ value: sorted(c.map(p => p.name)), label: `${created.fullName.split('.').pop()}(${c.map(p => `${p.class?.split('.').pop() ?? yamlType(p.type ?? '')} ${p.name}`).join(', ')})` }))}
+              onChange={v => {
+                const next = structuredClone(step), b = next.create as YamlObject;
+                const parameters = created.constructors.find(c => sorted(c.map(p => p.name)) === v) ?? [];
+                delete b.arguments;
+                if (parameters.length) b.arguments = Object.fromEntries(parameters.map(p => [p.name, str(value(['arguments', p.name])) || (p.class && `.${entity.fullName}`.endsWith(`.${p.class}`) ? 'context' : 'null')]));
+                onChange(next);
+              }} />
+          )}
+          {given.map(name => (
+            // Never without a value: the step would name another constructor then.
+            <ExpressionField key={name} label={name} value={str(value(['arguments', name]))} names={names} placeholder="e.g. context"
+              onChange={v => put(['arguments', name], v ?? 'null')} />
+          ))}
+          {variable('As the variable')}
+        </>}
         {kind === 'delete' && expr('Object (default: the context)', ['object'])}
         {kind === 'if' && <>
           {expr('Test', ['test'], 'e.g. sure')}

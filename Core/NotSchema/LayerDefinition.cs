@@ -76,6 +76,28 @@ public class ViewModelDefinition
     public string? Namespace { get; set; }
     public List<ValuePropertyDefinition> Properties { get; set; } = [];
     public List<ViewModelReferenceDefinition> References { get; set; } = [];
+    /// <summary>
+    /// How a workflow can create it, told apart by the names of their parameters; the one without parameters is always
+    /// there. Constructors that need more than values are written in C#.
+    /// </summary>
+    public List<ConstructorDefinition> Constructors { get; set; } = [];
+}
+
+/// <summary>A constructor of a view model: what it takes, and what the view model starts with.</summary>
+public class ConstructorDefinition
+{
+    public List<ParameterDefinition> Parameters { get; set; } = [];
+    /// <summary>By property or reference, the C# expression it starts with, e.g. company.City; the others stay empty.</summary>
+    public Dictionary<string, string> Values { get; set; } = [];
+}
+
+/// <summary>A parameter of a constructor: a value (<see cref="Type"/>) or an entity (<see cref="Class"/>).</summary>
+public class ParameterDefinition
+{
+    public string Name { get; set; } = "";
+    public PropertyType? Type { get; set; }
+    /// <summary>The class of the entity, as the view model's layer sees it.</summary>
+    public string? Class { get; set; }
 }
 
 /// <summary>A reference of a view model to an entity.</summary>
