@@ -292,6 +292,30 @@ public sealed class UiTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Mobile_ShowsTheAlternativeOfAListOrForm_WhereThereIsOne()
+    {
+        var client = await Start();
+
+        var form = await Get(client, $"/ui/form/Contact/{_adaOid}?mobile=true");
+        Assert.Equal("mobile", (string?)form["form"]);
+        Assert.Equal(["Name", "Phone", "HomeStation", "Active"], Names(form["items"]!));
+        Assert.Equal("default", (string?)(await Get(client, $"/ui/form/Contact/{_adaOid}?mobile=false"))["form"]);
+        Assert.Equal("add", (string?)(await Get(client, "/ui/form/Contact/new?form=add&mobile=true"))["form"]);       // has none
+
+        var list = await Get(client, "/ui/list/Contact?mobile=true");
+        Assert.Equal("mobile", (string?)list["list"]);
+        Assert.Equal(["Name", "Phone"], Names(list["columns"]!));
+        Assert.Equal("complete", (string?)(await Get(client, "/ui/list/Contact"))["list"]);
+        var residents = $"/ui/form/Station/{_stationOid}/collection/Residents";
+        Assert.Equal("mobile", (string?)(await Get(client, $"{residents}?list=complete&mobile=true"))["list"]);
+        Assert.Equal("residents", (string?)(await Get(client, $"{residents}?mobile=true"))["list"]);                  // has none
+
+        // Saved with the form that was shown.
+        var (status, saved) = await Save(client, $"/ui/form/Contact/{_adaOid}?form=mobile", new { Phone = "789" });
+        Assert.Equal((HttpStatusCode.OK, "mobile"), (status, (string?)saved!["form"]));
+    }
+
+    [Fact]
     public async Task Save_CreatesWithOneFormAndUpdatesWithAnother()
     {
         var client = await Start();

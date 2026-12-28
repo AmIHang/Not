@@ -467,24 +467,33 @@ public static partial class NotUi
     // ── List ──────────────────────────────────────────────────────────────────
 
     private static async Task<IResult> List(string entity, string? list, string? lookup, int? skip, int? take, string? q, string? orderBy,
-        HttpRequest request, UiRepository ui, ISessionFactory sessions)
+        bool? mobile, HttpRequest request, UiRepository ui, ISessionFactory sessions)
     {
         using var session = sessions.Create();
         var model = new ModelAccess(session);
         if (Find(model, ui, entity) is not var (classInfo, view)
-            || view.Lists.GetValueOrDefault(list ?? UiNames.CompleteList) is not { } definition
+            || Pick(view.Lists, list ?? UiNames.CompleteList, l => l.Style, mobile) is not var (listName, definition)
             || view.Lookups.GetValueOrDefault(lookup ?? UiNames.DefaultLookup) is not { } finder)
             return Results.NotFound();
-        return await ListPage(ui, model, classInfo.Type, view, definition, list ?? UiNames.CompleteList, finder, lookup ?? UiNames.DefaultLookup,
+        return await ListPage(ui, model, classInfo.Type, view, definition, listName, finder, lookup ?? UiNames.DefaultLookup,
             Condition(ui, model, classInfo.Type, finder.FilterExpression), skip, take, q, orderBy, request);
     }
+
+    /// <summary>
+    /// The list or form of that name, or with <paramref name="mobile"/> (a small screen) the one its style
+    /// <c>mobile-alternative</c> names; null if there is none.
+    /// </summary>
+    private static (string Name, T Definition)? Pick<T>(Dictionary<string, T> declared, string name, Func<T, Dictionary<string, object?>> styleOf, bool? mobile)
+        => !declared.TryGetValue(name, out var definition) ? null
+            : mobile == true && styleOf(definition).GetValueOrDefault(UiStyles.MobileAlternative)?.ToString() is { } other ? (other, declared[other])
+            : (name, definition);
 
     /// <summary>
     /// The objects of a collection of an object, as a list of the target entity (style <c>list</c> of the collection,
     /// else <paramref name="list"/>, else "short"): only those whose reference points to the object, paged in the database.
     /// </summary>
     private static async Task<IResult> Collection(string entity, int oid, string feature, string? list, int? skip, int? take, string? orderBy,
-        HttpRequest request, UiRepository ui, ISessionFactory sessions)
+        bool? mobile, HttpRequest request, UiRepository ui, ISessionFactory sessions)
     {
         using var session = sessions.Create();
         var model = new ModelAccess(session);
@@ -492,8 +501,8 @@ public static partial class NotUi
             || model.PropertiesOf(owner.GetType()).FirstOrDefault(p => p.PropertyName == feature) is not NavigationPropertyInfo { InverseNavigation: { } inverse } collection)
             return Results.NotFound();
         var view = ui.GetEntity(collection.TargetType);
-        var listName = list ?? ui.GetStyle(collection, null).GetValueOrDefault(UiStyles.List)?.ToString() ?? UiNames.ShortList;
-        if (view.Lists.GetValueOrDefault(listName) is not { } definition)
+        var wanted = list ?? ui.GetStyle(collection, null).GetValueOrDefault(UiStyles.List)?.ToString() ?? UiNames.ShortList;
+        if (Pick(view.Lists, wanted, l => l.Style, mobile) is not var (listName, definition))
             return Results.NotFound();
         var x = Expression.Parameter(collection.TargetType);
         var ofOwner = Expression.Lambda(Expression.Equal(Expression.Property(Expression.Property(x, inverse), nameof(BusinessObject.OID)),
@@ -597,12 +606,13 @@ public static partial class NotUi
 
     // ── Form ──────────────────────────────────────────────────────────────────
 
+    /// <summary>With <paramref name="mobile"/>, maybe the form's mobile alternative; the answer names the form to save and evaluate with.</summary>
     private static async Task<IResult> GetForm(string entity, string oid, string? form, string? parent, int? parentOid, string? habitat,
-        UiRepository ui, ISessionFactory sessions)
+        bool? mobile, UiRepository ui, ISessionFactory sessions)
     {
         using var session = sessions.Create();
         var model = new ModelAccess(session);
-        var loaded = await Load(ui, model, entity, oid, form, forSave: false, Parent.Of(parent, parentOid, habitat));
+        var loaded = await Load(ui, model, entity, oid, form, forSave: false, Parent.Of(parent, parentOid, habitat), mobile);
         return loaded.Error ?? Results.Ok(Form(ui, model, loaded.Item!, loaded.Name!, loaded.Form!));
     }
 
@@ -816,7 +826,8 @@ public static partial class NotUi
     }
 
     private static async Task<(BusinessObject? Item, string? Name, UiFormDefinition? Form, IResult? Error)> Load(UiRepository ui,
-        ModelAccess model, string entity, string oid, string? formName, bool forSave, Parent? parent = null)
+        ModelAccess model, string entity, string oid, string? formName, bool forSave, Parent? parent = null,
+        bool? mobile = null)
     {
         if (Find(model, ui, entity) is not var (classInfo, view))
             return (null, null, null, Results.NotFound());
@@ -847,8 +858,8 @@ public static partial class NotUi
             view = ui.GetEntity(item.GetType());
         }
 
-        var wanted = formName ?? UiNames.DefaultForm;
-        return view.Forms.TryGetValue(wanted, out var form) ? (item, wanted, form, null) : (null, null, null, Results.NotFound());
+        return Pick(view.Forms, formName ?? UiNames.DefaultForm, f => f.Style, mobile) is var (shown, form)
+            ? (item, shown, form, null) : (null, null, null, Results.NotFound());
     }
 
     private static JsonObject Form(UiRepository ui, ModelAccess model, BusinessObject item, string name, UiFormDefinition form)

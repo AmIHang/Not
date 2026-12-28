@@ -71,7 +71,12 @@ packages:
         lists:
           # Replaces the Base layer's list as a whole.
           complete:
+            style: { mobile-alternative: mobile }
             columns: [Name, { name: Phone, style: { width: 120 } }, HomeStation, Tenant]
+            orderBy: [Name]
+          # What a phone shows instead of the complete list.
+          mobile:
+            columns: [Name, Phone]
             orderBy: [Name]
           short:
             style: { sortable: false, list-page-length: 10 }
@@ -88,6 +93,7 @@ packages:
             orderBy: [Name]
         forms:
           default:
+            style: { mobile-alternative: mobile }
             items:
               - feature: Name
               - section:
@@ -124,6 +130,13 @@ packages:
               - feature: Phone
               # Computed once when the form shows it; changes in the form do not update it (and need no evaluate).
               - { feature: Summary, style: { auto-update: false } }
+          # What a phone shows instead of the default form: the essentials, without tiles and tabs.
+          mobile:
+            items:
+              - feature: Name
+              - feature: Phone
+              - feature: HomeStation
+              - feature: Active
         lookups:
           default:
             overlay: true

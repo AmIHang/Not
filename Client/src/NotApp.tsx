@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Alert, AppShell, Burger, Button, Group, MantineProvider, Menu, SegmentedControl, Select, Title, type MantineColorScheme, type MantineThemeOverride } from '@mantine/core';
+import { Alert, AppShell, Box, Burger, Button, Group, MantineProvider, Menu, ScrollArea, SegmentedControl, Select, Title, type MantineColorScheme, type MantineThemeOverride } from '@mantine/core';
 import { DatesProvider } from '@mantine/dates';
 import { useDisclosure } from '@mantine/hooks';
 import dayjs from 'dayjs';
@@ -37,7 +37,7 @@ export function NotApp({ title = 'NotFramework', menu = 'main', languages: only,
   const [nav, setNav] = useState<MenuView | null>(null);
   const [changingPassword, setChangingPassword] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [opened, { toggle }] = useDisclosure();
+  const [opened, { toggle, close }] = useDisclosure();
   const { route, visit } = useNavigation();
   const workflows = useWorkflows();
   // Who is signed in (with security on the server); the views follow the user and their tenant.
@@ -73,23 +73,26 @@ export function NotApp({ title = 'NotFramework', menu = 'main', languages: only,
     : route.view === 'form' ? <FormView key={`${language}${who}${route.entity}${route.oid}${route.form}`} {...route} />
     : null;
   const user = me.user;
+  // In the header, or on a small screen below the navigation.
+  const tenants = user && (me.tenants?.length ?? 0) > 1 && (
+    <Select size="xs" w={160} allowDeselect={false} value={String(me.tenant?.oid ?? '')}
+      data={me.tenants!.map(t => ({ value: String(t.oid), label: t.name }))}
+      onChange={v => v && api.tenant(Number(v)).then(setMe).catch(e => setError(e.message))} />
+  );
+  const languageChoice = languages.length > 1 && <SegmentedControl size="xs" data={languages} value={language} onChange={setCurrent} />;
 
   return (
     <MantineProvider theme={theme} defaultColorScheme={colorScheme}>
       <DatesProvider settings={{ locale: language }}>
       <AppShell header={{ height: 56 }} navbar={{ width: 260, breakpoint: 'sm', collapsed: { mobile: !opened } }} padding="md">
         <AppShell.Header>
-          <Group h="100%" px="md" justify="space-between">
-            <Group>
+          <Group h="100%" px="md" justify="space-between" wrap="nowrap">
+            <Group wrap="nowrap" miw={0}>
               <Burger opened={opened} onClick={toggle} hiddenFrom="sm" size="sm" />
-              <Title order={4}>{title}</Title>
+              <Title order={4} lineClamp={1}>{title}</Title>
             </Group>
-            <Group gap="sm">
-              {user && (me.tenants?.length ?? 0) > 1 && (
-                <Select size="xs" w={160} allowDeselect={false} value={String(me.tenant?.oid ?? '')}
-                  data={me.tenants!.map(t => ({ value: String(t.oid), label: t.name }))}
-                  onChange={v => v && api.tenant(Number(v)).then(setMe).catch(e => setError(e.message))} />
-              )}
+            <Group gap="sm" wrap="nowrap">
+              <Box visibleFrom="sm">{tenants}</Box>
               {user && (
                 <Menu position="bottom-end">
                   <Menu.Target><Button size="xs" variant="subtle">{user.name}</Button></Menu.Target>
@@ -99,11 +102,16 @@ export function NotApp({ title = 'NotFramework', menu = 'main', languages: only,
                   </Menu.Dropdown>
                 </Menu>
               )}
-              {languages.length > 1 && <SegmentedControl size="xs" data={languages} value={language} onChange={setCurrent} />}
+              <Box visibleFrom="sm">{languageChoice}</Box>
             </Group>
           </Group>
         </AppShell.Header>
-        <AppShell.Navbar p="xs">{nav && <MenuNav items={nav.items} run={workflows.start} />}</AppShell.Navbar>
+        <AppShell.Navbar p="xs">
+          <AppShell.Section grow component={ScrollArea}>{nav && <MenuNav items={nav.items} run={workflows.start} onChosen={close} />}</AppShell.Section>
+          {(tenants || languageChoice) && (
+            <AppShell.Section hiddenFrom="sm" pt="xs"><Group justify="space-between">{tenants}{languageChoice}</Group></AppShell.Section>
+          )}
+        </AppShell.Navbar>
         <AppShell.Main>
           {error && <Alert color="red">{error}</Alert>}
           {workflows.dialog}

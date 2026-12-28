@@ -4,6 +4,7 @@ import { useDebouncedValue } from '@mantine/hooks';
 import { api, isReference, ValidationError, type FormItem, type FormPart, type FormView as Form, type MenuCommand, type Parent, type Value } from '../api';
 import { CollectionView } from './CollectionView';
 import { resolveControl } from '../registry';
+import { useMobile, useOpenedMobile } from '../mobile';
 import { navigate } from '../route';
 import { flatten, runCommand } from './MenuNav';
 import { useWorkflows } from './Workflow';
@@ -22,6 +23,8 @@ export function FormView({ entity, oid, form, parent }: { entity: string; oid: n
   const [version, setVersion] = useState(0);
   const workflows = useWorkflows(done => done.saved && !done.navigate && setVersion(v => v + 1));
   const warnings = useWarnings();
+  const mobile = useMobile();
+  const alternative = useOpenedMobile();
   // Custom features with auto-update false keep the value they were first shown with, until the form is loaded or saved again.
   const fixed = useRef(new Map<string, Value>());
   const show = (f: Form, fresh: boolean) => {
@@ -32,18 +35,18 @@ export function FormView({ entity, oid, form, parent }: { entity: string; oid: n
   useEffect(() => {
     let cancelled = false;
     setChanges({}); setErrors({}); setProblem(null);
-    api.form(entity, oid, form, parent).then(f => !cancelled && show(f, true)).catch(e => !cancelled && setProblem(e.message));
+    api.form(entity, oid, form, parent, alternative).then(f => !cancelled && show(f, true)).catch(e => !cancelled && setProblem(e.message));
     api.menu('toolbar', entity, oid === 'new' ? undefined : oid)
       .then(m => !cancelled && setToolbar(flatten(m.items)))
       .catch(() => !cancelled && setToolbar([]));   // an entity without a toolbar
     return () => { cancelled = true; };
-  }, [entity, oid, form, version]);
+  }, [entity, oid, form, version, alternative]);
 
   // A dynamic form shows what its conditions and custom features make of the unsaved values.
   useEffect(() => {
     if (!data?.dynamic || Object.keys(pending).length === 0) return;
     let cancelled = false;
-    api.evaluate(entity, oid, toServer(pending), form, parent).then(f => !cancelled && show(f, false)).catch(() => {});
+    api.evaluate(entity, oid, toServer(pending), data.form, parent).then(f => !cancelled && show(f, false)).catch(() => {});
     return () => { cancelled = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- only unsaved values trigger it
   }, [pending]);
@@ -53,7 +56,7 @@ export function FormView({ entity, oid, form, parent }: { entity: string; oid: n
   const save = async () => {
     setSaving(true); setProblem(null);
     try {
-      const done = await warnings.run(accept => api.save(entity, oid, toServer(changes), form, parent, accept));
+      const done = await warnings.run(accept => api.save(entity, oid, toServer(changes), data.form, parent, accept));
       if (!done.ok) return;
       const saved = done.value;
       setChanges({}); setErrors({});
@@ -85,6 +88,7 @@ export function FormView({ entity, oid, form, parent }: { entity: string; oid: n
     entity: data.entity,
     oid: data.oid ?? undefined,
     readOnly: false,
+    mobile,
     value: (name, initial) => (name in changes ? changes[name] : initial),
     change: (name, value) => { setChanges(c => ({ ...c, [name]: value })); setErrors(e => ({ ...e, [name]: '' })); },
     errors,
@@ -136,6 +140,8 @@ interface Context {
   entity: string;
   oid?: number;
   readOnly: boolean;
+  /** A small screen: titles are above their controls, there is no room beside them. */
+  mobile: boolean;
   value: (name: string, initial: Value) => Value;
   change: (name: string, value: Value) => void;
   errors: Record<string, string>;
@@ -177,7 +183,8 @@ function renderItem(item: FormItem, context: Context, key: number): ReactNode {
     );
   if (item.kind === 'feature') {
     const Control = resolveControl(item);
-    const placement = item.style['title-placement'];
+    const wanted = item.style['title-placement'];
+    const placement = context.mobile && wanted === 'left' ? undefined : wanted;
     const control = (
       <Control field={item} mode="form" owner={{ entity: context.entity, oid: context.oid }} readOnly={item.readOnly || context.readOnly}
         label={placement === 'left' || placement === 'none' ? undefined : item.title}

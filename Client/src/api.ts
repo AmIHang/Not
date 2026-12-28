@@ -244,13 +244,16 @@ export const api = {
   /** A menu of an entity; with oid, for that object (its Custom commands say whether they are available). */
   menu: (name: string, entity?: string, oid?: number) => call<MenuView>('GET', `/menu/${encodeURIComponent(name)}${query({ entity, oid })}`),
 
-  /** A page of a list; an empty filter ('') turns off one that filters from the start. */
-  list: (entity: string, p: { list?: string; lookup?: string; skip?: number; take?: number; q?: string; orderBy?: string; filters?: Record<string, string> }) =>
-    call<ListView>('GET', `/list/${at(entity)}${query({ list: p.list, lookup: p.lookup, skip: p.skip, take: p.take, q: p.q, orderBy: p.orderBy }, p.filters)}`),
+  /** A page of a list; an empty filter ('') turns off one that filters from the start. mobile: its mobile alternative, if it has one. */
+  list: (entity: string, p: { list?: string; lookup?: string; skip?: number; take?: number; q?: string; orderBy?: string; filters?: Record<string, string>; mobile?: boolean }) =>
+    call<ListView>('GET', `/list/${at(entity)}${query({ list: p.list, lookup: p.lookup, skip: p.skip, take: p.take, q: p.q, orderBy: p.orderBy, ...mobileQuery(p.mobile) }, p.filters)}`),
 
-  /** A form of an object; a new one with parent goes into the parent's collection. */
-  form: (entity: string, oid: number | 'new', form?: string, parent?: Parent) =>
-    call<FormView>('GET', `/form/${at(entity)}/${oid}${query({ form, ...parentQuery(parent) })}`),
+  /**
+   * A form of an object; a new one with parent goes into the parent's collection. mobile: its mobile alternative, if it
+   * has one; save and evaluate then with the form the answer names.
+   */
+  form: (entity: string, oid: number | 'new', form?: string, parent?: Parent, mobile?: boolean) =>
+    call<FormView>('GET', `/form/${at(entity)}/${oid}${query({ form, ...parentQuery(parent), ...mobileQuery(mobile) })}`),
 
   /** acceptWarnings: the user confirmed the warnings of rules (see useWarnings). */
   save: (entity: string, oid: number | 'new', values: Record<string, unknown>, form?: string, parent?: Parent, acceptWarnings?: boolean) =>
@@ -261,8 +264,8 @@ export const api = {
     call<FormView>('POST', `/form/${at(entity)}/${oid}/evaluate${query({ form, ...parentQuery(parent) })}`, values),
 
   /** A page of the objects in a collection of an object, as a list of the target. */
-  collection: (entity: string, oid: number, feature: string, p: { list?: string; skip?: number; take?: number; orderBy?: string }) =>
-    call<ListView>('GET', `/form/${at(entity)}/${oid}/collection/${encodeURIComponent(feature)}${query(p)}`),
+  collection: (entity: string, oid: number, feature: string, { mobile, ...p }: { list?: string; skip?: number; take?: number; orderBy?: string; mobile?: boolean }) =>
+    call<ListView>('GET', `/form/${at(entity)}/${oid}/collection/${encodeURIComponent(feature)}${query({ ...p, ...mobileQuery(mobile) })}`),
 
   /** Deletes an object; from a collection, name its parent (the server checks the collection's delete-command). */
   remove: (entity: string, oid: number, parent?: Parent, acceptWarnings?: boolean) =>
@@ -295,6 +298,8 @@ export const api = {
 
   cancelWorkflow: (run: string) => call<void>('DELETE', `/workflow/run/${run}`),
 };
+
+const mobileQuery = (mobile?: boolean) => ({ mobile: mobile ? 'true' : undefined });
 
 function parentQuery(parent?: Parent) {
   return parent ? { parent: parent.entity, parentOid: parent.oid, habitat: parent.habitat } : {};

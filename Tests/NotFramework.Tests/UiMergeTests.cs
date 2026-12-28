@@ -607,6 +607,8 @@ public class UiMergeTests
     [InlineData("forms: { x: { items: [{ feature: Team, style: { edit-form: nope } }] } }", "feature 'Team': 'Contact' has no form 'nope' (edit-form)")]
     [InlineData("lists: { x: { orderBy: [Boss] } }", "cannot order by 'Boss'")]
     [InlineData("lists: { x: { groupBy: [Title] } }", "cannot order by 'Title'")]
+    [InlineData("lists: { x: { style: { mobile-alternative: nope } } }", "list 'x': 'Contact' has no list 'nope' (mobile-alternative)")]
+    [InlineData("forms: { x: { style: { mobile-alternative: nope } } }", "form 'x': 'Contact' has no form 'nope' (mobile-alternative)")]
     [InlineData("lists: { x: { style: { list-page-length: 0 } } }", "list-page-length must be a number between 1 and 1000")]
     [InlineData("style: { text: Age }", "text 'Age' must be a string property")]
     [InlineData("features: { Nope: { gui: text } }", "feature 'Nope': no such property")]

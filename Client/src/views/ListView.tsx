@@ -3,6 +3,7 @@ import { Alert, Box, Button, Group, Title } from '@mantine/core';
 import { useDebouncedCallback } from '@mantine/hooks';
 import { api, type ListView as List, type Value } from '../api';
 import { filterText } from '../display';
+import { useOpenedMobile } from '../mobile';
 import { ListTable } from './ListTable';
 import { SearchBar } from './SearchBar';
 import { navigate, parseRoute, replaceRoute } from '../route';
@@ -16,6 +17,7 @@ export function ListView({ entity, list, lookup, q, filters }: {
 }) {
   const [data, setData] = useState<List | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const mobile = useOpenedMobile();
   const [page, setPage] = useState(1);
   const [orderBy, setOrderBy] = useState<string | undefined>();
   // What the user typed or chose, at once; the server is asked for it a moment later.
@@ -26,12 +28,12 @@ export function ListView({ entity, list, lookup, q, filters }: {
   useEffect(() => {
     let cancelled = false;
     const pageSize = data?.pageSize ?? 50;
-    api.list(entity, { list, lookup, skip: (page - 1) * pageSize, take: pageSize, q: asked.q || undefined, orderBy, filters: asked.filters })
+    api.list(entity, { list, lookup, skip: (page - 1) * pageSize, take: pageSize, q: asked.q || undefined, orderBy, filters: asked.filters, mobile })
       .then(result => { if (!cancelled) { setData(result); setError(null); } })
       .catch(e => !cancelled && setError(e.message));
     return () => { cancelled = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the page size comes with the result
-  }, [entity, list, lookup, page, asked, orderBy]);
+  }, [entity, list, lookup, page, asked, orderBy, mobile]);
 
   const ask = useDebouncedCallback((text: string, values: Record<string, Value>) => {
     // Left meanwhile: the URL is another view's.
