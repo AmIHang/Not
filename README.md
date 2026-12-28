@@ -130,11 +130,13 @@ Eine Anwendung bringt ihre Datenbank mit SQL-Skripten auf den Stand des Modells:
 sind). Der Build legt sie in die Modell-Assembly, `app.UpdateNotSchema()` führt beim Start die noch offenen in einer
 Transaktion aus.
 
-Die Skripte schreibt der Designer (Overview → Database): Er vergleicht das Modell mit `SchemaUpdates/schema.json`,
-dem Schema, zu dem die Skripte führen. Tabellen und Spalten erkennt er an ihren Ids im Modell (`cid`, Property- und
-Assoziations-`id`), eine Umbenennung behält also ihre Daten. Änderungen, die Daten verlieren können, sind markiert.
-Eigenes SQL (Daten umziehen, Korrekturen) kommt in ein Skript dazu oder in ein eigenes. Im Development warnt die
-Anwendung beim Start, wenn das Modell Änderungen hat, für die es noch kein Skript gibt.
+The designer writes the scripts: when the model is saved in the Model tab, it compares the model with
+`SchemaUpdates/schema.json`, the schema the scripts lead to, and writes the next script if there are changes (it builds
+the application for that). It does the same when the project's modules change while it is open, and when asked with
+"Update schema" in the Model tab, e.g. after changes to the YAML files by hand. Tables and columns are recognised by
+their ids in the model (`cid`, the `id` of properties and associations), so a rename keeps their data. Changes that may
+lose data are marked. SQL of your own (moving data, corrections) goes into such a script or into one of its own. In
+Development the application warns at its start when the model has changes no script covers yet.
 
 ## Das Werkzeug `not` (Designer, Prüfung, KI-Agenten)
 

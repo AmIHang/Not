@@ -25,7 +25,8 @@ public sealed record ProjectSummary(string Name, string Kind, string? Version, s
                 where !layer.Own
                 let used = project.References.First(r => r.Path == layer.Project)
                 select new ModuleSummary(layer.Name, used.Definition.Name, used.Definition.Version, used.Path, used.Source,
-                    used.Source == ReferenceSource.Git ? used.Reference.Branch : null, used.By == project.Definition.Name ? null : used.By)],
+                    used.Source == ReferenceSource.Git ? used.Reference.Branch : null, used.By == project.Definition.Name ? null : used.By,
+                    used.Definition.Identity, ModuleRemoval.IsRemovable(project.Definition, used))],
             [.. project.Layers.Select(l => new LayerSummary(l.Name, l.Definitions.Select(d => d.Namespace).FirstOrDefault(n => n != "") ?? "", l.Own,
                 [.. l.Files.Model.Concat(l.Files.Ui).Concat(l.Files.Workflows).Concat(l.Files.Rules).Concat(l.Files.Events).Concat(l.Files.Settings).Select(Relative)],
                 [.. l.Definitions.SelectMany(d => d.DependsOn).Distinct()],
@@ -40,9 +41,11 @@ public sealed record ReferenceSummary(Guid? Id, string Name, string? Version, st
 /// <summary>
 /// A module as it is used: a layer of the project <see cref="Project"/> (one may hold several, e.g. Not: System and
 /// Security), that project's version, its file, where that was found, and the project whose reference it is
-/// (<see cref="Via"/>; null: the opened one's own).
+/// (<see cref="Via"/>; null: the opened one's own). <see cref="Id"/>: that project's identity (id, else name), to remove
+/// it by, if it is <see cref="Removable"/>.
 /// </summary>
-public sealed record ModuleSummary(string Name, string Project, string? Version, string Path, ReferenceSource Source, string? Branch, string? Via);
+public sealed record ModuleSummary(string Name, string Project, string? Version, string Path, ReferenceSource Source, string? Branch, string? Via,
+    string Id, bool Removable);
 
 /// <summary>A layer; <see cref="Extends"/>: classes of lower layers it adds properties to.</summary>
 public sealed record LayerSummary(string Name, string Namespace, bool Own, IReadOnlyList<string> Files, IReadOnlyList<string> DependsOn,

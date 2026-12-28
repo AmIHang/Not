@@ -184,7 +184,26 @@ public static class ModuleCatalog
             ProjectEdits.AddDependsOn(Path.Combine(root, model), layer);
             log.Add($"{model}: depends on {layer}");
         }
-        PackageReferences.Update(project, Path.ChangeExtension(projectFile, ".packages.props"));
+        await RestoreAsync(projectFile, log, cancel);
+        return log;
+    }
+
+    /// <summary>
+    /// Takes a module out of the project (<see cref="ModuleRemoval"/>), with its package reference, and restores the
+    /// packages. Gives what it did.
+    /// </summary>
+    public static async Task<IReadOnlyList<string>> RemoveAsync(string projectFile, string identity, IProjectStore store, CancellationToken cancel = default)
+    {
+        var log = ModuleRemoval.Remove(projectFile, identity, store).ToList();
+        await RestoreAsync(projectFile, log, cancel);
+        return log;
+    }
+
+    /// <summary>Writes the package references of the project file and restores the packages of its model projects.</summary>
+    private static async Task RestoreAsync(string projectFile, List<string> log, CancellationToken cancel)
+    {
+        var root = Path.GetDirectoryName(projectFile)!;
+        PackageReferences.Update(NotProjectLoader.Parse(File.ReadAllText(projectFile)), Path.ChangeExtension(projectFile, ".packages.props"));
         foreach (var csproj in ModelProjects(projectFile))
         {
             log.Add($"dotnet restore {Path.GetRelativePath(root, csproj)}");
@@ -196,7 +215,6 @@ public static class ModuleCatalog
             if (restore.ExitCode != 0)
                 throw new InvalidOperationException($"dotnet restore failed: {(await error + output).Trim()}");
         }
-        return log;
     }
 
     /// <summary>The model projects that build the project file (NotProject in them names it).</summary>

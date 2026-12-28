@@ -123,4 +123,82 @@ public sealed class ModuleCatalogTests : IDisposable
 
         Assert.Empty(ModuleCatalog.Sources(root));
     }
+
+    /// <summary>Shop on Base (a folder) and Contacts, whose layer depends on Base's; Shop's model file as given. Gives the project file.</summary>
+    private string Shop(string model, string sheets = "")
+    {
+        Write("base/base.notproject", "name: Base\nkind: module\nlayers:\n  - model: [base.yaml]\n");
+        Write("base/base.yaml", "name: Base\nnamespace: Acme.Base\ncidPrefix: 1\nclasses:\n  - { cid: 1, name: Thing }\n");
+        Write("contacts/contacts.notproject", $"id: {Contacts}\nname: Contacts\nkind: module\nreferences:\n  - {{ name: Base, path: ../base }}\nlayers:\n  - model: [contacts.yaml]\n");
+        Write("contacts/contacts.yaml", "name: Contacts\nnamespace: Acme.Contacts\ncidPrefix: 2\ndependsOn: [Base]\nclasses:\n  - { cid: 1, name: Contact }\n");
+        Write("shop/shop.yaml", model);
+        if (sheets != "")
+            Write("shop/shop.sheets.yaml", sheets);
+        return Write("shop/shop.notproject", $$"""
+            name: Shop
+            references:
+              - { name: Base, path: ../base }   # keep me
+              # The contacts.
+              - { id: {{Contacts}}, name: Contacts, path: ../contacts }
+            layers:
+              - model: [shop.yaml]{{(sheets == "" ? "" : "\n    sheets: [shop.sheets.yaml]")}}
+            """);
+    }
+
+    [Fact]
+    public void AModule_IsRemoved_WithItsDependencyAndPlaces_AndWhatItBroughtStaysReachable()
+    {
+        var file = Shop("# The shop.\nname: Shop\nnamespace: Acme.Shop\ncidPrefix: 3\ndependsOn: [Contacts]\nclasses:\n  - { cid: 1, name: Order, base: Acme.Base.Thing }\n",
+            "packages:\n  Acme.Shop:\n    sheets:\n    - name: Classes\n      classes:\n        Order: { x: 1, y: 2 }\n        Acme.Contacts.Contact: { x: 3, y: 4 }\n");
+        Assert.Equal([("Base", true), ("Contacts", true)], ProjectSummary.Open(file).Modules.Select(m => (m.Name, m.Removable)));
+
+        ModuleRemoval.Remove(file, Contacts.ToString(), new DiskStore());
+
+        var text = File.ReadAllText(file);
+        Assert.Contains("# keep me", text);
+        Assert.DoesNotContain("ontacts", text);
+        var model = File.ReadAllText(Path.Combine(_dir.FullName, "shop", "shop.yaml"));
+        Assert.StartsWith("# The shop.", model);
+        Assert.Contains("dependsOn: [Base]", model);   // reached through Contacts before
+        Assert.Equal("Base", Assert.Single(ProjectSummary.Open(file).Modules).Name);
+        Assert.Equal(["Order"], ModelDesign.Load(file).Sheets["Shop"].Packages["Acme.Shop"].Sheets.Single().Classes.Keys);
+    }
+
+    [Fact]
+    public void AModule_TheModelStillNeeds_IsNotRemoved_AndTheFilesStay()
+    {
+        var file = Shop("name: Shop\nnamespace: Acme.Shop\ncidPrefix: 3\ndependsOn: [Base, Contacts]\nclasses:\n  - { cid: 1, name: Customer, base: Acme.Contacts.Contact }\n");
+        var model = Path.Combine(_dir.FullName, "shop", "shop.yaml");
+        var before = (File.ReadAllText(file), File.ReadAllText(model));
+
+        // Nothing is written, not even for a moment: a store would be asked.
+        var e = Assert.Throws<InvalidOperationException>(() => ModuleRemoval.Remove(file, Contacts.ToString(), new NoStore()));
+
+        Assert.Contains("Contacts is still in use", e.Message);
+        Assert.Equal(before, (File.ReadAllText(file), File.ReadAllText(model)));
+    }
+
+    [Fact]
+    public void TheFramework_AndModulesOthersBring_AreNotRemovable()
+    {
+        Assert.Equal(NotProjectLoader.Parse(File.ReadAllText(Path.Combine(Repository(), "not.notproject"))).Id, ModuleRemoval.Framework);
+        var file = Shop("name: Shop\nnamespace: Acme.Shop\ncidPrefix: 3\ndependsOn: [Contacts]\nclasses: []\n");
+        File.WriteAllText(file, File.ReadAllText(file).Replace("  - { name: Base, path: ../base }   # keep me", "  # no Base here"));
+
+        Assert.Equal([("Base", false), ("Contacts", true)], ProjectSummary.Open(file).Modules.Select(m => (m.Name, m.Removable)));
+        Assert.Contains("remove that instead", Assert.Throws<ArgumentException>(() => ModuleRemoval.Remove(file, "Base", new DiskStore())).Message);
+    }
+
+    private sealed class NoStore : IProjectStore
+    {
+        public void Write(IReadOnlyDictionary<string, string> files) => Assert.Fail($"Written: {string.Join(", ", files.Keys)}");
+    }
+
+    private static string Repository()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (!File.Exists(Path.Combine(dir.FullName, "NotFramework.slnx")))
+            dir = dir.Parent!;
+        return dir.FullName;
+    }
 }
