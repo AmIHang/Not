@@ -34,7 +34,7 @@ if (app.RunNotSchemaCommand(args, __Name__Ui.ProjectFile))
 // app also warns about changes of the model no script covers yet.
 app.UpdateNotSchema(app.Environment.IsDevelopment() ? __Name__Ui.ProjectFile : null);
 
-app.UseRequestLocalization(o => o.AddSupportedUICultures("en", "de").SetDefaultCulture("en"));
+app.UseNotLanguages();   // those of the project file
 app.UseNotSecurity();
 app.UseDefaultFiles();
 app.UseStaticFiles();

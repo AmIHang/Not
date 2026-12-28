@@ -47,7 +47,7 @@ public sealed class SecurityTests : IAsyncLifetime
         _app = builder.Build();
         using (var scope = _app.Services.CreateScope())
             scope.ServiceProvider.GetRequiredService<DatabaseContext>().Database.EnsureCreated();
-        _app.UseRequestLocalization(o => o.AddSupportedUICultures("en", "de").SetDefaultCulture("en"));
+        _app.UseNotLanguages();
         _app.UseNotSecurity();
         _app.MapNotUi();
         await _app.StartAsync();     // creates the known objects
@@ -126,6 +126,7 @@ public sealed class SecurityTests : IAsyncLifetime
 
         Assert.Equal((true, true), ((bool)me["security"]!, (bool)me["passwordLogin"]!));
         Assert.Null(me["user"]);
+        Assert.Equal(["en", "de"], me["languages"]!.AsArray().Select(l => (string?)l));   // those of the project file
         Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync("/ui/menu/main")).StatusCode);
         Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync("/ui/list/Contact")).StatusCode);
     }

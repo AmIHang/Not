@@ -44,7 +44,7 @@ if (app.RunNotSchemaCommand(args, ProductUi.ProjectFile))
 app.UpdateNotSchema(ProductUi.ProjectFile);
 app.Lifetime.ApplicationStarted.Register(() => Seed(app.Services));   // after the known objects (the tenants) exist
 
-app.UseRequestLocalization(o => o.AddSupportedUICultures("en", "de").SetDefaultCulture("en"));
+app.UseNotLanguages();   // those of the project file
 app.UseNotSecurity();
 app.UseDefaultFiles();
 app.UseStaticFiles();

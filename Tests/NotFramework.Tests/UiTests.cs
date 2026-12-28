@@ -44,7 +44,7 @@ public sealed class UiTests : IAsyncLifetime
         builder.Services.AddNotLayers<ProductLayers>();
         builder.Services.AddNotUi(source ?? UiSource.FromJson(ProductUi.Json));
         var app = builder.Build();
-        app.UseRequestLocalization(o => o.AddSupportedUICultures("en", "de").SetDefaultCulture("en"));
+        app.UseNotLanguages();
         app.MapNotUi();
         if (_apps.Count == 0)
             using (var scope = app.Services.CreateScope())

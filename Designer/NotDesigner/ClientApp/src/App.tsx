@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type DragEvent, type KeyboardEvent } from 'react';
 import {
-  ActionIcon, Alert, AppShell, Badge, Button, Card, Checkbox, Code, DEFAULT_THEME, Group, Modal, SegmentedControl, Select, Stack, Table, Tabs, Text, Textarea,
+  ActionIcon, Alert, AppShell, Badge, Button, Card, Checkbox, Code, DEFAULT_THEME, Group, Modal, Radio, SegmentedControl, Select, Stack, Table, Tabs, Text, Textarea,
   TextInput, Title, Tooltip, UnstyledButton,
 } from '@mantine/core';
 import { useDebouncedValue } from '@mantine/hooks';
@@ -11,7 +11,7 @@ import { UpdateScriptsDialog, UpdateScriptsRunning, useUpdateScripts } from './U
 import { FilesRevision, useLeave, useUnsaved } from './files';
 import { cssColor, DEFAULT_ACCENT, textOf } from './uiState';
 import { ColorField } from '../../../../Client/src/controls/ColorField';
-import { api, modules, type Defaults, type FrameworkVersion, type ModuleFound, type ModuleSource, type ModuleSummary, type ProjectChange, type ProjectSummary, type Recent } from './api';
+import { api, modules, type Defaults, type FrameworkVersion, type Language, type ModuleFound, type ModuleSource, type ModuleSummary, type ProjectData, type ProjectSummary, type Recent } from './api';
 
 // ── Recent projects ───────────────────────────────────────────────────────────
 
@@ -364,6 +364,7 @@ function ProjectView({ project, log, created, onChanged }: {
             )}
             <UpdateScriptsRunning scripts={scripts} />
             <DetailsCard key={project.path} project={project} onChanged={onChanged} />
+            <LanguagesCard key={`${project.path} languages`} project={project} onChanged={onChanged} />
             <Card withBorder>
                 <Group justify="space-between" mb="xs">
                   <Title order={5}>Modules</Title>
@@ -392,17 +393,17 @@ function ProjectView({ project, log, created, onChanged }: {
 
 /** Name, version, description and accent colour. Only what is changed here is saved, so changes of the files meanwhile stay. */
 function DetailsCard({ project, onChanged }: { project: ProjectSummary; onChanged: (p: ProjectSummary, log: string[]) => void }) {
-  const [draft, setDraft] = useState<ProjectChange>({});
+  const [draft, setDraft] = useState<ProjectData>({});
   const [saving, setSaving] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
-  const saved: Required<ProjectChange> = {
+  const saved: Required<ProjectData> = {
     name: project.name, version: project.version ?? '', description: project.description ?? '', accent: textOf(project.accent.own, '') ?? '',
   };
   const now = { ...saved, ...draft };
-  const keys = (Object.keys(draft) as (keyof ProjectChange)[]).filter(k => draft[k] !== saved[k]);
+  const keys = (Object.keys(draft) as (keyof ProjectData)[]).filter(k => draft[k] !== saved[k]);
   const dirty = keys.length > 0;
   useUnsaved(dirty);
-  const put = (key: keyof ProjectChange) => (value: string) => setDraft(d => ({ ...d, [key]: value }));
+  const put = (key: keyof ProjectData) => (value: string) => setDraft(d => ({ ...d, [key]: value }));
   const save = async () => {
     setSaving(true); setProblem(null);
     try {
@@ -437,6 +438,128 @@ function DetailsCard({ project, onChanged }: { project: ProjectSummary; onChange
         </Group>
         <Textarea label="Description" autosize minRows={3} maxRows={12} value={now.description} onChange={e => put('description')(e.currentTarget.value)} />
       </Stack>
+    </Card>
+  );
+}
+
+// ── Languages ─────────────────────────────────────────────────────────────────
+
+const LANGUAGE_DRAG = 'application/x-not-language';
+
+/** Shows only the text under the mouse while dragging: the browser's own picture of a table row may have the rows around it, too. */
+function dragImage(data: DataTransfer, text: string) {
+  const image = document.createElement('div');
+  image.className = 'designer-drag-image';
+  image.textContent = text;
+  document.body.append(image);
+  data.setDragImage(image, 12, 16);
+  setTimeout(() => image.remove());   // the browser has taken its picture by then
+}
+
+/**
+ * The languages of the application. There is always exactly one invariant language: it is the first of the list, choosing
+ * another puts that one first, and it cannot be removed. The others are in the order the application shows them in: their
+ * rows are dragged, or moved with the arrow keys on their handle (no button: Firefox starts no drag on one).
+ */
+function LanguagesCard({ project, onChanged }: { project: ProjectSummary; onChanged: (p: ProjectSummary, log: string[]) => void }) {
+  const [draft, setDraft] = useState<string[] | null>(null);
+  const [known, setKnown] = useState<Language[]>([]);
+  const [search, setSearch] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  useEffect(() => { api.languages().then(setKnown).catch(e => setProblem((e as Error).message)); }, []);
+  const saved = project.languages;
+  const now = draft ?? saved;
+  const dirty = now.join() !== saved.join();
+  useUnsaved(dirty);
+  // Languages that lose their columns of localized properties: those removed, and a new invariant one (its texts are the main column's).
+  const dropped = project.kind === 'application' ? saved.slice(1).filter(l => l === now[0] || !now.includes(l)) : [];
+  const nameOf = (code: string) => known.find(l => l.code === code)?.name ?? code;
+  const move = (from: number, to: number) => {
+    const next = [...now];
+    next.splice(to, 0, ...next.splice(from, 1));
+    setDraft(next);
+  };
+  // The row being dragged, and where it would go: before the row at gap (never above the invariant one).
+  const [dragged, setDragged] = useState<string | null>(null);
+  const [gap, setGap] = useState<number | null>(null);
+  const from = dragged === null ? -1 : now.indexOf(dragged);
+  const target = from > 0 && gap !== null && gap !== from && gap !== from + 1 ? gap : null;   // null: it stays where it is
+  const dragEnd = () => { setDragged(null); setGap(null); };
+  const dragOver = (i: number) => (e: DragEvent<HTMLTableRowElement>) => {
+    if (from < 0) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'move';
+    const row = e.currentTarget.getBoundingClientRect();
+    setGap(Math.max(1, e.clientY > row.top + row.height / 2 ? i + 1 : i));
+  };
+  const drop = (e: DragEvent) => {
+    if (from < 0) return;
+    e.preventDefault();
+    if (target !== null) move(from, target > from ? target - 1 : target);
+    dragEnd();
+  };
+  const moveByKey = (i: number) => (e: KeyboardEvent<HTMLElement>) => {
+    const to = e.key === 'ArrowUp' ? i - 1 : e.key === 'ArrowDown' ? i + 1 : i;
+    if (to === i) return;
+    e.preventDefault();
+    if (to < 1 || to >= now.length) return;
+    const handle = e.currentTarget;
+    move(i, to);
+    requestAnimationFrame(() => handle.focus());   // its row may have been moved in the page, which takes the focus away
+  };
+  const save = async () => {
+    setSaving(true); setProblem(null);
+    try {
+      const changed = await api.change(project.path, { languages: now });
+      setDraft(null);
+      onChanged(changed, []);
+    } catch (e) {
+      setProblem((e as Error).message);
+    } finally {
+      setSaving(false);
+    }
+  };
+  return (
+    <Card withBorder>
+      <Group justify="space-between" mb="xs">
+        <Title order={5}>Languages</Title>
+        <Group gap="xs">
+          <Button size="xs" variant="subtle" disabled={!dirty || saving} onClick={() => { setDraft(null); setProblem(null); }}>Discard</Button>
+          <Button size="xs" disabled={!dirty} loading={saving} onClick={() => void save()}>Save</Button>
+        </Group>
+      </Group>
+      {problem && <Alert color="red" mb="xs">{problem}</Alert>}
+      {(now[0] !== saved[0] || dropped.length > 0) && (
+        <Alert color="yellow" mb="xs">
+          {now[0] !== saved[0] && <div>Texts without a language, also the stored ones, will count as {nameOf(now[0])} instead of {nameOf(saved[0])}: they are not translated or moved.</div>}
+          {dropped.length > 0 && <div>The next update script drops the stored texts in {dropped.map(nameOf).join(', ')}. To keep them, move them in the script.</div>}
+        </Alert>
+      )}
+      <Table>
+        <Table.Thead><Table.Tr><Table.Th w={40} /><Table.Th>Language</Table.Th><Table.Th w={100}>Code</Table.Th><Table.Th w={120}>Invariant</Table.Th><Table.Th w={50} /></Table.Tr></Table.Thead>
+        <Table.Tbody onDrop={drop} onDragLeave={e => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setGap(null); }}>
+          {now.map((code, i) => (
+            <Table.Tr key={code} draggable={i > 0} onDragEnter={dragOver(i)} onDragOver={dragOver(i)} onDragEnd={dragEnd}
+              onDragStart={e => { setDragged(code); e.dataTransfer.setData(LANGUAGE_DRAG, code); e.dataTransfer.effectAllowed = 'move'; dragImage(e.dataTransfer, nameOf(code)); }}
+              className={`designer-language${dragged === code ? ' designer-dragged' : ''}${target === i ? ' designer-drop-above' : target === now.length && i === now.length - 1 ? ' designer-drop-below' : ''}`}>
+              <Table.Td>
+                {i > 0 && <span role="button" tabIndex={0} className="designer-handle" title="Drag to change the order (or press the up and down keys)" aria-label={`Move ${nameOf(code)}`} onKeyDown={moveByKey(i)}>⠿</span>}
+              </Table.Td>
+              <Table.Td>{nameOf(code)}</Table.Td>
+              <Table.Td><Badge variant="light" tt="none">{code}</Badge></Table.Td>
+              <Table.Td><Radio size="xs" name="invariant" checked={i === 0} onChange={() => move(i, 0)} aria-label={`${nameOf(code)} is the invariant language`} /></Table.Td>
+              <Table.Td>
+                <ActionIcon size="sm" variant="subtle" color="red" disabled={i === 0} title={i === 0 ? 'The invariant language stays: choose another one first' : 'Remove'}
+                  onClick={() => setDraft(now.filter(l => l !== code))}>✕</ActionIcon>
+              </Table.Td>
+            </Table.Tr>
+          ))}
+        </Table.Tbody>
+      </Table>
+      <Select mt="xs" size="xs" maw={280} searchable placeholder="Add a language" aria-label="Add a language" value={null} limit={100} nothingFoundMessage="No such language"
+        data={known.filter(l => !now.includes(l.code)).map(l => ({ value: l.code, label: `${l.name} (${l.code})` }))}
+        searchValue={search} onSearchChange={setSearch} onChange={v => { if (v) { setDraft([...now, v]); setSearch(''); } }} />
     </Card>
   );
 }

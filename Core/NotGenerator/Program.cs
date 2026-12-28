@@ -36,6 +36,7 @@ try
 
     MergedModel model;
     IReadOnlyDictionary<string, string?> settings;
+    IReadOnlyList<string> languages = [];
     string target;
     string? projectFile = null;
     if (args[0] == "--project")
@@ -52,6 +53,7 @@ try
             Write(code, string.Join('\n', project.ReferencedCodeFiles));
         model = project.Merge();
         settings = LayerSettings.Merge(project.SettingsFiles);
+        languages = definition.Languages;
         target = args[2];
         projectFile = Path.GetFullPath(args[1]);
     }
@@ -66,7 +68,7 @@ try
         settings = LayerSettings.Merge(After("--settings"));
         target = args[1];
     }
-    Write(target, CSharpGenerator.Generate(model, projectFile, modules, settings));
+    Write(target, CSharpGenerator.Generate(model, projectFile, modules, settings, languages));
     return 0;
 }
 catch (Exception e) when (e is ModelDefinitionException or YamlDotNet.Core.YamlException or IOException)

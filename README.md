@@ -181,6 +181,26 @@ Ein höherer Layer überschreibt: Setzt er die Farbe für alle Themes, gelten au
 Layern darunter nicht mehr; nennt er nur einzelne Themes, kommen sie dazu. Ob die Anwendung hell oder dunkel erscheint,
 sagt ihr Client (`<NotApp colorScheme="dark" />` oder `"auto"`, siehe `Client/README.md`).
 
+## Languages
+
+The project file names the languages of the application, by code; the designer edits them under Overview:
+
+```yaml
+languages: [en, de, fr]
+```
+
+The first one is the invariant language, so there is always exactly one: texts without a language (`""` in the YAML
+files, the main column of a localized property) are in it, and every other language falls back to it. The others follow
+in the order the application shows them in: in the language switch of the client, in the tabs of a localized text and in
+the designer. The project that is hosted decides; the languages of its modules do not count. Without `languages` it is
+`[en, de]`.
+
+`AddNotLayers` sets them (`LocalizationConfig`), and `app.UseNotLanguages()` answers requests in them; an older host has
+`app.UseRequestLocalization(...)` with languages of its own there, to be replaced. A change needs a build and, for the
+columns of localized properties, an update script (a removed language's column goes, with its texts). Another invariant
+language does not translate or move any texts: those in the main column count as the new language, and the script drops
+the column that language had until then. To keep its texts, move them in the script.
+
 ## Was ein Layer mitbringt: Module Services
 
 Jeder Layer registriert in seinem Code, was er mitbringt: Module Services, Known Objects und Lookup-Filter. Der

@@ -42,6 +42,12 @@ colour (`accent: "#12b886"`, in quotes; its shades are made from it), one of Man
 Without one, the app's `primaryColor` counts (Mantine's default: blue). `<NotApp colorScheme="dark" />` shows the dark
 theme, `"auto"` the one of the user's system; the default is `"light"`.
 
+## Languages
+
+The languages to switch between are the project's (`languages` in the project file, from `GET /ui/auth/me`), the
+invariant one first; `<NotApp languages={['en']} />` offers others. Dates are formatted in English and German; for another
+language the app imports its locale: `import 'dayjs/locale/fr';`.
+
 ## Search bar
 
 A list whose lookup has a `textFilter` or `filterFeatures` shows them in one bar: the quick search, a chip for every

@@ -18,10 +18,11 @@ public static class CSharpGenerator
     /// <summary>
     /// The model's code. With <paramref name="projectFile"/> its UI class also names the project file and the module
     /// packages' project files it came from, so a host can read the UI from them again while developing.
-    /// <paramref name="settings"/>: the layers' merged settings (LayerSettings), for the class of the layers.
+    /// <paramref name="settings"/>: the layers' merged settings (LayerSettings), and <paramref name="languages"/>: the project's
+    /// languages, the invariant one first, both for the class of the layers.
     /// </summary>
     public static string Generate(MergedModel model, string? projectFile = null, IReadOnlyList<string>? modules = null,
-        IReadOnlyDictionary<string, string?>? settings = null)
+        IReadOnlyDictionary<string, string?>? settings = null, IReadOnlyList<string>? languages = null)
     {
         var classes = model.Classes.ToDictionary(c => c.FullName);
         var members = classes.Keys.ToDictionary(k => k, _ => new ClassMembers());
@@ -90,7 +91,7 @@ public static class CSharpGenerator
             sb.Append($"        public static readonly string[] Modules = [{string.Join(", ", (modules ?? []).Select(Verbatim))}];\n");
         }
         sb.Append("    }\n");
-        AppendLayers(sb, model, settings ?? new Dictionary<string, string?>());
+        AppendLayers(sb, model, settings ?? new Dictionary<string, string?>(), languages ?? []);
         sb.Append("}\n");
 
         foreach (var layer in model.Layers)
@@ -109,7 +110,7 @@ public static class CSharpGenerator
 
     private const string Builder = "global::Not.Core.Service.NotLayerBuilder";
 
-    private static void AppendLayers(StringBuilder sb, MergedModel model, IReadOnlyDictionary<string, string?> settings)
+    private static void AppendLayers(StringBuilder sb, MergedModel model, IReadOnlyDictionary<string, string?> settings, IReadOnlyList<string> languages)
     {
         static string Literal(string? s) => s == null ? "null" : $"@\"{s.Replace("\"", "\"\"")}\"";
         string Layer(string name) => model.LayerNamespaces[name] is "" ? LayerName(name) : $"global::{model.LayerNamespaces[name]}.{LayerName(name)}";
@@ -124,7 +125,10 @@ public static class CSharpGenerator
         sb.Append("            new global::System.Collections.Generic.Dictionary<string, string?>(global::System.StringComparer.OrdinalIgnoreCase)\n            {\n");
         foreach (var (key, value) in settings)
             sb.Append($"                [{Literal(key)}] = {Literal(value)},\n");
-        sb.Append("            };\n    }\n");
+        sb.Append("            };\n");
+        if (languages.Count > 0)
+            sb.Append($"\n        public static global::System.Collections.Generic.IReadOnlyList<string> Languages {{ get; }} = [{string.Join(", ", languages.Select(Literal))}];\n");
+        sb.Append("    }\n");
     }
 
     private static void AppendLayer(StringBuilder sb, string layer, string ns)

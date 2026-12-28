@@ -4,6 +4,7 @@ id: __Id__
 name: __Name__
 kind: application
 version: 0.1.0
+languages: [en, de]
 references:
   - __Reference__
 layers:

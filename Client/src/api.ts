@@ -168,6 +168,8 @@ export interface Me {
   providers?: { name: string; title: string }[];
   /** The accent colour the layers set, by theme ("": every theme not named); null: none does. */
   accent?: Record<string, string> | null;
+  /** The languages of the project, by code: the invariant one (the default) first, then the others in its order. */
+  languages?: string[];
   /** canChangePassword: the user signs in with a password and may set a new one (POST /ui/auth/password). */
   user?: { oid: number; username: string; name: string; canChangePassword?: boolean } | null;
   tenants?: { oid: number; name: string }[];

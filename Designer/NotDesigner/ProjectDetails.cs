@@ -5,11 +5,16 @@ namespace Not.Designer;
 
 /// <summary>
 /// What the overview changes of the project <see cref="Path"/> (its file or folder): null leaves a value as it is, ""
-/// removes it. <see cref="Accent"/>: the colour of its top layer for every theme (see <see cref="UiDefinition.Accent"/>).
+/// removes it. <see cref="Accent"/>: the colour of its top layer for every theme (see <see cref="UiDefinition.Accent"/>);
+/// <see cref="Languages"/>: all of them, the invariant one first (see <see cref="NotProjectDefinition.Languages"/>).
 /// </summary>
-public sealed record ProjectChange(string Path, string? Name = null, string? Version = null, string? Description = null, string? Accent = null);
+public sealed record ProjectChange(string Path, string? Name = null, string? Version = null, string? Description = null, string? Accent = null,
+    IReadOnlyList<string>? Languages = null);
 
-/// <summary>The project's own data (name, version, description, accent colour), changed in place in its files.</summary>
+/// <summary>A language a project may name: its code (e.g. de) and its English name.</summary>
+public sealed record LanguageName(string Code, string Name);
+
+/// <summary>The project's own data (name, version, description, accent colour, languages), changed in place in its files.</summary>
 public static partial class ProjectDetails
 {
     // A package's files are called after it, and its build file has it in a comment: no signs that break those.
@@ -37,12 +42,18 @@ public static partial class ProjectDetails
         {
             if (!ProjectName().IsMatch(name))
                 throw new ArgumentException("The name starts with a letter and has letters and digits, with single spaces, dots, - or _ between them, e.g. Web Shop.");
-            yaml.Set(r => r, "name", YamlText.Scalar(name), "kind", "version", "description", "references", "layers");
+            yaml.Set(r => r, "name", YamlText.Scalar(name), "kind", "version", "description", "languages", "references", "layers");
         }
         if (change.Version?.Trim() is { } version)
-            yaml.Set(r => r, "version", version == "" ? null : NotVersion.Parse(version, "The project").ToString(), "description", "references", "layers");
+            yaml.Set(r => r, "version", version == "" ? null : NotVersion.Parse(version, "The project").ToString(), "description", "languages", "references", "layers");
         if (change.Description?.Trim() is { } description)
-            yaml.Set(r => r, "description", description == "" ? null : YamlText.Prose(description), "references", "layers");
+            yaml.Set(r => r, "description", description == "" ? null : YamlText.Prose(description), "languages", "references", "layers");
+        if (change.Languages is { } languages)
+        {
+            if (languages.Count == 0)
+                throw new ArgumentException("A project has at least one language: the invariant one.");
+            yaml.Set(r => r, "languages", YamlText.Flow(languages), "references", "layers");
+        }
         NotProjectLoader.Parse(yaml.Result);
         return yaml.Result;
     }

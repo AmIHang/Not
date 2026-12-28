@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Not.Core.Localization;
 using Not.Core.EF;
 using Not.Core.Persistence;
 using Not.Core.Service;
@@ -362,6 +363,19 @@ public sealed class ModuleServiceTests : IAsyncLifetime
     }
 
     // ── Generated code ────────────────────────────────────────────────────────
+
+    [Fact]
+    public void TheGeneratedLayers_HaveTheProjectsLanguages_TheInvariantOneFirst()
+    {
+        var model = ModelMerger.Merge([LayerLoader.Parse("name: Low\nnamespace: Demo.Low\n")], "Low");
+        var layers = GeneratorTests.Compile(CSharpGenerator.Generate(model, languages: ["de", "fr", "en"])).GetType("Demo.Low.LowLayers", throwOnError: true)!;
+
+        var languages = (IReadOnlyList<string>)layers.GetProperty("Languages")!.GetValue(null)!;
+        var config = LocalizationConfig.Of(languages);
+
+        Assert.Equal(["de", "fr", "en"], languages);
+        Assert.Equal(("de", "de,fr,en", ",fr,en"), (config.InvariantLanguage, string.Join(',', config.Languages), string.Join(',', config.SupportedCultures.Select(c => c.Code))));
+    }
 
     [Fact]
     public void TheGeneratedLayers_CallEachLayersRegister_InLayerOrder_WithTheMergedSettings()
