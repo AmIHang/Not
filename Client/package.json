@@ -1,7 +1,7 @@
 {
   "name": "@not/ui",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.2.0",
   "type": "module",
   "description": "Renders the UI a NotFramework server declares: menus, lists, forms and lookups, with a registry for custom controls.",
   "scripts": {
