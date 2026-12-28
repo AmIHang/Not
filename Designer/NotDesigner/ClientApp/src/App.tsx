@@ -4,6 +4,7 @@ import {
   TextInput, Title, Tooltip, UnstyledButton,
 } from '@mantine/core';
 import { useDebouncedValue } from '@mantine/hooks';
+import { AddChoice, AddForm } from './AddButton';
 import { ModelDesigner } from './Model';
 import { UiDesigner } from './Ui';
 import { LogicDesigner } from './Logic';
@@ -370,7 +371,7 @@ function ProjectView({ project, log, created, onChanged }: {
             <Card withBorder>
                 <Group justify="space-between" mb="xs">
                   <Title order={5}>Modules</Title>
-                  <Button size="xs" variant="light" onClick={() => setAdding(true)}>Add module</Button>
+                  <Button size="xs" variant="light" aria-label="Add module" onClick={() => setAdding(true)}>Add</Button>
                 </Group>
                 <ModuleList modules={project.modules} onRemove={setRemoving} />
               </Card>
@@ -466,7 +467,6 @@ function dragImage(data: DataTransfer, text: string) {
 function LanguagesCard({ project, onChanged }: { project: ProjectSummary; onChanged: (p: ProjectSummary, log: string[]) => void }) {
   const [draft, setDraft] = useState<string[] | null>(null);
   const [known, setKnown] = useState<Language[]>([]);
-  const [search, setSearch] = useState('');
   const [saving, setSaving] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   useEffect(() => { api.languages().then(setKnown).catch(e => setProblem((e as Error).message)); }, []);
@@ -527,6 +527,8 @@ function LanguagesCard({ project, onChanged }: { project: ProjectSummary; onChan
       <Group justify="space-between" mb="xs">
         <Title order={5}>Languages</Title>
         <Group gap="xs">
+          <AddChoice label="Add language" size="xs" data={known.filter(l => !now.includes(l.code)).map(l => ({ value: l.code, label: `${l.name} (${l.code})` }))}
+            onAdd={code => setDraft([...now, code])} />
           <Button size="xs" variant="subtle" disabled={!dirty || saving} onClick={() => { setDraft(null); setProblem(null); }}>Discard</Button>
           <Button size="xs" disabled={!dirty} loading={saving} onClick={() => void save()}>Save</Button>
         </Group>
@@ -559,9 +561,6 @@ function LanguagesCard({ project, onChanged }: { project: ProjectSummary; onChan
           ))}
         </Table.Tbody>
       </Table>
-      <Select mt="xs" size="xs" maw={280} searchable placeholder="Add a language" aria-label="Add a language" value={null} limit={100} nothingFoundMessage="No such language"
-        data={known.filter(l => !now.includes(l.code)).map(l => ({ value: l.code, label: `${l.name} (${l.code})` }))}
-        searchValue={search} onSearchChange={setSearch} onChange={v => { if (v) { setDraft([...now, v]); setSearch(''); } }} />
     </Card>
   );
 }
@@ -706,7 +705,21 @@ function Sources({ path, onChanged }: { path: string; onChanged: () => void }) {
 
   return (
     <Card withBorder>
-      <Title order={6} mb="xs">Sources</Title>
+      <Group justify="space-between" mb="xs">
+        <Title order={6}>Sources</Title>
+        <AddForm label="Add source" width={360}>
+          {close => (
+            <form onSubmit={e => { e.preventDefault(); void change(modules.addSource(path, name, url)).then(ok => { if (ok) { setName(''); setUrl(''); close(); } }); }}>
+              <Stack gap="xs">
+                <TextInput size="xs" label="Name" value={name} onChange={e => setName(e.currentTarget.value)} required data-autofocus />
+                <TextInput size="xs" label="URL or folder" value={url} onChange={e => setUrl(e.currentTarget.value)} required />
+                {problem && <Text size="xs" c="red">{problem}</Text>}
+                <Group justify="flex-end"><Button size="xs" type="submit">Add</Button></Group>
+              </Stack>
+            </form>
+          )}
+        </AddForm>
+      </Group>
       {problem && <Alert color="red" mb="xs">{problem}</Alert>}
       <Table>
         <Table.Tbody>
@@ -722,13 +735,6 @@ function Sources({ path, onChanged }: { path: string; onChanged: () => void }) {
           ))}
         </Table.Tbody>
       </Table>
-      <form onSubmit={e => { e.preventDefault(); void change(modules.addSource(path, name, url)).then(ok => { if (ok) { setName(''); setUrl(''); } }); }}>
-        <Group mt="xs" align="flex-end" wrap="nowrap">
-          <TextInput size="xs" label="Name" value={name} onChange={e => setName(e.currentTarget.value)} required />
-          <TextInput size="xs" label="URL or folder" style={{ flex: 1 }} value={url} onChange={e => setUrl(e.currentTarget.value)} required />
-          <Button size="xs" type="submit" variant="light">Add source</Button>
-        </Group>
-      </form>
     </Card>
   );
 }

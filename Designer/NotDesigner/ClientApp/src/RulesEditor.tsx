@@ -2,8 +2,9 @@
 // A rule of below can be switched off, or overridden by one of the same name; the file's own ones are edited here.
 import { useState, type ReactNode } from 'react';
 import {
-  ActionIcon, Badge, Button, Group, MultiSelect, Switch, NumberInput, Paper, Select, Stack, TagsInput, Text, Textarea, TextInput, Title, Tooltip,
+  Badge, Button, Group, MultiSelect, Switch, NumberInput, Paper, Select, Stack, TagsInput, Text, Textarea, TextInput, Title, Tooltip,
 } from '@mantine/core';
+import { AddChoice } from './AddButton';
 import type { UiEntity, Yaml, YamlObject } from './api';
 import { acts, entriesOf, get, isObject, RULE_KINDS, set } from './uiState';
 import { MessageField } from './uiFields';
@@ -45,7 +46,6 @@ export function RulesEditor({ entity, own, languages, origin, onChange }: {
     ...mine.filter(m => !below.some(b => b.id === m.id)).map(m => ({ id: m.id, own: m.entry })),
   ];
   const [chosen, setChosen] = useState<string | null>(rows[0]?.id ?? null);
-  const [newKind, setNewKind] = useState<Kind | null>(null);
   const row = rows.find(r => r.id === chosen);
 
   /** Changes the file's list of rules: a step on it (an empty list goes). */
@@ -74,7 +74,6 @@ export function RulesEditor({ entity, own, languages, origin, onChange }: {
     // A rule of the designer always has a name: changing its features keeps it the same rule.
     put(name, { name, [kind]: template[kind] });
     setChosen(name);
-    setNewKind(null);
   };
 
   const status = (r: Row) => {
@@ -86,6 +85,7 @@ export function RulesEditor({ entity, own, languages, origin, onChange }: {
   return (
     <div className="ui-split">
       <Stack gap={0} className="ui-list" style={{ width: 280 }}>
+        <Group mb="xs"><AddChoice label="Add rule" data={[...RULE_KINDS]} onAdd={kind => add(kind as Kind)} /></Group>
         {rows.map(r => {
           const s = status(r);
           const rule = r.own && !s.switched ? r.own : r.below ?? r.own!;
@@ -105,11 +105,6 @@ export function RulesEditor({ entity, own, languages, origin, onChange }: {
           );
         })}
         {rows.length === 0 && <Text size="xs" c="dimmed" p="xs">No rules yet.</Text>}
-        <Group gap={4} mt="xs" wrap="nowrap">
-          <Select size="xs" placeholder="New rule…" style={{ flex: 1 }} value={newKind} data={RULE_KINDS.map(k => ({ value: k, label: k }))}
-            onChange={v => setNewKind((v as Kind) ?? null)} />
-          <ActionIcon size="md" variant="light" disabled={!newKind} title="Add the rule" onClick={() => newKind && add(newKind)}>+</ActionIcon>
-        </Group>
       </Stack>
       {row && (() => {
         const s = status(row);

@@ -1,6 +1,7 @@
 // The dialogs a double-click opens: an entity, an interface or an association, edited in place (each change can be undone).
 import { useState } from 'react';
-import { ActionIcon, Badge, Button, Checkbox, Group, MultiSelect, NumberInput, Select, Stack, Tabs, Text, TextInput, Title, Tooltip } from '@mantine/core';
+import { ActionIcon, Badge, Button, Checkbox, Group, NumberInput, Select, Stack, Tabs, Text, TextInput, Title, Tooltip } from '@mantine/core';
+import { AddChoice, AddForm } from './AddButton';
 import type { AssociationDefinition, ClassDefinition, InterfaceDefinition, PropertyDefinition } from './api';
 import { ASSOCIATIONS, COUNT_TEXT, find, fullName, identifier, nameFrom, yamlType, type Box, type Count } from './modelState';
 
@@ -140,8 +141,10 @@ export interface EntityAssociation {
 
 const COUNT_LABEL: Record<string, string> = { '0..1': '0..1', '1': '1', '*': 'n' };
 
-/** Boxes related to this one, each opened by a click; the editable ones can be removed from the relation. */
-function Related({ items, empty, onOpen, onRemove }: { items: Box[]; empty: string; onOpen: (id: string) => void; onRemove?: (box: Box) => void }) {
+/** Boxes related to this one, each opened by a click; with onRemove they can be removed from the relation (removable: only those). */
+function Related({ items, empty, onOpen, onRemove, removable = () => true }: {
+  items: Box[]; empty: string; onOpen: (id: string) => void; onRemove?: (box: Box) => void; removable?: (box: Box) => boolean;
+}) {
   if (items.length === 0) return <Text size="xs" c="dimmed">{empty}</Text>;
   return (
     <Stack gap={2}>
@@ -149,7 +152,7 @@ function Related({ items, empty, onOpen, onRemove }: { items: Box[]; empty: stri
         <Group key={b.id} gap="xs" wrap="nowrap" className="er-related">
           <Button size="compact-sm" variant="subtle" color={b.kind === 'interface' ? 'green' : 'blue'} onClick={() => onOpen(b.id)}>{b.name}</Button>
           <Text size="xs" c="dimmed" style={{ flex: 1 }}>{b.fullName}{b.editable ? '' : `, layer ${b.layer}`}</Text>
-          {onRemove && b.editable && <ActionIcon size="sm" variant="subtle" color="red" title="Remove" onClick={() => onRemove(b)}>✕</ActionIcon>}
+          {onRemove && removable(b) && <ActionIcon size="sm" variant="subtle" color="red" title="Remove" onClick={() => onRemove(b)}>✕</ActionIcon>}
         </Group>
       ))}
     </Stack>
@@ -206,6 +209,21 @@ export function EntityDialog({ box, all, types, interfaces, definition, extensio
         </Tabs.Panel>
         <Tabs.Panel value="associations" pt="sm">
           <Stack gap={4}>
+            <Group>
+              <AddForm label="Add association" width={320}>
+                {close => (
+                  <form onSubmit={e => { e.preventDefault(); if (!other) return; const [l, r] = kind.split(' ') as [Count, Count]; onAddAssociation(other, l, r); setOther(null); close(); }}>
+                    <Stack gap="xs">
+                      <Select size="xs" label="To" placeholder="Entity" searchable comboboxProps={{ withinPortal: false }} data-autofocus
+                        data={all.filter(b => b.kind === 'entity' && b.id !== box.id).map(b => ({ value: b.id, label: b.fullName }))} value={other} onChange={setOther} />
+                      <Select size="xs" label={`${box.name} : other`} allowDeselect={false} comboboxProps={{ withinPortal: false }} value={kind} onChange={v => v && setKind(v)}
+                        data={ASSOCIATIONS.map(([l, r]) => ({ value: `${l} ${r}`, label: `${COUNT_TEXT[l]} : ${COUNT_TEXT[r]}` }))} />
+                      <Group justify="flex-end"><Button size="xs" type="submit" disabled={!other}>Add</Button></Group>
+                    </Stack>
+                  </form>
+                )}
+              </AddForm>
+            </Group>
             {associations.length === 0 && <Text size="xs" c="dimmed">None yet.</Text>}
             {associations.map(a => (
               <Group key={a.key} gap="xs" wrap="nowrap" className="er-related">
@@ -220,20 +238,14 @@ export function EntityDialog({ box, all, types, interfaces, definition, extensio
                 </>}
               </Group>
             ))}
-            <Group gap="xs" mt="xs" wrap="nowrap" align="flex-end">
-              <Select size="xs" style={{ flex: 1 }} label="New association to" placeholder="Entity" searchable
-                data={all.filter(b => b.kind === 'entity' && b.id !== box.id).map(b => ({ value: b.id, label: b.fullName }))} value={other} onChange={setOther} />
-              <Select size="xs" w={150} label={`${box.name} : other`} allowDeselect={false} value={kind} onChange={v => v && setKind(v)}
-                data={ASSOCIATIONS.map(([l, r]) => ({ value: `${l} ${r}`, label: `${COUNT_TEXT[l]} : ${COUNT_TEXT[r]}` }))} />
-              <Button size="xs" disabled={!other} onClick={() => { const [l, r] = kind.split(' ') as [Count, Count]; onAddAssociation(other!, l, r); setOther(null); }}>Add</Button>
-            </Group>
           </Stack>
         </Tabs.Panel>
         <Tabs.Panel value="interfaces" pt="sm">
           <Stack gap="xs">
-            <MultiSelect size="xs" placeholder="Add an interface…" searchable data={interfaces} value={box.interfaces}
-              onChange={v => onEdit(c => { c.interfaces = v.map(full => nameFrom(ns, all.find(b => b.fullName === full)!)); })} />
-            <Related items={implemented} empty="It has no interfaces." onOpen={actions.onOpen} />
+            <Group><AddChoice label="Add interface" data={interfaces.filter(i => !box.interfaces.includes(i))}
+              onAdd={full => onEdit(c => { c.interfaces.push(nameFrom(ns, all.find(b => b.fullName === full)!)); })} /></Group>
+            <Related items={implemented} empty="It has no interfaces." onOpen={actions.onOpen}
+              onRemove={i => onEdit(c => { c.interfaces = c.interfaces.filter(n => find(all, n, ns, 'interface')?.id !== i.id); })} />
           </Stack>
         </Tabs.Panel>
         <Tabs.Panel value="derived" pt="sm">
@@ -291,9 +303,8 @@ export function InterfaceDialog({ box, all, types, definition, layerNamespace, i
         </Tabs.Panel>
         <Tabs.Panel value="implementers" pt="sm">
           <Stack gap="xs">
-            <Select size="xs" placeholder="Give it to an entity of this project…" searchable value={null}
-              data={candidates.map(b => ({ value: b.id, label: b.fullName }))} onChange={v => v && onAddImplementer(v)} />
-            <Related items={implementers} empty="No entity has it yet." onOpen={actions.onOpen} onRemove={onRemoveImplementer} />
+            <Group><AddChoice label="Add entity" data={candidates.map(b => ({ value: b.id, label: b.fullName }))} onAdd={onAddImplementer} /></Group>
+            <Related items={implementers} empty="No entity has it yet." onOpen={actions.onOpen} onRemove={onRemoveImplementer} removable={b => b.editable} />
           </Stack>
         </Tabs.Panel>
       </Tabs>

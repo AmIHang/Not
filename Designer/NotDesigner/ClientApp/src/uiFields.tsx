@@ -1,7 +1,8 @@
 // The fields of the UI editors: a value as the layer's file sets it, or as it is below (the placeholder).
 import { useEffect, useState } from 'react';
-import { Autocomplete, Badge, Button, Group, NumberInput, Select, Text, Textarea, TextInput } from '@mantine/core';
+import { Autocomplete, Badge, Group, NumberInput, Select, Text, Textarea, TextInput } from '@mantine/core';
 import { TranslationsField, type TranslationsFieldProps } from '../../../../Client/src/controls/TranslationsField';
+import { AddNamed } from './AddButton';
 import type { Yaml, YamlObject } from './api';
 import { effective, get, isObject, set, textOf, withText } from './uiState';
 
@@ -85,13 +86,15 @@ export function ValueField({ label, kind, data, own, below, path, onChange }: Fi
 
 /** Style keys the editor has no field for: key and value (a value in JSON, or plain text). */
 export function OtherStyles({ own, below, path, known, onChange }: FieldProps & { known: string[] }) {
-  const [key, setKey] = useState('');
   const keys = [...new Set([...Object.keys((get(below, path) as YamlObject) ?? {}), ...Object.keys((get(own ?? undefined, path) as YamlObject) ?? {})])]
     .filter(k => !known.includes(k)).sort();
   const parse = (text: string): Yaml => { try { return JSON.parse(text) as Yaml; } catch { return text; } };
   return (
     <div>
-      <Text size="sm" fw={500} mb={4}>Other styles</Text>
+      <Group justify="space-between" mb={4}>
+        <Text size="sm" fw={500}>Other styles</Text>
+        <AddNamed label="Add style" placeholder="Style key" any taken={[...keys, ...known]} onAdd={key => onChange(o => set(o, [...path, key], ''))} />
+      </Group>
       {keys.length === 0 && <Text size="xs" c="dimmed">None.</Text>}
       {keys.map(k => {
         const e = effective(own, below, [...path, k]);
@@ -104,11 +107,6 @@ export function OtherStyles({ own, below, path, known, onChange }: FieldProps & 
           </Group>
         );
       })}
-      <Group gap="xs" mt={4}>
-        <TextInput size="xs" placeholder="New style key" value={key} onChange={e => setKey(e.currentTarget.value)} />
-        <Button size="xs" variant="light" disabled={!key.trim() || keys.includes(key) || known.includes(key)}
-          onClick={() => { onChange(o => set(o, [...path, key.trim()], '')); setKey(''); }}>Add</Button>
-      </Group>
     </div>
   );
 }

@@ -1,7 +1,8 @@
 // An entity's events: steps the server runs when an object is created, saved or deleted, or a cascade delete. An event
 // of below can be switched off, or overridden by one of the same name; the file's own ones are edited here.
 import { useState, type ReactNode } from 'react';
-import { ActionIcon, Badge, Button, Group, MultiSelect, Paper, SegmentedControl, Select, Stack, Switch, Text, TextInput, Title, Tooltip } from '@mantine/core';
+import { Badge, Button, Group, MultiSelect, Paper, SegmentedControl, Select, Stack, Switch, Text, Title, Tooltip } from '@mantine/core';
+import { AddNamed } from './AddButton';
 import type { UiEntity, YamlObject } from './api';
 import { EVENT_KINDS, StepBuilder } from './StepBuilder';
 import { ExpressionField } from './uiFields';
@@ -34,7 +35,6 @@ export function EventsEditor({ entity, entities, own, languages, origin, onChang
     ...mine.filter(m => !below.some(b => b.id === m.id)).map(m => ({ id: m.id, own: m.entry })),
   ];
   const [chosen, setChosen] = useState<string | null>(rows[0]?.id ?? null);
-  const [name, setName] = useState('');
   const row = rows.find(r => r.id === chosen);
 
   const put = (id: string, entry: YamlObject | undefined) => onChange(o => {
@@ -51,11 +51,13 @@ export function EventsEditor({ entity, entities, own, languages, origin, onChang
     const enabled = (switched ? r.own!.enabled : (r.own ?? r.below)?.enabled) !== false;
     return { switched, enabled, replaced: !!r.own && !switched && !!r.below };
   };
-  const nameError = name && !/^[A-Za-z_][A-Za-z0-9_]*$/.test(name) ? 'Not a name' : rows.some(r => r.id === name) ? 'Taken' : null;
 
   return (
     <div className="ui-split">
       <Stack gap={0} className="ui-list" style={{ width: 280 }}>
+        <Group mb="xs">
+          <AddNamed label="Add event" taken={rows.map(r => r.id)} onAdd={name => { put(name, { name, on: 'saving', steps: [] }); setChosen(name); }} />
+        </Group>
         {rows.map(r => {
           const s = status(r);
           return (
@@ -72,11 +74,6 @@ export function EventsEditor({ entity, entities, own, languages, origin, onChang
           );
         })}
         {rows.length === 0 && <Text size="xs" c="dimmed" p="xs">No events yet.</Text>}
-        <Group gap={4} mt="xs" wrap="nowrap" align="flex-start">
-          <TextInput size="xs" placeholder="New event" value={name} error={nameError} onChange={e => setName(e.currentTarget.value)} style={{ flex: 1 }} />
-          <ActionIcon size="md" variant="light" disabled={!name || !!nameError} title="Add the event"
-            onClick={() => { put(name, { name, on: 'saving', steps: [] }); setChosen(name); setName(''); }}>+</ActionIcon>
-        </Group>
       </Stack>
       {row && (() => {
         const s = status(row);
