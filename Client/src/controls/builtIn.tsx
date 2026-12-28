@@ -1,12 +1,13 @@
 // The built-in controls, on Mantine. A project's own controls are registered next to them (see registerControl).
-import { useEffect, useId, useState, type ChangeEvent } from 'react';
-import { Checkbox, Group, NumberInput, SegmentedControl, Select, Text, Textarea, TextInput, Input, VisuallyHidden } from '@mantine/core';
+import { useEffect, useState } from 'react';
+import { Checkbox, NumberInput, Select, Text, Textarea, TextInput, Input } from '@mantine/core';
 import { DateInput, DateTimePicker, TimeInput } from '@mantine/dates';
 import { useDebouncedValue } from '@mantine/hooks';
 import dayjs from 'dayjs';
 import { api, getLanguage, isReference, type Reference, type Translations, type Value } from '../api';
 import { registerControl, type ControlProps } from '../registry';
 import { ColorField } from './ColorField';
+import { TranslationsField } from './TranslationsField';
 import { display } from '../display';
 
 const common = (p: ControlProps) => ({
@@ -34,44 +35,10 @@ function MultilineControl(p: ControlProps) {
     onChange={e => p.onChange(e.currentTarget.value)} />;
 }
 
-/**
- * A localized text in several languages: tabs next to the title choose the language edited, starting with the UI
- * language if it is kept. A dot marks a language not translated yet; its field shows the default text, which it falls
- * back to, as placeholder. Required means the default text.
- */
+/** A localized text in several languages, starting with the UI language if it is kept. */
 function TranslationsControl({ multiline, ...p }: ControlProps & { multiline: boolean }) {
-  const languages = p.field.languages!;
-  const values = p.value as Translations;
-  const id = useId();
-  const [code, setCode] = useState(() => (languages.some(l => l.code === getLanguage()) ? getLanguage() : ''));
-  const input = {
-    id,
-    value: values[code] ?? '',
-    maxLength: p.field.maxLength,
-    readOnly: p.readOnly,
-    error: p.error,
-    description: p.field.description,
-    placeholder: code === '' ? undefined : values[''] || undefined,
-    onChange: (e: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => p.onChange({ ...values, [code]: e.currentTarget.value }),
-  };
-  const tabs = languages.map(l => ({
-    value: l.code,
-    label: (
-      <span className="not-translations__tab">
-        {l.title}
-        {!values[l.code] && <><span className="not-translations__missing" aria-hidden="true" /><VisuallyHidden>(—)</VisuallyHidden></>}
-      </span>
-    ),
-  }));
-  return (
-    <div className="not-translations">
-      <Group justify={p.label ? 'space-between' : 'flex-end'} gap="xs" wrap="nowrap" mb={4}>
-        {p.label && <Input.Label htmlFor={id} required={p.field.required}>{p.label}</Input.Label>}
-        <SegmentedControl size="xs" value={code} onChange={setCode} data={tabs} aria-label={p.label} />
-      </Group>
-      {multiline ? <Textarea {...input} autosize minRows={2} /> : <TextInput {...input} />}
-    </div>
-  );
+  return <TranslationsField {...common(p)} multiline={multiline} languages={p.field.languages!} language={getLanguage()}
+    maxLength={p.field.maxLength} values={p.value as Translations} onChange={p.onChange} />;
 }
 
 function NumberControl(p: ControlProps) {

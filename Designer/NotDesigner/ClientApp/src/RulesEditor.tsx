@@ -5,7 +5,8 @@ import {
   ActionIcon, Badge, Button, Group, MultiSelect, Switch, NumberInput, Paper, Select, Stack, TagsInput, Text, Textarea, TextInput, Title, Tooltip,
 } from '@mantine/core';
 import type { UiEntity, Yaml, YamlObject } from './api';
-import { acts, entriesOf, get, isObject, RULE_KINDS, set, textOf, withText } from './uiState';
+import { acts, entriesOf, get, isObject, RULE_KINDS, set } from './uiState';
+import { MessageField } from './uiFields';
 
 type Kind = (typeof RULE_KINDS)[number];
 
@@ -134,7 +135,7 @@ export function RulesEditor({ entity, own, languages, origin, onChange }: {
             </Group>
             {s.switched && <Text size="sm" c="dimmed">Switched off in this layer (and for derived entities, until one switches it on again).</Text>}
             {editable
-              ? <RuleForm key={JSON.stringify(editable)} rule={editable} entity={entity} languages={languages} onChange={next => put(row.id, next)} />
+              ? <RuleForm rule={editable} entity={entity} languages={languages} onChange={next => put(row.id, next)} />
               : !s.switched && <RuleView rule={row.below!} />}
           </Stack>
         );
@@ -179,8 +180,6 @@ function RuleForm({ rule, entity, languages, onChange }: { rule: YamlObject; ent
   const [sample, setSample] = useState('');
   const pattern = str(value(['regex', 'pattern']));
   const matches = (() => { try { return new RegExp(pattern).test(sample); } catch { return null; } })();
-  const message = value(['text']);
-  const ref = isObject(message) && typeof message.ref === 'string' ? message.ref : null;
 
   return (
     <Stack gap="sm">
@@ -214,23 +213,8 @@ function RuleForm({ rule, entity, languages, onChange }: { rule: YamlObject; ent
           onChange={v => put(['severity'], v === 'error' ? undefined : v ?? undefined)} />
       </Group>
       {text('Holds only where (filter expression)', ['filter'], 'e.g. IsActive')}
-      <div>
-        <Group gap={6} mb={4}>
-          <Text size="sm" fw={500}>Message</Text>
-          <Text size="xs" c="dimmed">empty: the kind's own; placeholders {'{0}'}, {'{1}'}, … for the arguments</Text>
-        </Group>
-        <Select size="xs" mb={6} clearable placeholder="A text of the entity (else written here)" data={texts.map(t => ({ value: `${entity.fullName.split('.').pop()}/${t}`, label: t }))}
-          value={ref} onChange={v => put(['text'], v ? { ref: v } : undefined)} />
-        {!ref && (
-          <Group grow gap="xs">
-            {languages.map(culture => (
-              <TextInput key={`${culture}:${textOf(message, culture) ?? ''}`} size="xs" leftSection={<Text size="xs" c="dimmed">{culture || '–'}</Text>} leftSectionWidth={30}
-                defaultValue={textOf(message, culture) ?? ''}
-                onBlur={e => { const v = e.currentTarget.value; if (v !== (textOf(message, culture) ?? '')) put(['text'], withText(message, culture, v)); }} />
-            ))}
-          </Group>
-        )}
-      </div>
+      <MessageField label="Message" value={value(['text'])} entity={entity.fullName} texts={texts} languages={languages}
+        hint="empty: the kind's own; placeholders {0}, {1}, … for the arguments" onChange={v => put(['text'], v)} />
       <TagsInput size="xs" label="Arguments (expressions, for {0}, {1}, …)" value={(value(['args']) as string[]) ?? []} onChange={v => put(['args'], v.length ? v : undefined)} />
       {(kind === 'expression' || kind === 'fail') && (
         <MultiSelect size="xs" label="Shown at the features (else for the object as a whole)" data={entity.members.map(m => m.name)} value={(value(['features']) as string[]) ?? []}

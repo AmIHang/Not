@@ -3,7 +3,8 @@
 import { useState, type DragEvent, type ReactNode } from 'react';
 import { ActionIcon, Badge, Button, Checkbox, Group, Paper, Select, Stack, Tabs, Text, TextInput, Title, Tooltip } from '@mantine/core';
 import type { UiMember, Yaml, YamlObject } from './api';
-import { get, isObject, set, textOf, withText } from './uiState';
+import { get, isObject, set, textOf } from './uiState';
+import { LocalizedField } from './uiFields';
 
 /** An element of a form as the file writes it: { feature }, { section: part }, { tile: part }, { tabs: part } or { choose }. */
 type Item = YamlObject;
@@ -104,8 +105,8 @@ const NEW: Record<Exclude<Kind, 'feature'>, () => Item> = {
 
 // ── The builder ───────────────────────────────────────────────────────────────
 
-export function FormBuilder({ form, members, forms, language, titleOf, onChange }: {
-  form: YamlObject; members: UiMember[]; forms: string[]; language: string;
+export function FormBuilder({ form, members, forms, languages, language, titleOf, onChange }: {
+  form: YamlObject; members: UiMember[]; forms: string[]; languages: string[]; language: string;
   /** A feature's title as the entity shows it. */
   titleOf: (feature: string) => string;
   /** Changes the form: the file's own copy of it from then on. */
@@ -257,7 +258,7 @@ export function FormBuilder({ form, members, forms, language, titleOf, onChange 
           </Group>
         </div>
         {item && chosen && (
-          <ItemSettings key={JSON.stringify(chosen)} item={item} members={members} forms={forms} language={language}
+          <ItemSettings key={JSON.stringify(chosen)} item={item} members={members} forms={forms} languages={languages} language={language}
             onChange={step => onChange(f => step(listAt(f, chosen.list)[chosen.index]))}
             onRemove={() => { onChange(f => { listAt(f, chosen.list).splice(chosen.index, 1); }); setChosen(null); }} />
         )}
@@ -268,8 +269,8 @@ export function FormBuilder({ form, members, forms, language, titleOf, onChange 
 
 // ── The chosen element's settings ─────────────────────────────────────────────
 
-function ItemSettings({ item, members, forms, language, onChange, onRemove }: {
-  item: Item; members: UiMember[]; forms: string[]; language: string;
+function ItemSettings({ item, members, forms, languages, language, onChange, onRemove }: {
+  item: Item; members: UiMember[]; forms: string[]; languages: string[]; language: string;
   onChange: (step: (item: Item) => void) => void; onRemove: () => void;
 }) {
   const kind = kindOf(item);
@@ -282,9 +283,8 @@ function ItemSettings({ item, members, forms, language, onChange, onRemove }: {
       onBlur={e => { const v = e.currentTarget.value.trim(); if (v !== String(value(path) ?? '')) put(path, v); }} />
   );
   const title = (
-    <TextInput key={`title:${textOf(value(['style', 'title']), language) ?? ''}`} size="xs" label={`Title here (${language || 'fallback'})`}
-      defaultValue={textOf(value(['style', 'title']), language) ?? ''}
-      onBlur={e => { const v = e.currentTarget.value; put(['style', 'title'], withText(value(['style', 'title']), language, v)); }} />
+    <LocalizedField key={language} label="Title here" languages={languages} language={language} value={value(['style', 'title'])}
+      onChange={step => put(['style', 'title'], step(value(['style', 'title'])))} />
   );
   return (
     <Paper withBorder p="sm">
