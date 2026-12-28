@@ -329,6 +329,7 @@ function Choose({ item, onChange }: { item: Item; onChange: (step: (item: Item) 
   const edit = (step: (c: YamlObject) => void) => onChange(i => { if (!isObject(i.choose)) i.choose = {}; step(i.choose as YamlObject); });
   return (
     <Stack gap={6}>
+      <Button size="compact-xs" variant="light" aria-label="Add when" style={{ alignSelf: 'flex-start' }} onClick={() => edit(c => { (c.when as YamlObject[]).push({ test: 'true', items: [] }); })}>Add</Button>
       {when.map((w, k) => (
         <Group key={`${k}:${String(w.test)}`} gap={4} wrap="nowrap" align="flex-end">
           <TextInput size="xs" style={{ flex: 1 }} label={`When ${k + 1}: test`} defaultValue={String(w.test ?? '')}
@@ -337,7 +338,6 @@ function Choose({ item, onChange }: { item: Item; onChange: (step: (item: Item) 
             onClick={() => edit(c => { (c.when as YamlObject[]).splice(k, 1); })}>✕</ActionIcon>
         </Group>
       ))}
-      <Button size="compact-xs" variant="light" onClick={() => edit(c => { (c.when as YamlObject[]).push({ test: 'true', items: [] }); })}>Add when</Button>
       <Checkbox size="xs" label="Else: items when no test is true" checked={Array.isArray(choose.else)}
         onChange={e => { const on = e.currentTarget.checked; edit(c => { if (on) c.else = []; else delete c.else; }); }} />
     </Stack>

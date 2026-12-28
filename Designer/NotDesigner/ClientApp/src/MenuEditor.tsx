@@ -1,6 +1,7 @@
 // An entity's menus (System.Object's main is the navigation): groups, commands and references to other menus.
 import { useState, type ReactNode } from 'react';
-import { ActionIcon, Badge, Button, Checkbox, Group, NavLink, Paper, Stack, Text, TextInput, Title, Tooltip } from '@mantine/core';
+import { Badge, Button, Checkbox, Group, NavLink, Paper, Stack, Text, TextInput, Title, Tooltip } from '@mantine/core';
+import { AddNamed } from './AddButton';
 import type { UiEntity, Yaml, YamlObject } from './api';
 import { TextsField, ValueField, type FieldProps } from './uiFields';
 import { get, isObject, set, textOf } from './uiState';
@@ -85,7 +86,6 @@ export function MenuEditor({ entity, entities, languages, origin, own, below, on
   const names = [...new Set([...Object.keys((get(below, ['menus']) as YamlObject) ?? {}), ...Object.keys((get(own ?? undefined, ['menus']) as YamlObject) ?? {})])].sort();
   const [menu, setMenu] = useState<string | null>(names.includes('main') ? 'main' : names[0] ?? null);
   const [chosen, setChosen] = useState<string[] | null>(null);
-  const [name, setName] = useState('');
   const language = languages.find(l => l) ?? '';
   const belowMenu = (menu ? get(below, ['menus', menu]) : undefined) as YamlObject | undefined;
   const ownMenu = (menu ? get(own ?? undefined, ['menus', menu]) : undefined) as YamlObject | undefined;
@@ -153,16 +153,14 @@ export function MenuEditor({ entity, entities, languages, origin, own, below, on
   return (
     <div className="ui-split">
       <Stack gap={0} className="ui-list">
+        <Group mb="xs">
+          <AddNamed label="Add menu" taken={names} onAdd={name => { onChange(o => set(o, ['menus', name], { items: [] })); setMenu(name); setChosen(null); }} />
+        </Group>
         {names.map(n => (
           <NavLink key={n} label={n} active={n === menu} onClick={() => { setMenu(n); setChosen(null); }}
             rightSection={get(own ?? undefined, ['menus', n]) !== undefined && <span className={entity.origins[`menus/${n}`] ? 'ui-set-dot ui-override-dot' : 'ui-set-dot'} />} />
         ))}
         {names.length === 0 && <Text size="xs" c="dimmed" p="xs">None yet.</Text>}
-        <Group gap={4} mt="xs" wrap="nowrap">
-          <TextInput size="xs" placeholder="New menu" value={name} onChange={ev => setName(ev.currentTarget.value)} style={{ flex: 1 }} />
-          <ActionIcon size="md" variant="light" disabled={!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name) || names.includes(name)} title="Add the menu"
-            onClick={() => { onChange(o => set(o, ['menus', name], { items: [] })); setMenu(name); setName(''); }}>+</ActionIcon>
-        </Group>
       </Stack>
       {menu && (
         <div className="mn">
@@ -170,9 +168,9 @@ export function MenuEditor({ entity, entities, languages, origin, own, below, on
             <Group justify="space-between">
               <Group gap={6}><Title order={5}>{menu}</Title>{origin(`menus/${menu}`)}</Group>
               <Group gap="xs">
-                <Button size="compact-xs" variant="light" onClick={() => add('group')}>+ Group</Button>
-                <Button size="compact-xs" variant="light" onClick={() => add('command')}>+ Command</Button>
-                <Button size="compact-xs" variant="light" onClick={() => add('reference')}>+ Reference</Button>
+                <Button size="compact-xs" variant="light" onClick={() => add('group')}>Add group</Button>
+                <Button size="compact-xs" variant="light" onClick={() => add('command')}>Add command</Button>
+                <Button size="compact-xs" variant="light" onClick={() => add('reference')}>Add reference</Button>
               </Group>
             </Group>
             {belowMenu && (
