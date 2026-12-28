@@ -83,8 +83,25 @@ namespace Not.Core.Persistence
         {
             foreach (var interceptor in Interceptors)
                 interceptor.Committing(this, Changes);
+            AssignPositions();
             foreach (var interceptor in Interceptors)
                 interceptor.Settled(this);
+        }
+
+        /// <summary>New <see cref="IOrdered"/> objects without a position come after the last one of their class (with its derived ones).</summary>
+        // shortcut: two commits at the same time can give the same position, then the OID decides; lock if it must be unique.
+        private void AssignPositions()
+        {
+            var ordered = _dbc.ChangeTracker.Entries<IOrdered>().ToList();
+            foreach (var added in ordered.Where(e => e.State == EFState.Added && e.Entity.Position == null).GroupBy(e => Root(e.Entity.GetType())))
+            {
+                var last = Math.Max(((IQueryable<IOrdered>)Query(added.Key)).Max(o => o.Position) ?? 0,
+                    ordered.Where(e => added.Key.IsInstanceOfType(e.Entity)).Max(e => e.Entity.Position) ?? 0);
+                foreach (var entry in added)
+                    entry.Entity.Position = ++last;
+            }
+
+            static Type Root(Type type) => type.BaseType!.IsAssignableTo(typeof(IOrdered)) ? Root(type.BaseType!) : type;
         }
 
         private List<ICommitInterceptor>? _interceptors;

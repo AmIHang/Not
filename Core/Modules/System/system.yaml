@@ -9,3 +9,30 @@ interfaces:
     name: IKnown
     namespace: Not.Core.Model
     external: true
+  - cid: 2
+    name: INamed
+    namespace: Not.Core.Model
+    external: true
+    properties:
+      - { id: 1, name: Name, type: string, required: true, maxLength: 200 }
+  - cid: 3
+    name: IDescribed
+    namespace: Not.Core.Model
+    external: true
+    properties:
+      - { id: 1, name: Description, type: string, maxLength: 1000 }
+  # Objects with an order of their own: a new one comes last, lists that name no order show them by Position.
+  - cid: 4
+    name: IOrdered
+    namespace: Not.Core.Model
+    external: true
+    properties:
+      - { id: 1, name: Position, type: int }
+  # Objects valid from ValidFrom until before ValidTo, each open if empty; see ValidAt.
+  - cid: 5
+    name: IValidityPeriod
+    namespace: Not.Core.Model
+    external: true
+    properties:
+      - { id: 1, name: ValidFrom, type: dateTime }
+      - { id: 2, name: ValidTo, type: dateTime }

@@ -1130,7 +1130,7 @@ public static partial class NotUi
         var columns = shown.Columns.Select(name => ShownOf(model, view, type, name)).ToList();
         var text = view.Style.GetValueOrDefault(UiStyles.Text) as string;
         var order = (lookup.OrderBy ?? (shown.OrderBy.Count > 0 ? shown.OrderBy : null))?.Select(UiNames.ParseOrder).ToList()
-            ?? (text != null && model.Property(type, text).PropertyType == typeof(string) ? [(text, false)] : []);
+            ?? (text != null && !type.IsAssignableTo(typeof(IOrdered)) && model.Property(type, text).PropertyType == typeof(string) ? [(text, false)] : []);
         var (items, total) = await model.QueryAsync(type, new ModelAccess.Query(
             Filter(ui, type, lookup), lookup.TextFilter ?? [], q, filled, order,
             columns.Where(c => c.IsReference).Select(c => c.Name), 0, take ?? DefaultPageSize)
