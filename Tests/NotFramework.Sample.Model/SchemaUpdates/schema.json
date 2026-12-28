@@ -6,6 +6,11 @@
       "name": "BaseContact",
       "columns": [
         {
+          "id": "@Version",
+          "name": "@Version",
+          "type": "INTEGER"
+        },
+        {
           "id": "10001:Product:3",
           "name": "Active",
           "type": "INTEGER",
@@ -88,6 +93,11 @@
       "name": "ProductRegion",
       "columns": [
         {
+          "id": "@Version",
+          "name": "@Version",
+          "type": "INTEGER"
+        },
+        {
           "id": "20002:2",
           "name": "Description",
           "type": "TEXT",
@@ -117,6 +127,11 @@
       "id": "20001",
       "name": "ProductStation",
       "columns": [
+        {
+          "id": "@Version",
+          "name": "@Version",
+          "type": "INTEGER"
+        },
         {
           "id": "20001:1",
           "name": "Code",
@@ -160,6 +175,11 @@
       "name": "SecurityPermission",
       "columns": [
         {
+          "id": "@Version",
+          "name": "@Version",
+          "type": "INTEGER"
+        },
+        {
           "id": "7D010004:3",
           "name": "Description",
           "type": "TEXT",
@@ -195,6 +215,11 @@
       "id": "7D010005",
       "name": "SecurityRole",
       "columns": [
+        {
+          "id": "@Version",
+          "name": "@Version",
+          "type": "INTEGER"
+        },
         {
           "id": "7D010005:5",
           "name": "AllPermissions",
@@ -243,6 +268,11 @@
       "id": "7D010006",
       "name": "SecurityRolePermission",
       "columns": [
+        {
+          "id": "@Version",
+          "name": "@Version",
+          "type": "INTEGER"
+        },
         {
           "id": "OID",
           "name": "OID",
@@ -301,6 +331,11 @@
       "name": "SecurityTenant",
       "columns": [
         {
+          "id": "@Version",
+          "name": "@Version",
+          "type": "INTEGER"
+        },
+        {
           "id": "7D010003:3",
           "name": "Culture",
           "type": "TEXT",
@@ -329,6 +364,11 @@
       "id": "7D010001",
       "name": "SecurityUser",
       "columns": [
+        {
+          "id": "@Version",
+          "name": "@Version",
+          "type": "INTEGER"
+        },
         {
           "id": "7D010001:6",
           "name": "Culture",
@@ -384,6 +424,11 @@
       "name": "SecurityUserLogin",
       "columns": [
         {
+          "id": "@Version",
+          "name": "@Version",
+          "type": "INTEGER"
+        },
+        {
           "id": "OID",
           "name": "OID",
           "type": "INTEGER"
@@ -429,6 +474,11 @@
       "id": "7D010007",
       "name": "SecurityUserRole",
       "columns": [
+        {
+          "id": "@Version",
+          "name": "@Version",
+          "type": "INTEGER"
+        },
         {
           "id": "7D010007:1",
           "name": "FromProvider",
@@ -492,6 +542,11 @@
       "id": "7D010008",
       "name": "SecurityUserRoleTenant",
       "columns": [
+        {
+          "id": "@Version",
+          "name": "@Version",
+          "type": "INTEGER"
+        },
         {
           "id": "OID",
           "name": "OID",

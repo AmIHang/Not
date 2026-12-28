@@ -24,7 +24,10 @@ namespace Not.Core.EF.Persistence.Model
                 if (classInfo.IsDerivation)
                     x.HasBaseType(classInfo.BaseType);
                 else
+                {
                     x.HasKey("OID");
+                    BuildVersion(x);
+                }
 
                 BuildProperties(x, classInfo);
             });

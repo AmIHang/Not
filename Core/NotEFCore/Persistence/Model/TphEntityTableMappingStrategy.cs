@@ -31,6 +31,7 @@ namespace Not.Core.EF.Persistence.Model
                 {
                     x.ToTable(classInfo.TableName)
                     .HasKey("OID");
+                    BuildVersion(x);
                 }
 
                 BuildProperties(x, classInfo);

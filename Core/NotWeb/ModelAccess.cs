@@ -19,7 +19,7 @@ namespace Not.Web;
 internal sealed class ModelAccess
 {
     private readonly ISession _session;
-    private readonly DbContext _context;
+    private readonly DatabaseContext _context;
     private readonly Dictionary<string, ClassInfo> _byName;
     private readonly Dictionary<Type, ClassInfo> _byType;
     private readonly IReadOnlyList<Type> _viewModels;
@@ -30,7 +30,7 @@ internal sealed class ModelAccess
     public ModelAccess(ISession session)
     {
         _session = session;
-        _context = (DbContext)session.GetRequiredService(typeof(DatabaseContext));
+        _context = (DatabaseContext)session.GetRequiredService(typeof(DatabaseContext));
         var definition = _context as ModelDefinition
             ?? throw new InvalidOperationException($"The registered context must be a {nameof(ModelDefinition)}.");
         var classes = definition.ClassInfos;
@@ -52,6 +52,15 @@ internal sealed class ModelAccess
 
     /// <summary>The classes and view models of the model.</summary>
     public IEnumerable<Type> Types => _byType.Keys.Concat(_viewModels);
+
+    /// <summary>The version of a saved object, as the session read or last saved it.</summary>
+    public int VersionOf(BusinessObject item) => _context.VersionOf(item);
+
+    /// <summary>
+    /// Whether the object still has the version the client showed (null: the client does not say, anything goes); if so, a
+    /// commit fails should someone else save it before.
+    /// </summary>
+    public bool Expect(BusinessObject item, int? version) => version is not { } expected || _context.ExpectVersion(item, expected);
 
     /// <summary>Creates an object that the next commit saves.</summary>
     public BusinessObject Create(Type type) => (BusinessObject)_session.Broker.Create(type);

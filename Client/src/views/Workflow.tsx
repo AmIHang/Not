@@ -44,7 +44,7 @@ export function useWorkflows(onDone?: (done: Done) => void): { start: (command: 
 
   const start = (command: CustomCommand, oid?: number) => go(api.workflow(command.run.entity, command.run.workflow, command.run.forObject ? oid : undefined));
   const answer = (value: unknown) =>
-    go(warnings.run(accept => api.answer(asked!.run, asked!.step, value, accept)).then(done => (done.ok ? done.value : null)));
+    go(warnings.run(accept => api.answer(asked!.run, asked!.step, value, accept), null).then(done => (done.ok ? done.value : null)));
   const cancel = () => {
     if (asked) api.cancelWorkflow(asked.run).catch(() => {});
     setAsked(null);

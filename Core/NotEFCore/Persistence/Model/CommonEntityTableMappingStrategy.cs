@@ -4,6 +4,7 @@ using Not.Core.Localization;
 using Not.Core.Model.Localization;
 using Not.Core.Model.Metadata.Property;
 using Not.Core.Model.Metadata;
+using Not.Core.Persistence;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -17,6 +18,13 @@ namespace Not.Core.EF.Persistence.Model
         public abstract string ShortName { get; }
 
         public abstract void Register(ModelBuilder builder, ClassInfo classInfo);
+
+        /// <summary>
+        /// The version of an object, in the table of its root class: 0 when created, one more with each saved change. The
+        /// database default is for rows that SQL inserts.
+        /// </summary>
+        protected static void BuildVersion(EntityTypeBuilder builder)
+            => builder.Property<int>(DatabaseContext.VersionProperty).IsConcurrencyToken().HasDefaultValue(0).ValueGeneratedNever();
 
         protected virtual void BuildProperties(EntityTypeBuilder builder, ClassInfo classInfo)
         {

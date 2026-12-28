@@ -1186,6 +1186,87 @@ public sealed class UiTests : IAsyncLifetime
         Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync($"/ui/form/Contact/{_adaOid}")).StatusCode);   // a resident of S1
     }
 
+    // ── Conflicts ─────────────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task Save_OfAnObjectSomeoneElseChanged_IsAConflict_UntilTheUserOverwrites()
+    {
+        var client = await Start();
+        var url = $"/ui/form/Contact/{_adaOid}";
+        var seen = (int)(await Get(client, url))["version"]!;
+        Assert.Null((await Get(client, "/ui/form/Contact/new"))["version"]);
+
+        var (saved, first) = await Save(client, $"{url}?version={seen}", new { Phone = "111" });
+        Assert.Equal((HttpStatusCode.OK, seen + 1), (saved, (int)first!["version"]!));
+
+        var (status, problem) = await Save(client, $"{url}?version={seen}", new { Name = "Ada L." });   // another feature: still a conflict
+        var conflict = problem!["conflict"]!;
+        Assert.Equal((HttpStatusCode.Conflict, "changed", seen + 1), (status, (string?)conflict["reason"], (int)conflict["version"]!));
+        Assert.StartsWith("Ada was changed in the meantime.", (string?)problem["detail"]);
+        Assert.Equal(("Reload", "Overwrite", "Cancel"), ((string?)conflict["reload"], (string?)conflict["goOn"], (string?)conflict["close"]));
+        Assert.Equal("Ada", (string?)Feature(await Get(client, url), "Name")["value"]);
+
+        // Going on sends the version of the conflict; it keeps what the first changed, and a further change is a conflict again.
+        var (overwritten, second) = await Save(client, $"{url}?version={(int)conflict["version"]!}", new { Name = "Ada L." });
+        Assert.Equal((HttpStatusCode.OK, "Ada L.", "111"), (overwritten, (string?)Feature(second!, "Name")["value"], (string?)Feature(second!, "Phone")["value"]));
+        Assert.Equal(HttpStatusCode.Conflict, (await Save(client, $"{url}?version={(int)conflict["version"]!}", new { Name = "Ada" })).Item1);
+
+        Assert.Equal(HttpStatusCode.OK, (await Save(client, url, new { Name = "Ada" })).Item1);   // without a version, as ever
+    }
+
+    [Fact]
+    public async Task Conflicts_ComeInTheRequestsLanguage()
+    {
+        var client = await Start();
+        client.DefaultRequestHeaders.AcceptLanguage.ParseAdd("de");
+        await Save(client, $"/ui/form/Contact/{_adaOid}", new { Phone = "1" });
+
+        var (_, problem) = await Save(client, $"/ui/form/Contact/{_adaOid}?version=0", new { Phone = "2" });
+
+        Assert.StartsWith("Ada wurde inzwischen geändert.", (string?)problem!["detail"]);
+        Assert.Equal(("Neu laden", "Überschreiben"), ((string?)problem["conflict"]!["reload"], (string?)problem["conflict"]!["goOn"]));
+    }
+
+    [Fact]
+    public async Task Delete_OfAChangedObject_IsAConflict_AlsoInACollection()
+    {
+        var client = await Start();
+        var url = $"/ui/form/Contact/{_adaOid}";
+        var row = (await Get(client, $"/ui/form/Station/{_stationOid}/collection/Residents"))["rows"]![0]!;
+        Assert.Equal((_adaOid, 0), ((int)row["oid"]!, (int)row["version"]!));
+        await Save(client, url, new { Phone = "1" });
+
+        foreach (var from in new[] { "", $"&parent=Station&parentOid={_stationOid}&habitat=Residents" })
+        {
+            var refused = await client.DeleteAsync($"{url}?version=0{from}");
+            var problem = await refused.Content.ReadFromJsonAsync<JsonNode>();
+            Assert.Equal((HttpStatusCode.Conflict, "changed", "Delete anyway"), (refused.StatusCode, (string?)problem!["conflict"]!["reason"], (string?)problem["conflict"]!["goOn"]));
+        }
+        Assert.Equal(0, (int)(await Get(client, $"/ui/form/Station/{_stationOid}"))["version"]!);   // its own values did not change
+
+        Assert.Equal(HttpStatusCode.NoContent, (await client.DeleteAsync($"{url}?version=1")).StatusCode);
+        // Someone else still has the form open.
+        var (status, gone) = await Save(client, $"{url}?version=1", new { Phone = "2" });
+        Assert.Equal((HttpStatusCode.Conflict, "deleted", "OK"), (status, (string?)gone!["conflict"]!["reason"], (string?)gone["conflict"]!["close"]));
+        Assert.Equal(HttpStatusCode.Conflict, (await client.DeleteAsync($"{url}?version=1")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await client.DeleteAsync(url)).StatusCode);
+    }
+
+    [Fact]
+    public async Task Workflow_SavesOverWhatOthersChanged_WhileItAsked()
+    {
+        var client = await Start();
+        var url = $"/ui/form/Contact/{_adaOid}";
+        await Save(client, url, new { Active = true });
+
+        var (_, asked) = await Post(client, $"/ui/workflow/Contact/deactivate?oid={_adaOid}");
+        await Save(client, url, new { Phone = "2" });
+        Assert.Equal("message", (string?)(await Answer(client, asked!, true))["ask"]!["kind"]);
+
+        var ada = await Get(client, url);
+        Assert.Equal((false, "2"), ((bool?)Feature(ada, "Active")["value"], (string?)Feature(ada, "Phone")["value"]));
+    }
+
     // ── Lookups ───────────────────────────────────────────────────────────────
 
     [Fact]

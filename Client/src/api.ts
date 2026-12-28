@@ -61,6 +61,8 @@ export const isReference = (v: Value | undefined): v is Reference => v !== null 
 export interface Row {
   entity: string;
   oid: number;
+  /** One more with each change someone saves; see api.save. */
+  version: number;
   text: string;
   values: Record<string, Value>;
 }
@@ -112,6 +114,8 @@ export interface FormView {
   entity: string;
   form: string;
   oid: number | null;
+  /** The object's version (null for a new one): save and remove send it, so the server notices changes of others. */
+  version: number | null;
   title: string;
   text: string | null;
   style: Style;
@@ -193,6 +197,17 @@ export interface MenuView {
   style: Style;
   items: MenuItem[];
 }
+
+/**
+ * Someone else saved the object since it was loaded (`problem.conflict` of a 409; no other 409 has it). goOn: the text of
+ * the button that goes on nevertheless, with `version`. Texts are the server's.
+ */
+export type Conflict =
+  | { reason: 'changed'; version: number; reload: string; goOn: string; close: string }
+  | { reason: 'deleted'; close: string };
+
+export const conflictOf = (e: unknown): Conflict | null =>
+  e instanceof ProblemError && e.problem?.conflict ? (e.problem.conflict as Conflict) : null;
 
 /** An error the server answered with; `problem` is its body (e.g. `ended` for a workflow that stopped). */
 export class ProblemError extends Error {
@@ -325,9 +340,12 @@ export const api = {
   form: (entity: string, oid: number | 'new', form?: string, parent?: Parent, mobile?: boolean) =>
     call<FormView>('GET', `/form/${at(entity)}/${oid}${query({ form, ...parentQuery(parent), ...mobileQuery(mobile) })}`),
 
-  /** acceptWarnings: the user confirmed the warnings of rules (see useWarnings). */
-  save: (entity: string, oid: number | 'new', values: Record<string, unknown>, form?: string, parent?: Parent, acceptWarnings?: boolean) =>
-    call<FormView>('POST', `/form/${at(entity)}/${oid}${query({ form, ...parentQuery(parent), acceptWarnings: acceptWarnings ? 'true' : undefined })}`, values),
+  /**
+   * acceptWarnings: the user confirmed the warnings of rules (see useWarnings). version: the one the form was loaded with;
+   * if someone else saved the object since, the save fails with a conflict (see conflictOf). Without it, it overwrites.
+   */
+  save: (entity: string, oid: number | 'new', values: Record<string, unknown>, form?: string, parent?: Parent, acceptWarnings?: boolean, version?: number | null) =>
+    call<FormView>('POST', `/form/${at(entity)}/${oid}${query({ form, ...parentQuery(parent), acceptWarnings: acceptWarnings ? 'true' : undefined, version })}`, values),
 
   /** The form as it would be with the values set; nothing is saved. */
   evaluate: (entity: string, oid: number | 'new', values: Record<string, unknown>, form?: string, parent?: Parent) =>
@@ -337,9 +355,9 @@ export const api = {
   collection: (entity: string, oid: number, feature: string, { mobile, ...p }: { list?: string; skip?: number; take?: number; orderBy?: string; mobile?: boolean }) =>
     call<ListView>('GET', `/form/${at(entity)}/${oid}/collection/${encodeURIComponent(feature)}${query({ ...p, ...mobileQuery(mobile) })}`),
 
-  /** Deletes an object; from a collection, name its parent (the server checks the collection's delete-command). */
-  remove: (entity: string, oid: number, parent?: Parent, acceptWarnings?: boolean) =>
-    call<void>('DELETE', `/form/${at(entity)}/${oid}${query({ ...parentQuery(parent), acceptWarnings: acceptWarnings ? 'true' : undefined })}`),
+  /** Deletes an object; from a collection, name its parent (the server checks the collection's delete-command). version: as for save. */
+  remove: (entity: string, oid: number, parent?: Parent, acceptWarnings?: boolean, version?: number | null) =>
+    call<void>('DELETE', `/form/${at(entity)}/${oid}${query({ ...parentQuery(parent), acceptWarnings: acceptWarnings ? 'true' : undefined, version })}`),
 
   /** With tokens there are providers only with a browser to sign in with: on the page, their sign-in ends in a cookie. */
   me: () => call<Me>('GET', '/auth/me').then(me => (tokens && !browser ? { ...me, providers: [] } : me)),

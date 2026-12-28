@@ -581,6 +581,7 @@ public static partial class NotUi
     {
         ["entity"] = model.ClassOf(found.Item).Type.FullName,
         ["oid"] = found.Item.OID,
+        ["version"] = model.VersionOf(found.Item),
         ["text"] = ui.GetDisplayText(found.Item),
         ["values"] = new JsonObject(columns.Select(c => KeyValuePair.Create(c.Name,
             c.Custom != null ? ModelAccess.ScalarToJson(found.Values[c.Name]) : FieldValue(ui, model, found.Item, c)))),
@@ -622,8 +623,12 @@ public static partial class NotUi
         return loaded.Error ?? Results.Ok(Form(ui, model, loaded.Item!, loaded.Name!, loaded.Form!));
     }
 
+    /// <summary>
+    /// Saves the values of a form. With <paramref name="version"/> (of the form the user sees) only if nobody else saved the
+    /// object since: else 409 with a conflict (see <see cref="Changed"/>).
+    /// </summary>
     private static async Task<IResult> SaveForm(string entity, string oid, string? form, string? parent, int? parentOid, string? habitat,
-        bool? acceptWarnings, JsonObject values, UiRepository ui,
+        bool? acceptWarnings, int? version, JsonObject values, UiRepository ui,
         ISessionFactory sessions)
     {
         using var session = sessions.Create();
@@ -631,7 +636,9 @@ public static partial class NotUi
         var model = new ModelAccess(session);
         var (item, name, definition, error) = await Load(ui, model, entity, oid, form, forSave: true, Parent.Of(parent, parentOid, habitat));
         if (error != null)
-            return error;
+            return version != null && await IsGone(ui, model, entity, oid) ? Gone(ui) : error;
+        if (oid != "new" && !model.Expect(item!, version))
+            return Changed(ui, item!, model.VersionOf(item!), UiMessages.ChangedMeanwhile, UiMessages.Overwrite);
 
         var errors = await SetValues(ui, model, item!, definition!, values);
         if (errors.Count > 0)
@@ -644,6 +651,10 @@ public static partial class NotUi
         catch (RuleException e)
         {
             return RulesBroken(ui, model, item!, e, inForm: true);
+        }
+        catch (DbUpdateConcurrencyException e) when (version != null && IsAbout(e, item!))
+        {
+            return await ConflictNow(ui, sessions, item!, UiMessages.ChangedMeanwhile, UiMessages.Overwrite);
         }
         catch (DbUpdateException e)
         {
@@ -786,16 +797,20 @@ public static partial class NotUi
         return null;
     }
 
-    /// <summary>Deletes an object; from a collection (parent, parentOid, habitat), only while its delete-command allows it.</summary>
+    /// <summary>
+    /// Deletes an object; from a collection (parent, parentOid, habitat), only while its delete-command allows it. With
+    /// <paramref name="version"/> only if nobody else saved it since, as in <see cref="SaveForm"/>.
+    /// </summary>
     private static async Task<IResult> Delete(string entity, int oid, string? parent, int? parentOid, string? habitat, bool? acceptWarnings,
-        UiRepository ui, ISessionFactory sessions)
+        int? version, UiRepository ui, ISessionFactory sessions)
     {
         using var session = sessions.Create();
         session.AcceptWarnings = acceptWarnings == true;
         var model = new ModelAccess(session);
-        var (item, _, _, error) = await Load(ui, model, entity, oid.ToString(CultureInfo.InvariantCulture), null, forSave: false);
+        var id = oid.ToString(CultureInfo.InvariantCulture);
+        var (item, _, _, error) = await Load(ui, model, entity, id, null, forSave: false);
         if (error != null)
-            return error;
+            return version != null && await IsGone(ui, model, entity, id) ? Gone(ui) : error;
         if (Parent.Of(parent, parentOid, habitat) is { } from)
         {
             if (model.FindClass(from.Entity) is not { } parentClass || await model.FindAsync(parentClass.Type, from.Oid, []) is not { } owner
@@ -806,6 +821,9 @@ public static partial class NotUi
                 return Problem(403, ui.GetMessage(UiMessages.NotPermitted));
         }
 
+        if (!model.Expect(item!, version))
+            return Changed(ui, item!, model.VersionOf(item!), UiMessages.ChangedBeforeDelete, UiMessages.DeleteAnyway);
+
         session.Broker.Delete(item!);
         try
         {
@@ -814,6 +832,10 @@ public static partial class NotUi
         catch (RuleException e)
         {
             return RulesBroken(ui, model, item!, e, inForm: false);
+        }
+        catch (DbUpdateConcurrencyException e) when (version != null && IsAbout(e, item!))
+        {
+            return await ConflictNow(ui, sessions, item!, UiMessages.ChangedBeforeDelete, UiMessages.DeleteAnyway);
         }
         catch (DbUpdateException e)
         {
@@ -893,6 +915,8 @@ public static partial class NotUi
             ["entity"] = item.GetType().FullName,
             ["form"] = name,
             ["oid"] = isNew ? null : ((BusinessObject)item).OID,
+            // Goes back with a save or delete, which then refuses if someone else saved the object in the meantime.
+            ["version"] = isNew ? null : model.VersionOf((BusinessObject)item),
             ["title"] = UiRepository.Resolve(form.Style.GetValueOrDefault(UiStyles.Title) ?? view.Style.GetValueOrDefault(UiStyles.Title), view.Name),
             ["text"] = isNew ? null : ui.GetDisplayText(item),
             ["style"] = Style(form.Style),
@@ -1336,6 +1360,47 @@ public static partial class NotUi
     }
 
     private static IResult Problem(int status, string message) => Results.Problem(message, statusCode: status);
+
+    // ── Conflicts: someone else saved the object since the client loaded it ───
+
+    /// <summary>
+    /// 409 with a <c>conflict</c>, which no other 409 has: its version now (to send if the user goes on nevertheless) and the
+    /// texts of what the user can do.
+    /// </summary>
+    private static IResult Changed(UiRepository ui, BusinessObject item, int version, string message, string goOn)
+        => Conflict(ui, ui.GetMessage(message, ui.GetDisplayText(item)), new Dictionary<string, object?>
+        {
+            ["reason"] = "changed",
+            ["version"] = version,
+            ["reload"] = ui.GetMessage(UiMessages.Reload),
+            ["goOn"] = ui.GetMessage(goOn),
+        });
+
+    /// <summary>409 with a <c>conflict</c>: the object is not there any more, so there is nothing to load or overwrite.</summary>
+    private static IResult Gone(UiRepository ui)
+        => Conflict(ui, ui.GetMessage(UiMessages.DeletedMeanwhile), new Dictionary<string, object?> { ["reason"] = "deleted" });
+
+    private static IResult Conflict(UiRepository ui, string message, Dictionary<string, object?> conflict)
+    {
+        conflict["close"] = ui.GetMessage(conflict.ContainsKey("version") ? UiMessages.Cancel : UiMessages.Ok);
+        return Results.Problem(message, statusCode: 409, extensions: new Dictionary<string, object?> { ["conflict"] = conflict });
+    }
+
+    private static bool IsAbout(DbUpdateConcurrencyException e, BusinessObject item) => e.Entries.Any(x => ReferenceEquals(x.Entity, item));
+
+    private static async Task<bool> IsGone(UiRepository ui, ModelAccess model, string entity, string oid)
+        => Find(model, ui, entity) is var (classInfo, _) && int.TryParse(oid, NumberStyles.None, CultureInfo.InvariantCulture, out var id)
+           && await model.FindAsync(classInfo.Type, id, []) == null;
+
+    /// <summary>The conflict of a commit that came just after someone else's: with the object as it is now.</summary>
+    private static async Task<IResult> ConflictNow(UiRepository ui, ISessionFactory sessions, BusinessObject item, string message,
+        string goOn)
+    {
+        using var session = sessions.Create();
+        var model = new ModelAccess(session);
+        return await model.FindAsync(item.GetType(), item.OID, []) is { } now
+            ? Changed(ui, now, model.VersionOf(now), message, goOn) : Gone(ui);
+    }
 
     /// <summary>
     /// Rules stopped a commit. Only warnings: 409 with the warnings and the question whether to go on (the client asks
