@@ -132,7 +132,7 @@ Transaktion aus.
 
 The designer writes the scripts: when the model is saved in the Model tab, it compares the model with
 `SchemaUpdates/schema.json`, the schema the scripts lead to, and writes the next script if there are changes (it builds
-the application for that). It does the same when the project's modules change while it is open, and when asked with
+the application for that). It does the same when the project's modules or languages change while it is open, and when asked with
 "Update schema" in the Model tab, e.g. after changes to the YAML files by hand. Tables and columns are recognised by
 their ids in the model (`cid`, the `id` of properties and associations), so a rename keeps their data. Changes that may
 lose data are marked. SQL of your own (moving data, corrections) goes into such a script or into one of its own. In
@@ -197,7 +197,8 @@ the designer. The project that is hosted decides; the languages of its modules d
 
 `AddNotLayers` sets them (`LocalizationConfig`), and `app.UseNotLanguages()` answers requests in them; an older host has
 `app.UseRequestLocalization(...)` with languages of its own there, to be replaced. A change needs a build and, for the
-columns of localized properties, an update script (a removed language's column goes, with its texts). Another invariant
+columns of localized properties, an update script, which the designer writes (a removed language's column goes, with its
+texts). Another invariant
 language does not translate or move any texts: those in the main column count as the new language, and the script drops
 the column that language had until then. To keep its texts, move them in the script.
 
