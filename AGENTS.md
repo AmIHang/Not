@@ -33,8 +33,11 @@ chore: update the client's dependencies
 
 ## Language
 
-Documentation, commit messages, and pull request titles and descriptions are in English. This also holds where the
-existing text is still German (`README.md`): write new text in English.
+Documentation, commit messages, and pull request titles and descriptions are in English. Keep the README and wiki in English.
+
+## Documentation
+
+- Keep [README.md](README.md) and the [wiki](docs/wiki/Home.md) current. Update the relevant pages in the same pull request when a change affects documented behaviour, setup, commands, or examples.
 
 ## Layout
 
