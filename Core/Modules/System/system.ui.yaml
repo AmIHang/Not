@@ -13,6 +13,7 @@ packages:
           NotAChoice: { de: "{0} steht nicht zur Auswahl." }
           NotFound: { de: "{0} {1} existiert nicht." }
           NotAvailable: { de: Das ist gerade nicht möglich. }
+          WorkflowObjectDeleted: { de: "Ein Objekt dieses Vorgangs wurde inzwischen gelöscht. Was noch nicht gespeichert war, ist verloren." }
           Ok: { de: OK }
           Yes: { de: Ja }
           No: { de: Nein }

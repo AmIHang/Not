@@ -44,9 +44,12 @@ namespace Not.Core.Persistence
         {
             if (e.FromQuery)
                 LocalizedStringSync.SyncFromShadow(e.Entry);
-            else if (e.Entry.State == Microsoft.EntityFrameworkCore.EntityState.Added)
+            else if (e.Entry.State == Microsoft.EntityFrameworkCore.EntityState.Added && !Restoring)
                 AssignTenant(e.Entry);
         }
+
+        /// <summary>A <see cref="SuspendedSession"/> comes back: its new objects are complete, nothing is assigned to them again.</summary>
+        internal bool Restoring { get; set; }
 
         // ── Tenants ─────────────────────────────────────────────────────────────
 

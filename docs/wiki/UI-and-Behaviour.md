@@ -33,6 +33,19 @@ A layer that declares a list or form again replaces it as a whole, including its
 
 Workflows run on the server and can pause for user input. The [sample workflows](../../Tests/NotFramework.Sample.Model/product.workflows.yaml) show a form command that confirms deactivation, a workflow that lets the user pick a station, and a menu command that calls a module service. For additional declarations, see the sample's [rules](../../Tests/NotFramework.Sample.Model/product.rules.yaml) and [events](../../Tests/NotFramework.Sample.Model/product.events.yaml).
 
+### While a workflow waits for the user
+
+At a `message`, `question`, or `selectObject` step the server closes the workflow's session. It keeps only the position, the variables, and the changes that are not saved yet, so a waiting workflow holds no database connection and locks no objects. The answer continues the workflow in a new session at the next step:
+
+- **No step runs twice.** A call to an external API before a question is not repeated after the answer, and its result stays in its variable. New objects do not run their `created` events again.
+- **Objects are read again.** The workflow sees what others saved in the meantime and writes only the properties it changed itself. If both changed the same property, the workflow wins.
+- **An object that was deleted in the meantime ends the workflow** with a message. This applies to the workflow's object, its changed objects, and the objects in its variables.
+- **A workflow nobody answers ends after 15 minutes.** Restarting the server also ends the workflows that wait. What they did not save is lost.
+
+A variable can hold a single object, a module service, or plain values such as numbers, texts, and classes made of them. It cannot hold a query, a list of objects, or a class with objects of the model if the workflow goes on after a wait; startup rejects such a workflow. Store what you need from it instead, such as a count. C# fields and properties that are not part of the model are not kept for changed or new objects.
+
+A `save` step and an external call cannot be undone together. Save first and call the external system afterwards. An error or timeout in a step ends the workflow, and nothing is repeated automatically.
+
 ## Two people change the same object
 
 Every object has a version, which each saved change raises by one. A form sends the version it was loaded with when it saves or deletes. If someone else saved the object in the meantime, nothing is saved and the user is asked:

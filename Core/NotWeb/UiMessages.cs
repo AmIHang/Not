@@ -19,6 +19,8 @@ public static class UiMessages
     public const string NotFound = "NotFound";
     /// <summary>A workflow's condition does not hold for the object, so its command cannot run now.</summary>
     public const string NotAvailable = "NotAvailable";
+    /// <summary>A workflow cannot go on: an object it works with was deleted while it waited for an answer.</summary>
+    public const string WorkflowObjectDeleted = "WorkflowObjectDeleted";
     /// <summary>Buttons of what a workflow asks.</summary>
     public const string Ok = "Ok";
     public const string Yes = "Yes";
@@ -87,6 +89,7 @@ public static class UiMessages
         [NotAChoice] = "{0} is not one of the choices.",
         [NotFound] = "{0} {1} does not exist.",
         [NotAvailable] = "This is not available now.",
+        [WorkflowObjectDeleted] = "An object this works with was deleted in the meantime. What was not saved yet is lost.",
         [Ok] = "OK",
         [Yes] = "Yes",
         [No] = "No",

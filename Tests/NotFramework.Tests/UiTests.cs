@@ -36,13 +36,14 @@ public sealed class UiTests : IAsyncLifetime
     }
 
     /// <summary>Starts a server over the shared database, serving <paramref name="source"/> (default: the compiled UI).</summary>
-    private async Task<HttpClient> Start(UiSource? source = null)
+    private async Task<HttpClient> Start(UiSource? source = null, Action<IServiceCollection>? configure = null)
     {
         var builder = WebApplication.CreateBuilder();
         builder.WebHost.UseTestServer();
         builder.Services.AddNotFramework<ProductModel>(o => _db.Configure(o));
         builder.Services.AddNotLayers<ProductLayers>();
         builder.Services.AddNotUi(source ?? UiSource.FromJson(ProductUi.Json));
+        configure?.Invoke(builder.Services);
         var app = builder.Build();
         app.UseNotLanguages();
         app.MapNotUi();
@@ -619,6 +620,223 @@ public sealed class UiTests : IAsyncLifetime
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
         Assert.Contains("Workflow 'deactivate' of 'Sample.Base.Contact', step 2: expression 'context.Retire()' does not work", await response.Content.ReadAsStringAsync());
+    }
+
+    /// <summary>Counts the sessions in use and the objects that came into one as new.</summary>
+    private sealed class Watch(ISessionFactory? inner = null) : ISessionFactory, ICommitInterceptor
+    {
+        public List<ISession> Sessions { get; } = [];
+        public List<string> New { get; } = [];
+        public ISessionFactory? Inner { get; set; } = inner;
+
+        public ISession Create()
+        {
+            var session = Inner!.Create();
+            Sessions.Add(session);
+            return session;
+        }
+
+        public ISession CreateSystem() => Inner!.CreateSystem();
+        public void Committing(ISession session, Func<IReadOnlyList<CommitChange>> changes) { }
+        public void Created(ISession session, Not.Core.Model.BusinessObject item) => New.Add(item.GetType().Name);
+        public bool AllClosed => Sessions.All(s => Assert.ThrowsAny<Exception>(() => s.Query<Contact>().Count()) is ObjectDisposedException);
+    }
+
+    /// <summary>A server with one more workflow of Contact, "test", with these steps.</summary>
+    private async Task<(HttpClient Client, Watch Watch)> StartWithWorkflow(string steps, Action<IServiceCollection>? configure = null)
+    {
+        var watch = new Watch();
+        var source = FilesSource();
+        Edit("product.workflows.yaml", "          - name: moveHome\n", "          - name: test\n            steps:\n"
+            + string.Concat(steps.ReplaceLineEndings("\n").Split('\n').Select(line => $"              {line}\n")) + "          - name: moveHome\n");
+        source.Reload(_ => { });
+        var client = await Start(source, services =>
+        {
+            services.AddSingleton<ISessionFactory>(p => { watch.Inner = ActivatorUtilities.CreateInstance<SessionFactory>(p); return watch; });
+            services.AddSingleton<ICommitInterceptor>(watch);
+            configure?.Invoke(services);
+        });
+        watch.Sessions.Clear();
+        watch.New.Clear();
+        return (client, watch);
+    }
+
+    private const string BranchSteps = """
+        - set: { feature: Phone, value: '"777"' }
+        - create: { entity: Sample.Product.Region, variable: region }
+        - set: { object: region, feature: Name, value: '"West"' }
+        - set: { object: region, feature: Description, value: '"By the sea"' }
+        - create: { entity: Sample.Product.Station, variable: station }
+        - set: { object: station, feature: Code, value: '"W1"' }
+        - set: { object: station, feature: Region, value: region }
+        - set: { feature: HomeStation, value: station }
+        - service: { type: Sample.Product.ContactService, variable: contacts }
+        - set: { variable: count, value: contacts.Count(session) }
+        - question: { text: "Open {0} of {1}?", args: [station.Code, station.Region.Name], variable: sure }
+        - question: { text: "Really, for {0} ({1})?", args: [Name, HomeStation.Region.Name], variable: sure }
+        - save: {}
+        - message: { text: "{0} moved; there were {1}, now {2}.", args: [Name, count, contacts.Count(session)] }
+        """;
+
+    [Fact]
+    public async Task Workflow_HoldsNoSessionWhileItWaits_AndGoesOnWithWhatItDidNotSave()
+    {
+        var (client, watch) = await StartWithWorkflow(BranchSteps);
+
+        var (_, asked) = await Post(client, $"/ui/workflow/Contact/test?oid={_adaOid}");
+        Assert.Equal("Open W1 of West?", (string?)asked!["ask"]!["text"]);
+        Assert.True(watch.Sessions.Count == 1 && watch.AllClosed);
+        Assert.Equal("S1", (string?)Feature(await Get(client, $"/ui/form/Contact/{_adaOid}"), "HomeStation")["value"]!["text"]);
+
+        // Meanwhile others work with the same contact, and add one.
+        Assert.Equal(HttpStatusCode.OK, (await Save(client, $"/ui/form/Contact/{_adaOid}", new { Name = "Ada L." })).Item1);
+        using (var session = _apps[0].Services.GetRequiredService<ISessionFactory>().Create())
+        {
+            session.Broker.Create<Contact>().Name = "Carl";
+            session.Commit();
+        }
+
+        asked = await Answer(client, asked, true);
+        Assert.Equal("Really, for Ada L. (West)?", (string?)asked["ask"]!["text"]);                  // paused again, still nothing saved
+        var told = await Answer(client, asked, true);
+        Assert.Equal("Ada L. moved; there were 2, now 3.", (string?)told["ask"]!["text"]);           // the first count did not run again
+        Assert.Equal(["Region", "Station", "Contact"], watch.New);                                    // nor did the created events
+        var sessions = watch.Sessions.Count;
+        Assert.Equal((true, true), ((bool)(await Answer(client, told, null))["done"]!, watch.AllClosed));
+        Assert.Equal(sessions, watch.Sessions.Count);                                                // nothing left to do: no session for it
+
+        using var check = _apps[0].Services.GetRequiredService<ISessionFactory>().Create();
+        var ada = check.Query<Contact>().Single(c => c.OID == _adaOid);
+        Assert.Equal(("Ada L.", "777", "W1", "West", "By the sea"),
+            (ada.Name, ada.Phone, ada.HomeStation!.Code, ada.HomeStation.Region!.Name, ada.HomeStation.Region.Description[""]));   // English is the default
+        Assert.Equal((1, 1), (check.Query<Region>().Count(r => r.Name == "West"), check.Query<Station>().Count(s => s.Code == "W1")));
+    }
+
+    [Fact]
+    public async Task Workflow_KeepsADeletion_AndAnEmptiedReference_WhileItWaits()
+    {
+        var (client, _) = await StartWithWorkflow("""
+            - set: { variable: home, value: HomeStation }
+            - set: { feature: HomeStation, value: "null" }
+            - delete: { object: home }
+            - question: { text: "{0}?", args: [home.Code] }
+            - save: {}
+            """);
+
+        var (_, asked) = await Post(client, $"/ui/workflow/Contact/test?oid={_adaOid}");
+        Assert.Equal("S1?", (string?)asked!["ask"]!["text"]);
+        Assert.True((bool)(await Answer(client, asked, true))["saved"]!);
+
+        using var session = _apps[0].Services.GetRequiredService<ISessionFactory>().Create();
+        Assert.Null(session.Query<Contact>().Single(c => c.OID == _adaOid).HomeStation);
+        Assert.Equal(["S2"], session.Query<Station>().Select(s => s.Code));
+    }
+
+    [Fact]
+    public async Task Workflow_ChangesOnlyTheLanguageItSet()
+    {
+        var (client, _) = await StartWithWorkflow("""
+            - set: { variable: region, value: HomeStation.Region }
+            - set: { object: region, feature: Description, value: '"English"' }
+            - question: { text: "?" }
+            - save: {}
+            """);
+        void Describe(string language, string text)
+        {
+            using var session = _apps[0].Services.GetRequiredService<ISessionFactory>().Create();
+            session.Query<Region>().Single().Description[language] = text;
+            session.Commit();
+        }
+        Describe("de", "Alt");
+
+        using var request = new HttpRequestMessage(HttpMethod.Post, $"/ui/workflow/Contact/test?oid={_adaOid}");
+        request.Headers.AcceptLanguage.ParseAdd("en");
+        var asked = (await (await client.SendAsync(request)).Content.ReadFromJsonAsync<JsonNode>())!;
+        Describe("de", "Neu");
+        await Answer(client, asked, true);
+
+        using var check = _apps[0].Services.GetRequiredService<ISessionFactory>().Create();
+        var description = check.Query<Region>().Single().Description;
+        Assert.Equal(("Neu", "English"), (description["de"], description[""]));
+    }
+
+    [Fact]
+    public async Task Workflow_TakesAnAnswerSentTwiceOnlyOnce()
+    {
+        var (client, _) = await StartWithWorkflow("""
+            - question: { text: First? }
+            - question: { text: Second? }
+            - set: { feature: Phone, value: '"777"' }
+            - save: {}
+            """);
+        var (_, first) = await Post(client, $"/ui/workflow/Contact/test?oid={_adaOid}");
+        var url = $"/ui/workflow/run/{(string?)first!["run"]}";
+        var answer = new { step = (int)first["step"]!, answer = true };
+
+        var both = await Task.WhenAll(Post(client, url, answer), Post(client, url, answer));
+
+        Assert.All(both, b => Assert.Equal((HttpStatusCode.OK, "Second?"), (b.Status, (string?)b.Body!["ask"]!["text"])));
+        Assert.Equal("123", (string?)Feature(await Get(client, $"/ui/form/Contact/{_adaOid}"), "Phone")["value"]);
+        Assert.True((bool)(await Post(client, url, new { step = 2, answer = true })).Body!["saved"]!);
+    }
+
+    [Fact]
+    public async Task Workflow_EndsWhenItsObjectWasDeleted_OrNobodyAnswers()
+    {
+        var clock = new Clock();
+        var (client, _) = await StartWithWorkflow("""
+            - question: { text: Sure? }
+            - set: { feature: Phone, value: '"777"' }
+            - save: {}
+            """, services => services.AddSingleton<TimeProvider>(clock));
+
+        // Nobody answers: forgotten by the timer, not only refused (the clock goes back for that).
+        var (_, asked) = await Post(client, $"/ui/workflow/Contact/test?oid={_adaOid}");
+        clock.Now += TimeSpan.FromMinutes(16);
+        clock.Tick();
+        clock.Now -= TimeSpan.FromMinutes(16);
+        Assert.Equal(HttpStatusCode.NotFound, (await Post(client, $"/ui/workflow/run/{(string?)asked!["run"]}", new { answer = true })).Status);
+
+        (_, asked) = await Post(client, $"/ui/workflow/Contact/test?oid={_adaOid}");
+        using (var session = _apps[0].Services.GetRequiredService<ISessionFactory>().Create())
+        {
+            session.Broker.Delete(session.Query<Contact>().Single(c => c.OID == _adaOid));
+            session.Commit();
+        }
+        client.DefaultRequestHeaders.AcceptLanguage.ParseAdd("de");
+        var (status, problem) = await Post(client, $"/ui/workflow/run/{(string?)asked!["run"]}", new { answer = true });
+        Assert.Equal((HttpStatusCode.Conflict, true, "Ein Objekt dieses Vorgangs wurde inzwischen gelöscht. Was noch nicht gespeichert war, ist verloren."),
+            (status, (bool)problem!["ended"]!, (string?)problem["detail"]));
+        Assert.Equal(HttpStatusCode.NotFound, (await Post(client, $"/ui/workflow/run/{(string?)asked["run"]}", new { answer = true })).Status);
+    }
+
+    private sealed class Clock : TimeProvider
+    {
+        private readonly List<Action> _timers = [];
+        public DateTimeOffset Now { get; set; } = DateTimeOffset.UtcNow;
+        public override DateTimeOffset GetUtcNow() => Now;
+        public void Tick() => _timers.ForEach(t => t());
+
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+        {
+            _timers.Add(() => callback(state));
+            return new Timer(_ => { }, null, Timeout.Infinite, Timeout.Infinite);
+        }
+    }
+
+    [Theory]
+    [InlineData("question: { text: Sure? }", true)]
+    [InlineData("save: {}", false)]        // only the last message waits after it, and nothing follows that
+    public async Task Reload_RejectsAVariableThatNeedsTheSession_WhereTheWorkflowGoesOn(string step, bool rejected)
+    {
+        var client = await Start(FilesSource());
+        Edit("product.workflows.yaml", "              - script: context.Deactivate()", $"              - set: {{ variable: all, value: HomeStation.Residents }}\n              - {step}");
+
+        var response = await client.PostAsync("/ui/reload", null);
+
+        Assert.Equal(rejected ? HttpStatusCode.BadRequest : HttpStatusCode.NoContent, response.StatusCode);
+        if (rejected)
+            Assert.Contains("variable 'all' holds a", await response.Content.ReadAsStringAsync());
     }
 
     // ── Collections ───────────────────────────────────────────────────────────
