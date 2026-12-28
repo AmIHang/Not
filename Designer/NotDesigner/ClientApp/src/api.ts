@@ -144,13 +144,15 @@ export interface ModelView {
   own: Record<string, OwnLayer>;
   sheets: Record<string, Sheets>;
 }
-export interface OwnLayer { classes: ClassDefinition[]; interfaces: InterfaceDefinition[]; associations: AssociationDefinition[] }
+/** What a layer adds to a class of a layer below (class: as the layer names it), without an interface or a derived class. */
+export interface ExtensionDefinition { class: string; interfaces: string[]; properties: PropertyDefinition[] }
+export interface OwnLayer { classes: ClassDefinition[]; interfaces: InterfaceDefinition[]; associations: AssociationDefinition[]; extensions: ExtensionDefinition[] }
 
 export const model = {
   load: (path: string) => call<ModelView>('GET', `/model?path=${encodeURIComponent(path)}`),
-  /** Saves what a layer declares (as it shall be) and its sheets; the server checks the model first. */
-  save: (path: string, version: string, layer: string, own: OwnLayer, sheets: Sheets) =>
-    call<{ model: ModelView; written: string[] }>('POST', '/model', { path, version, layer, ...own, sheets }),
+  /** Saves what layers declare (as it shall be) and their sheets, all or nothing; the server checks the model first. */
+  save: (path: string, version: string, layers: (OwnLayer & { layer: string; sheets: Sheets })[]) =>
+    call<{ model: ModelView; written: string[] }>('POST', '/model', { path, version, layers }),
 };
 
 // ── The UI (how entities are shown), as the layer's UI file writes it ───────
