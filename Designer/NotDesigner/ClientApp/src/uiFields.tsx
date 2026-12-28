@@ -1,20 +1,15 @@
 // The fields of the UI editors: a value as the layer's file sets it, or as it is below (the placeholder).
 import { useEffect, useState } from 'react';
-import { Autocomplete, Badge, Button, Group, NumberInput, Select, Text, Textarea, TextInput, Tooltip } from '@mantine/core';
+import { Autocomplete, Badge, Button, Group, NumberInput, Select, Text, Textarea, TextInput } from '@mantine/core';
 import { TranslationsField, type TranslationsFieldProps } from '../../../../Client/src/controls/TranslationsField';
 import type { Yaml, YamlObject } from './api';
 import { effective, get, isObject, set, textOf, withText } from './uiState';
 
 // ── Fields: what the file sets, or what it starts from ────────────────────────
 
-/** Where a value comes from: set in this layer's file (with a button that removes it), or from below. */
-export function Origin({ here, below, onReset }: { here: boolean; below: Yaml | undefined; onReset: () => void }) {
-  if (here) return (
-    <Tooltip label={below === undefined ? 'Set here; remove it' : 'Set here; remove it to show what it starts from'}>
-      <Badge size="xs" variant="light" color="blue" style={{ cursor: 'pointer', flexShrink: 0 }} rightSection="✕" onClick={onReset}>here</Badge>
-    </Tooltip>
-  );
-  return below === undefined ? null : <Badge size="xs" variant="transparent" color="gray" px={0} style={{ flexShrink: 0 }}>inherited</Badge>;
+/** Marks a value from below; one this layer's file sets has no mark (its unit names the layer it overrides), emptying the field removes it. */
+export function Origin({ here, below }: { here: boolean; below: Yaml | undefined }) {
+  return here || below === undefined ? null : <Badge size="xs" variant="transparent" color="gray" px={0} style={{ flexShrink: 0 }}>inherited</Badge>;
 }
 
 export interface FieldProps { own: YamlObject | null; below: YamlObject; path: string[]; onChange: (step: (own: YamlObject) => void) => void }
@@ -56,7 +51,7 @@ export function LocalizedField({ languages, value, below, onChange, ...field }: 
 /** A text in every language: the file's texts, what it starts from as the placeholder. */
 export function TextsField({ label, languages, own, below, path, onChange }: FieldProps & { label: string; languages: string[] }) {
   const e = effective(own, below, path);
-  return <LocalizedField label={label} badge={<Origin here={e.here} below={e.below} onReset={() => onChange(o => set(o, path, undefined))} />}
+  return <LocalizedField label={label} badge={<Origin here={e.here} below={e.below} />}
     languages={languages} value={get(own ?? undefined, path)} below={e.below} onChange={step => onChange(o => set(o, path, step(get(o, path))))} />;
 }
 
@@ -66,7 +61,7 @@ export function ValueField({ label, kind, data, own, below, path, onChange }: Fi
   const mine = get(own ?? undefined, path);
   const put = (v: Yaml | undefined) => onChange(o => set(o, path, v));
   // The badge stays beside the label, also one that takes two lines; rows of fields align at the bottom, so their inputs line up.
-  const head = <Group gap={6} wrap="nowrap"><span>{label}</span><Origin here={e.here} below={e.below} onReset={() => put(undefined)} /></Group>;
+  const head = <Group gap={6} wrap="nowrap"><span>{label}</span><Origin here={e.here} below={e.below} /></Group>;
   const placeholder = show(e.below);
   switch (kind) {
     case 'select':
@@ -105,7 +100,7 @@ export function OtherStyles({ own, below, path, known, onChange }: FieldProps & 
             <Text size="xs" ff="monospace" w={150}>{k}</Text>
             <TextInput key={show(get(own ?? undefined, [...path, k]))} size="xs" style={{ flex: 1 }} placeholder={show(e.below)} defaultValue={e.here ? show(get(own ?? undefined, [...path, k])) : ''}
               onBlur={ev => { const v = ev.currentTarget.value; onChange(o => set(o, [...path, k], v === '' ? undefined : parse(v))); }} />
-            <Origin here={e.here} below={e.below} onReset={() => onChange(o => set(o, [...path, k], undefined))} />
+            <Origin here={e.here} below={e.below} />
           </Group>
         );
       })}

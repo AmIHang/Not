@@ -13,7 +13,7 @@ import { EventsEditor } from './EventsEditor';
 import { ColorButton, toHex } from '../../../../Client/src/controls/ColorField';
 import { OutdatedNotice, useFollowedView, useOutdated, useUnsaved } from './files';
 import {
-  ACCENTS, column, columnOf, CONTROLS, cssColor, DEFAULT_ACCENT, diffLines, unitValue, effective, get, isObject, overridesOf, resultOf, set, textOf, toYaml, unitsOf, withText,
+  ACCENTS, column, columnOf, CONTROLS, cssColor, DEFAULT_ACCENT, diffLines, unitValue, effective, get, isObject, overridesOf, resultOf, set, textOf, toYaml, withText,
 } from './uiState';
 
 /** What the layer's UI file sets, by entity (null: nothing). */
@@ -108,9 +108,9 @@ function Editor({ path, view, latest, onSaved, chosen, setChosen }: {
             : entity
             ? view.kind === 'ui'
               ? <EntityEditor key={entity.fullName} entity={entity} own={current[entity.fullName]} languages={view.languages}
-                  entities={view.entities} layer={view.layer} onChange={step => change(entity.fullName, step)} onDiff={setDiff} />
+                  entities={view.entities} onChange={step => change(entity.fullName, step)} onDiff={setDiff} />
               : <LogicEntity key={entity.fullName} kind={view.kind} entity={entity} own={current[entity.fullName]} languages={view.languages}
-                  layer={view.layer} path={path} entities={view.entities.map(e => e.fullName)} saved={!changed.includes(entity.fullName)}
+                  path={path} entities={view.entities.map(e => e.fullName)} saved={!changed.includes(entity.fullName)}
                   onChange={step => change(entity.fullName, step)} onDiff={setDiff} />
             : <Text c="dimmed" size="sm" p="md">Choose an entity on the right.</Text>}
         </ScrollArea>
@@ -222,7 +222,7 @@ function LayerEditor({ layer, accent, own, onChange }: {
           <Autocomplete key={value ?? ''} size="xs" flex={1} data={ACCENTS} placeholder={fallback} defaultValue={value ?? ''}
             label={<Group gap={6} wrap="nowrap">
               <span>{theme === '' ? 'Every theme' : `${theme[0].toUpperCase()}${theme.slice(1)} theme`}</span>
-              <Origin here={value !== undefined} below={below(theme)} onReset={() => put(theme, '')} />
+              <Origin here={value !== undefined} below={below(theme)} />
             </Group>}
             description={theme === '' ? undefined : 'Empty: the colour for every theme'}
             leftSection={<Swatch color={value ?? fallback} />} renderOption={({ option }) => <Group gap="xs"><Swatch color={option.value} />{option.value}</Group>}
@@ -240,8 +240,8 @@ const Swatch = ({ color }: { color: string }) => <ColorSwatch size={14} color={c
 
 // ── An entity ─────────────────────────────────────────────────────────────────
 
-function EntityEditor({ entity, own, languages, entities, layer, onChange, onDiff }: {
-  entity: UiEntity; own: YamlObject | null; languages: string[]; entities: UiEntity[]; layer: string; onChange: (step: (own: YamlObject) => void) => void;
+function EntityEditor({ entity, own, languages, entities, onChange, onDiff }: {
+  entity: UiEntity; own: YamlObject | null; languages: string[]; entities: UiEntity[]; onChange: (step: (own: YamlObject) => void) => void;
   onDiff: (unit: string) => void;
 }) {
   const field = { own, below: entity.below, onChange };
@@ -251,7 +251,6 @@ function EntityEditor({ entity, own, languages, entities, layer, onChange, onDif
     .map(([name, f]): UiMember => ({ name, kind: 'custom', type: typeof get(f, ['data-type']) === 'string' ? String(get(f, ['data-type'])) : null }));
   const shown = added.length ? { ...entity, members: [...entity.members, ...added] } : entity;
   const declared = shown.members.filter(m => m.kind !== 'custom');
-  const overridden = overridesOf(entity, own);
   const origin = (unit: string) => <UnitOrigin unit={unit} entity={entity} own={own} onDiff={onDiff} />;
   const properties = shown.members.filter(m => m.kind === 'property' || m.kind === 'custom').map(m => m.name);
   return (
@@ -259,11 +258,7 @@ function EntityEditor({ entity, own, languages, entities, layer, onChange, onDif
       <Group justify="space-between">
         <div>
           <Title order={4}>{entity.fullName.split('.').pop()}</Title>
-          <Text size="xs" c="dimmed">{entity.fullName}{entity.layer ? `, declared in ${entity.layer}` : ', a platform type'}
-            {entity.layer && entity.layer !== layer ? `: what is set here overlays it in ${layer}` : ''}</Text>
-          {overridden.length > 0 && (
-            <Text size="xs" c="orange.8">Overrides {[...new Set(overridden.map(u => entity.origins[u]))].join(', ')}: {overridden.map(u => u.replace('/', ' ')).join(', ')}</Text>
-          )}
+          <Text size="xs" c="dimmed">{entity.fullName}</Text>
         </div>
         {own && <Button size="xs" variant="subtle" color="red" onClick={() => onChange(o => { for (const k of Object.keys(o)) delete o[k]; })}>Remove all set here</Button>}
       </Group>
@@ -279,7 +274,7 @@ function EntityEditor({ entity, own, languages, entities, layer, onChange, onDif
         </Tabs.List>
         <Tabs.Panel value="general" pt="sm">
           <Stack gap="sm">
-            {entity.origins.style && <Group gap={6}><Text size="xs" c="dimmed">Style</Text>{origin('style')}</Group>}
+            {overridesOf(entity, own).includes('style') && <Group gap={6}><Text size="xs" c="dimmed">Style</Text>{origin('style')}</Group>}
             <TextsField label="Title" languages={languages} path={['style', 'title']} {...field} />
             <TextsField label="Description" languages={languages} path={['style', 'description']} {...field} />
             <Group grow align="flex-end">
@@ -473,8 +468,11 @@ function Units({ section, noun, entity, own, below, onChange, origin, make, chil
       {chosen && e && (
         <Stack key={chosen} gap="sm" style={{ flex: 1, minWidth: 0 }}>
           <Group justify="space-between">
-            <Group gap={6}><Title order={5}>{chosen}</Title><Origin here={e.here} below={e.below} onReset={() => onChange(o => set(o, [section, chosen], undefined))} />{origin(`${section}/${chosen}`)}</Group>
-            {!e.here && <Text size="xs" c="dimmed">From below; a change makes it this layer's own {noun}.</Text>}
+            <Group gap={6}><Title order={5}>{chosen}</Title><Origin here={e.here} below={e.below} />{origin(`${section}/${chosen}`)}</Group>
+            {e.here
+              ? <Button size="xs" variant="subtle" color="red" onClick={() => onChange(o => set(o, [section, chosen], undefined))}>
+                {e.below === undefined ? 'Delete it' : 'Remove all set here'}</Button>
+              : <Text size="xs" c="dimmed">From below; a change makes it this layer's own {noun}.</Text>}
           </Group>
           {children({ name: chosen, value, edit, field })}
         </Stack>
@@ -609,19 +607,16 @@ function Lookups({ entity, ...props }: Omit<FieldProps, 'path'> & { entity: UiEn
 
 // ── Workflows, rules and events ───────────────────────────────────────────────
 
-function LogicEntity({ kind, entity, own, languages, layer, path, entities, saved, onChange, onDiff }: {
-  kind: UiKind; entity: UiEntity; own: YamlObject | null; languages: string[]; layer: string; path: string; entities: string[]; saved: boolean;
+function LogicEntity({ kind, entity, own, languages, path, entities, saved, onChange, onDiff }: {
+  kind: UiKind; entity: UiEntity; own: YamlObject | null; languages: string[]; path: string; entities: string[]; saved: boolean;
   onChange: (step: (own: YamlObject) => void) => void; onDiff: (unit: string) => void;
 }) {
   const origin = (unit: string) => <UnitOrigin unit={unit} entity={entity} own={own} onDiff={onDiff} />;
-  const overridden = overridesOf(entity, own);
   return (
     <Stack p="md" gap="sm">
       <div>
         <Title order={4}>{entity.fullName.split('.').pop()}</Title>
-        <Text size="xs" c="dimmed">{entity.fullName}{entity.layer ? `, declared in ${entity.layer}` : ', a platform type'}
-          {entity.layer && entity.layer !== layer ? `: what is set here overlays it in ${layer}` : ''}</Text>
-        {overridden.length > 0 && <Text size="xs" c="orange.8">Overrides {[...new Set(overridden.map(u => entity.origins[u]))].join(', ')}: {overridden.map(u => u.split('/').slice(1).join('/')).join(', ')}</Text>}
+        <Text size="xs" c="dimmed">{entity.fullName}</Text>
       </div>
       {kind === 'rules' && <RulesEditor entity={entity} own={own} languages={languages} origin={origin} onChange={onChange} />}
       {kind === 'events' && <EventsEditor entity={entity} entities={entities} own={own} languages={languages} origin={origin} onChange={onChange} />}
@@ -632,14 +627,12 @@ function LogicEntity({ kind, entity, own, languages, layer, path, entities, save
 
 // ── Overrides ─────────────────────────────────────────────────────────────────
 
-/** Which lower layer sets a unit (the highest), and whether this layer's file overrides it, with its diff. */
+/** The lower layer (the highest that sets it) whose unit this layer's file overrides, with the diff; nothing if it overrides none. */
 function UnitOrigin({ unit, entity, own, onDiff }: { unit: string; entity: UiEntity; own: YamlObject | null; onDiff: (unit: string) => void }) {
-  const origin = entity.origins[unit];
-  if (!origin) return null;
-  if (!unitsOf(own).includes(unit)) return <Badge size="xs" color="gray" variant="outline">from {origin}</Badge>;
+  if (!overridesOf(entity, own).includes(unit)) return null;
   return (
     <Group gap={2} wrap="nowrap">
-      <Badge size="xs" color="orange" variant="light">overrides {origin}</Badge>
+      <Badge size="xs" color="orange" variant="light">overrides {entity.origins[unit]}</Badge>
       <Button size="compact-xs" variant="subtle" color="orange" onClick={() => onDiff(unit)}>Diff</Button>
     </Group>
   );

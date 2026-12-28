@@ -120,7 +120,7 @@ export const RULE_KINDS = ['unique', 'required', 'range', 'length', 'regex', 'no
 const WHOLE = ['lists', 'forms'];
 
 /** The units a file's part for an entity sets: style, texts, features/Name, lists/all, ... */
-export function unitsOf(own: YamlObject | null): string[] {
+function unitsOf(own: YamlObject | null): string[] {
   if (!own) return [];
   const units = ['style', 'texts'].filter(k => isObject(own[k]) && Object.keys(own[k] as YamlObject).length > 0);
   for (const section of NAMED)
