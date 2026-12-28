@@ -17,10 +17,10 @@ export interface ModuleSummary {
   name: string; project: string; version: string | null; path: string; source: 'Folder' | 'Git' | 'Package' | 'UserFile'; branch: string | null; via: string | null;
   id: string; removable: boolean;
 }
-/** references: what the project's file refers to; modules: those it uses, the lowest first; web: its web client (null: none), with the file of its icon (null: none); accent: the top layer's; languages: codes, the invariant one first. */
+/** references: what the project's file refers to; modules: those it uses, the lowest first; web: its web client (null: none), with the file of its icon (null: none) and whether it has an Android app; accent: the top layer's; languages: codes, the invariant one first. */
 export interface ProjectSummary {
   name: string; kind: ProjectKind; version: string | null; description: string | null; path: string; accent: UiAccent; languages: string[]; references: ReferenceSummary[]; modules: ModuleSummary[];
-  web: { icon: string | null } | null;
+  web: { icon: string | null; android: boolean } | null;
 }
 /** What the overview changes: only the values given ("": none). accent: the top layer's colour for every theme. */
 export type ProjectData = Partial<Record<'name' | 'version' | 'description' | 'accent', string>>;
@@ -35,6 +35,8 @@ export type ProjectKind = 'application' | 'module';
 
 export interface NewProject {
   kind: 'Application' | 'Module'; folder: string; name: string; namespace: string | null; database: 'Sqlite' | 'PostgreSql';
+  /** Of an application: with an Android app of this ID; null: without. */
+  androidAppId: string | null;
   framework: { path?: string; git?: string; branch?: string };
 }
 
@@ -66,6 +68,9 @@ export const api = {
   iconUrl: (path: string, file: string) => `/api/icon?path=${encodeURIComponent(path)}&file=${encodeURIComponent(file)}`,
   /** Gives the application another icon: PNG images of 192 and 512 pixels, in base64. */
   setIcon: (path: string, small: string, large: string) => call<{ project: ProjectSummary; log: string[] }>('PUT', '/icon', { path, small, large }),
+  /** Packs the client into an Android app, too: its project, and what the client and the server need for it. */
+  addAndroid: (path: string, appId: string) => call<{ project: ProjectSummary; log: string[] }>('POST', '/android', { path, appId }),
+  removeAndroid: (path: string) => call<{ project: ProjectSummary; log: string[] }>('DELETE', `/android?path=${encodeURIComponent(path)}`),
   languages: () => call<Language[]>('GET', '/languages'),
   create: (project: NewProject) => call<{ project: ProjectSummary; log: string[] }>('POST', '/project', project),
   /**

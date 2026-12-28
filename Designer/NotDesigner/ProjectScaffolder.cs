@@ -15,9 +15,9 @@ public enum ProjectKind { Application, Module }
 /// </summary>
 public sealed record FrameworkSource(string? Path = null, string? Git = null, string? Branch = null);
 
-/// <summary>A new project <see cref="Name"/> in a folder of that name in <see cref="Folder"/>; <see cref="Database"/> only for an application.</summary>
+/// <summary>A new project <see cref="Name"/> in a folder of that name in <see cref="Folder"/>; <see cref="Database"/> and <see cref="AndroidAppId"/> (null: no Android app, see <see cref="AndroidApp"/>) only for an application.</summary>
 public sealed record NewProject(string Folder, string Name, string? Namespace, ProjectDatabase Database, FrameworkSource Framework,
-    ProjectKind Kind = ProjectKind.Application);
+    ProjectKind Kind = ProjectKind.Application, string? AndroidAppId = null);
 
 /// <summary>
 /// Creates a Not project from the templates of its framework version: an application builds and runs at once (a model
@@ -43,6 +43,9 @@ public static partial class ProjectScaffolder
         var ns = string.IsNullOrWhiteSpace(project.Namespace) ? project.Name : project.Namespace.Trim();
         Require(ProjectName().IsMatch(project.Name), "The name starts with a capital letter and has letters and digits only, e.g. Shop.");
         Require(NamespaceName().IsMatch(ns), $"'{ns}' is no namespace, e.g. Shop or Acme.Shop.");
+        var android = project.Kind == ProjectKind.Application ? project.AndroidAppId : null;
+        if (android != null)
+            AndroidApp.RequireId(android);
         Require(Directory.Exists(project.Folder), $"The folder '{project.Folder}' does not exist.");
         var root = System.IO.Path.GetFullPath(System.IO.Path.Combine(project.Folder, project.Name));
         Require(!Directory.Exists(root) || !Directory.EnumerateFileSystemEntries(root).Any(), $"'{root}' exists and is not empty.");
@@ -109,23 +112,35 @@ public static partial class ProjectScaffolder
         // The templates of the framework version the project is made for, not of this designer.
         var templates = System.IO.Path.Combine(root, framework, Templates, project.Kind.ToString());
         Require(Directory.Exists(templates), $"The framework in '{framework}' has no templates for a new {project.Kind.ToString().ToLowerInvariant()} ({Templates}/{project.Kind}); this designer does not support that version.");
+        Require(android == null || AndroidApp.TemplateIn(System.IO.Path.Combine(root, framework)) != null,
+            $"The framework in '{framework}' has no Android app ({Templates}/Android): choose a later version, or create the project without it.");
         foreach (var source in Directory.EnumerateFiles(templates, "*", SearchOption.AllDirectories))
         {
             var relative = System.IO.Path.GetRelativePath(templates, source).Replace('\\', '/');
-            var target = System.IO.Path.Combine(root, Fill(relative));
-            Directory.CreateDirectory(System.IO.Path.GetDirectoryName(target)!);
-            if (File.ReadAllBytes(source) is var bytes && bytes.Contains((byte)0))   // binary, e.g. an icon
-                File.WriteAllBytes(target, bytes);
-            else
-                File.WriteAllText(target, Fill(File.ReadAllText(source)));
+            CopyTemplate(source, System.IO.Path.Combine(root, Fill(relative)), Fill);
             log($"+ {Fill(relative)}");
         }
 
         var file = System.IO.Path.Combine(root, project.Name.ToLowerInvariant() + NotProjectLoader.Extension);
         // The package references the build would write, so its first build need not write them and ask for another.
         PackageReferences.Update(NotProjectLoader.Parse(File.ReadAllText(file)), System.IO.Path.ChangeExtension(file, ".packages.props"));
+        if (android != null)
+            foreach (var line in AndroidApp.Add(file, android))
+                log(line);
         NotProjectLoader.Resolve(file).Merge();   // what the build will do: fails here, not in the user's first build
         return file;
+    }
+
+    /// <summary>Copies a file of the templates with its placeholders filled; a binary one (e.g. an icon) as it is.</summary>
+    internal static void CopyTemplate(string source, string target, Func<string, string> fill)
+    {
+        Directory.CreateDirectory(System.IO.Path.GetDirectoryName(target)!);
+        if (File.ReadAllBytes(source) is var bytes && bytes.Contains((byte)0))
+            File.WriteAllBytes(target, bytes);
+        else
+            File.WriteAllText(target, fill(File.ReadAllText(source)));
+        if (!OperatingSystem.IsWindows())
+            File.SetUnixFileMode(target, File.GetUnixFileMode(source));   // a script stays one that runs
     }
 
     /// <summary>The repository a folder's origin is, or null (no git, no origin).</summary>

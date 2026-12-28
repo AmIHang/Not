@@ -1,6 +1,31 @@
 # Android app
 
-The sample's client also runs as an Android app: the same client, packed into a [Capacitor](https://capacitorjs.com) shell. This is a prototype: it needs a connection to the server, there is no iOS project, and the templates for new projects do not contain it.
+The client of an application can also run as an Android app: the same client, packed into a [Capacitor](https://capacitorjs.com) shell. The app needs a connection to the server, and there is no iOS project. For an icon on the home screen alone, the [installable web app](Installable-App.md) is enough.
+
+## Add it to a project
+
+The designer asks for it when you create an application (**Set up an Android app**). For an existing one, use **Overview → Android app → Add**. Either way you choose the app ID, by which Android and the store know the app, for example `com.acme.shop`. It cannot change once the app is published.
+
+The designer copies [Templates/Android](../../Templates/Android) into the web project:
+
+| Place | What it gets |
+| --- | --- |
+| `ClientApp/android` | The Android project, with the application's icon |
+| `ClientApp/capacitor.config.ts` | The app's ID and name |
+| `ClientApp/.env.app` | The address of the server |
+| `ClientApp/src/android.ts`, loaded in `main.tsx` | [What the client needs](#what-the-client-needs) |
+| `ClientApp/package.json` | Capacitor's packages and the `app` script |
+| `appsettings.json` | [What the server needs](#what-the-server-needs), under `Not:Security` |
+
+Then run `npm install` and `npm run app` in `ClientApp`, and go on as under [Run it](#run-it). Before you give the app to others, set `VITE_NOT_SERVER` in `.env.app` to the server's `https` address.
+
+The project's framework version must have the template. `appsettings.json` and `package.json` must not contain comments, because writing them would lose those.
+
+**Remove** on the same card takes all of this out again and deletes `ClientApp/android` with everything in it, including your own changes. It refuses while a signing key (`.jks`, `.keystore`, `.p12`) is in the folder: without its key, a published app can never be updated. Installed apps can no longer sign in once the server is deployed without the settings.
+
+**Overview → Icon → Change** changes the icon of the Android app, too. Run `npm run app` and build the app again afterwards.
+
+The sections below describe the sample, which was made by hand and differs in names: `app.ts` instead of `android.ts`, and the server's options in `Program.cs` instead of `appsettings.json`.
 
 ## What the server needs
 

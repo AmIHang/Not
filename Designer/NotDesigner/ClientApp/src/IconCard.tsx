@@ -38,7 +38,7 @@ function isIcon(image: HTMLImageElement) {
   return true;
 }
 
-/** The application's icon: in the browser's tab, on the sign-in page and on the home screen. */
+/** The application's icon: in the browser's tab, on the sign-in page, on the home screen and in the Android app. */
 export function IconCard({ project, icon, onChanged }: { project: ProjectSummary; icon: string | null; onChanged: (p: ProjectSummary, log: string[]) => void }) {
   const [changing, setChanging] = useState(false);
   return (
@@ -49,7 +49,7 @@ export function IconCard({ project, icon, onChanged }: { project: ProjectSummary
       </Group>
       <Group wrap="nowrap">
         {icon && <Image src={api.iconUrl(project.path, icon)} alt="The application's icon" w={64} h={64} radius="md" />}
-        <Text size="sm" c="dimmed">{icon ? 'Shown in the browser tab, on the sign-in page and on the home screen.' : 'The application has no icon yet.'}</Text>
+        <Text size="sm" c="dimmed">{icon ? `Shown in the browser tab, on the sign-in page${project.web?.android ? ', on the home screen and in the Android app' : ' and on the home screen'}.` : 'The application has no icon yet.'}</Text>
       </Group>
       <Modal opened={changing} onClose={() => setChanging(false)} title="Change icon">
         <IconForm project={project} onSaved={(p, log) => { setChanging(false); onChanged(p, log); }} />
@@ -81,7 +81,7 @@ function IconForm({ project, onSaved }: { project: ProjectSummary; onSaved: (p: 
     try {
       const base64 = (size: number) => png(size).split(',')[1];
       const saved = await api.setIcon(project.path, base64(192), base64(512));
-      onSaved(saved.project, [...saved.log, 'Build the client again (npm run build) to see the icon in the application.']);
+      onSaved(saved.project, [...saved.log, `Build the client again (npm run build${project.web?.android ? ', and npm run app for the Android app' : ''}) to see the icon in the application.`]);
     } catch (e) {
       setProblem((e as Error).message);
       setSaving(false);

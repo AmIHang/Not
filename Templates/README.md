@@ -4,6 +4,8 @@ What the designer creates a new project from, with placeholders such as `__Name_
 designer):
 
 - `Application`: a project that is hosted, with a model and a web host with its client.
+- `Android`: the Android app of an application, which the designer adds to its web project and removes again (see
+  `AndroidApp` in the designer). JSON files in it hold only the entries the project's own files get.
 - `Module`: layers that other projects build on, never hosted; its model project only builds them to check them.
 
 They belong to the framework version, so a project made for a release gets that release's templates, whichever

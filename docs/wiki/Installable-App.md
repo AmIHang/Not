@@ -1,6 +1,6 @@
 # Installable app
 
-An application can be installed from the browser: it gets an icon on the home screen or in the start menu and opens in a window of its own. It stays the web client the host serves, so it needs a connection and is up to date with every release.
+An application can be installed from the browser: it gets an icon on the home screen or in the start menu and opens in a window of its own. It stays the web client the host serves, so it needs a connection and is up to date with every release. An app for the store is something else, see [Android app](Android-App.md).
 
 New applications have this from the template. The files are in the web host's `ClientApp`:
 

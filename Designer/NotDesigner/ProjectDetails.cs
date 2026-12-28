@@ -35,13 +35,18 @@ public static partial class ProjectDetails
         return ProjectSummary.Open(file);
     }
 
+    internal static void RequireName(string name)
+    {
+        if (!ProjectName().IsMatch(name))
+            throw new ArgumentException("The name starts with a letter and has letters and digits, with single spaces, dots, - or _ between them, e.g. Web Shop.");
+    }
+
     private static string Edit(string text, ProjectChange change)
     {
         var yaml = new YamlText(text);
         if (change.Name?.Trim() is { } name)
         {
-            if (!ProjectName().IsMatch(name))
-                throw new ArgumentException("The name starts with a letter and has letters and digits, with single spaces, dots, - or _ between them, e.g. Web Shop.");
+            RequireName(name);
             yaml.Set(r => r, "name", YamlText.Scalar(name), "kind", "version", "description", "languages", "references", "layers");
         }
         if (change.Version?.Trim() is { } version)

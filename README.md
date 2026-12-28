@@ -36,7 +36,7 @@ Start with the [wiki](docs/wiki/Home.md) for a hands-on tour and guides to appli
 | Install an application on a phone or change its icon | [Installable app](docs/wiki/Installable-App.md) |
 | Update a database after changing the model | [Database updates](docs/wiki/Database-Updates.md) |
 | Register services and shared objects | [Module services](docs/wiki/Module-Services.md) |
-| Run the sample as an Android app | [Android app](docs/wiki/Android-App.md) |
+| Add an Android app to an application | [Android app](docs/wiki/Android-App.md) |
 | Build, test, or contribute | [Contributing](docs/wiki/Contributing.md) |
 
 ## Repository layout

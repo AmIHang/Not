@@ -1,15 +1,16 @@
 using System.Buffers.Binary;
 using System.Security.Cryptography;
-using System.Text.Encodings.Web;
-using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using Not.Schema;
 
 namespace Not.Designer;
 
-/// <summary>The web client of an application: its <see cref="Icon"/> (a PNG file, from the project's folder; null: none).</summary>
-public sealed record WebAppSummary(string? Icon);
+/// <summary>
+/// The web client of an application: its <see cref="Icon"/> (a PNG file, from the project's folder; null: none), and
+/// whether it is packed into an Android app, too (see <see cref="AndroidApp"/>).
+/// </summary>
+public sealed record WebAppSummary(string? Icon, bool Android);
 
 /// <summary>The icon of the application in the project <see cref="Path"/>, as PNG files of 192 and 512 pixels.</summary>
 public sealed record IconChange(string Path, byte[] Small, byte[] Large);
@@ -22,8 +23,6 @@ public static partial class WebApp
 {
     private const string Manifest = "manifest", BrowserIcon = "(?:shortcut )?icon", AppleIcon = "apple-touch-icon";
 
-    private static readonly JsonSerializerOptions Json = new() { WriteIndented = true, Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
-
     /// <summary>The icons the template and <see cref="SetIcon"/> write; others are the user's own.</summary>
     [GeneratedRegex(@"^icon-(192|512)(-[0-9a-f]{8})?\.png$")]
     private static partial Regex WrittenIcon();
@@ -34,16 +33,21 @@ public static partial class WebApp
         if (Client(projectFile) is not { } client)
             return null;
         var html = File.ReadAllText(Index(client));
-        return new(Linked(client, html, AppleIcon) is { } icon ? Relative(projectFile, icon) : null);
+        return new(Linked(client, html, AppleIcon) is { } icon ? Relative(projectFile, icon) : null, AndroidApp.IsIn(client));
     }
 
     /// <summary>The file of the application's icon; null: none.</summary>
     public static string? IconFile(string projectFile)
         => Client(projectFile) is { } client ? Linked(client, File.ReadAllText(Index(client)), AppleIcon) : null;
 
+    /// <summary>The icon of 512 pixels next to that of 192, by its name; null: none.</summary>
+    public static string? LargeIcon(string projectFile)
+        => IconFile(projectFile) is { } small && Path.GetFileName(small).Contains("192")
+            && Path.Combine(Path.GetDirectoryName(small)!, Path.GetFileName(small).Replace("192", "512")) is var large && File.Exists(large) ? large : null;
+
     /// <summary>
-    /// Gives the application another icon: in the browser's tab, on the sign-in page and on the home screen. The files get
-    /// new names, as installed apps do not notice a new image under an old one. Gives what was done.
+    /// Gives the application another icon: in the browser's tab, on the sign-in page, on the home screen and in the
+    /// Android app. The files get new names, as installed apps do not notice a new image under an old one. Gives what was done.
     /// </summary>
     public static IReadOnlyList<string> SetIcon(string projectFile, byte[] small, byte[] large)
     {
@@ -52,16 +56,8 @@ public static partial class WebApp
         var client = RequireClient(projectFile);
         var html = File.ReadAllText(Index(client));
         var manifest = Linked(client, html, Manifest);
-        JsonNode? content;
-        try
-        {
-            content = manifest == null ? null : JsonNode.Parse(File.ReadAllText(manifest)) as JsonObject
-                ?? throw new ArgumentException($"'{manifest}' holds no manifest.");
-        }
-        catch (JsonException e)
-        {
-            throw new ArgumentException($"'{manifest}' does not read: {e.Message}");
-        }
+        var old = manifest == null ? "" : File.ReadAllText(manifest);
+        var content = manifest == null ? null : JsonFile.Parse(manifest, old);
 
         var folder = Path.Combine(client, "public");
         var version = Convert.ToHexStringLower(SHA256.HashData([.. small, .. large]))[..8];
@@ -76,16 +72,21 @@ public static partial class WebApp
         if (content != null)
         {
             content["icons"] = Icons(smallFile, largeFile);
-            File.WriteAllText(manifest!, content.ToJsonString(Json) + "\n");
+            File.WriteAllText(manifest!, JsonFile.Text(content, old));
             log.Add($"~ {Relative(projectFile, manifest!)}");
         }
         File.WriteAllText(Index(client), html);
         log.Add($"~ {Relative(projectFile, Index(client))}");
-        foreach (var old in Directory.GetFiles(folder, "icon-*.png")
+        if (File.Exists(AndroidApp.Icon(client)))
+        {
+            File.WriteAllBytes(AndroidApp.Icon(client), large);
+            log.Add($"~ {Relative(projectFile, AndroidApp.Icon(client))}");
+        }
+        foreach (var replaced in Directory.GetFiles(folder, "icon-*.png")
                      .Where(f => WrittenIcon().IsMatch(Path.GetFileName(f)) && !Path.GetFileName(f).EndsWith($"-{version}.png", StringComparison.Ordinal)))
         {
-            File.Delete(old);
-            log.Add($"- {Relative(projectFile, old)}");
+            File.Delete(replaced);
+            log.Add($"- {Relative(projectFile, replaced)}");
         }
         return log;
     }
@@ -96,12 +97,12 @@ public static partial class WebApp
         => Directory.EnumerateDirectories(Path.GetDirectoryName(Path.GetFullPath(projectFile))!)
             .Select(d => Path.Combine(d, "ClientApp")).FirstOrDefault(c => File.Exists(Index(c)));
 
-    private static string RequireClient(string projectFile)
+    internal static string RequireClient(string projectFile)
         => Client(projectFile) ?? throw new ArgumentException("The project has no web client (a folder with ClientApp/index.html next to the project file).");
 
     private static string Index(string client) => Path.Combine(client, "index.html");
 
-    private static string Relative(string projectFile, string file)
+    internal static string Relative(string projectFile, string file)
         => Path.GetRelativePath(Path.GetDirectoryName(Path.GetFullPath(projectFile))!, file).Replace('\\', '/');
 
     private static void RequirePng(byte[] image, int size)

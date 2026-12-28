@@ -30,6 +30,8 @@ is in `__Not__` (do not change it here).
   icon, too (the `apple-touch-icon` of `index.html`). The designer changes the icon (Overview). By hand, add the files
   under new names and enter those in the manifest and in `index.html`: installed apps do not notice a new image under an
   old name. Never rename or move the manifest or change its `start_url`, installed apps look for updates there.
+- `__Name__.Web/ClientApp/android`, if the application has an Android app: its Android project (Capacitor), built with
+  `npm run app` in `ClientApp`. The designer adds and removes it (Overview). Never change the app ID of a published app.
 
 The JSON schemas of every kind of file are in `__Not__/Schemas` (VS Code checks the files with them, see
 `.vscode/settings.json`).
