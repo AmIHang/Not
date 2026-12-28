@@ -176,8 +176,8 @@ public sealed class UiDesignTests : IDisposable
         Assert.Equal(text, File.ReadAllText(Project));
     }
 
-    private ProjectSummary Change(string? name = null, string? version = null, string? description = null, string? accent = null)
-        => ProjectDetails.Save(new ProjectChange(Project, name, version, description, accent), new DiskStore());
+    private ProjectSummary Change(string? name = null, string? version = null, string? description = null, string? accent = null, string theme = "")
+        => ProjectDetails.Save(new ProjectChange(Project, name, version, description, accent == null ? null : new Dictionary<string, string> { [theme] = accent }), new DiskStore());
 
     [Fact]
     public void TheProjectsData_ChangesInPlace_AndOnlyWhatIsGiven()
@@ -234,6 +234,23 @@ public sealed class UiDesignTests : IDisposable
         Assert.Contains("\naccent: { \"\": \"#ff0000\", dark: cyan }\n", File.ReadAllText(UiFile).ReplaceLineEndings("\n"));
         Change(accent: "");
         Assert.Contains("\naccent: { dark: cyan }\n", File.ReadAllText(UiFile).ReplaceLineEndings("\n"));
+    }
+
+    [Fact]
+    public void TheProjectsAccent_OfASingleTheme_LeavesThatForEveryTheme()
+    {
+        Create();
+        string Now() => File.ReadAllText(UiFile).ReplaceLineEndings("\n");
+
+        Change(accent: "#12b886");
+        Change(accent: "#ff0000", theme: "dark");
+        Assert.Contains("\naccent: { \"\": \"#12b886\", dark: \"#ff0000\" }\n", Now());
+        Change(accent: "", theme: "dark");
+        Assert.Contains("\naccent: \"#12b886\"\n", Now());   // only that for every theme: plain again
+        Change(accent: "");
+        Assert.DoesNotContain("accent", Now());
+        Change(accent: "#ff0000", theme: "dark");
+        Assert.Contains("\naccent: { dark: \"#ff0000\" }\n", Now());
     }
 
     [Fact]

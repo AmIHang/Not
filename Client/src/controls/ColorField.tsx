@@ -39,6 +39,7 @@ export interface ColorFieldProps {
   value: string;
   /** Gets only colours ("" for none), not what is half typed. */
   onChange: (hex: string) => void;
+  id?: string;
   label?: ReactNode;
   description?: ReactNode;
   error?: ReactNode;

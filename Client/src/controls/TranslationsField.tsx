@@ -26,6 +26,8 @@ export interface TranslationsFieldProps {
   readOnly?: boolean;
   multiline?: boolean;
   size?: 'xs' | 'sm';
+  /** Another control in place of the text field, for the language chosen (the designer's colours by theme). */
+  children?: (input: { id: string; code: string; value: string; onChange: (value: string) => void }) => ReactNode;
 }
 
 /**
@@ -33,17 +35,18 @@ export interface TranslationsFieldProps {
  * translated yet; its field shows the default text, which it falls back to, as placeholder. Required means the default text.
  */
 export function TranslationsField({
-  languages, values, onChange, language = '', inherited = {}, label, badge, 'aria-label': ariaLabel, required, multiline, ...props
+  languages, values, onChange, language = '', inherited = {}, label, badge, 'aria-label': ariaLabel, required, multiline, children, ...props
 }: TranslationsFieldProps) {
   const id = useId();
   const [code, setCode] = useState(() => (languages.some(l => l.code === language) ? language : ''));
+  const change = (value: string) => onChange({ ...values, [code]: value });
   const input = {
     ...props,
     id,
     'aria-label': ariaLabel,
     value: values[code] ?? '',
     placeholder: inherited[code] || (code === '' ? undefined : values[''] || inherited['']) || undefined,
-    onChange: (e: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => onChange({ ...values, [code]: e.currentTarget.value }),
+    onChange: (e: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => change(e.currentTarget.value),
   };
   const tabs = languages.map(l => ({
     value: l.code,
@@ -60,7 +63,8 @@ export function TranslationsField({
         {label && <Group gap={6} wrap="nowrap"><Input.Label htmlFor={id} required={required} size={props.size}>{label}</Input.Label>{badge}</Group>}
         <SegmentedControl size="xs" value={code} onChange={setCode} data={tabs} aria-label={label ?? ariaLabel} />
       </Group>
-      {multiline ? <Textarea {...input} autosize minRows={2} /> : <TextInput {...input} />}
+      {children ? children({ id, code, value: values[code] ?? '', onChange: change })
+        : multiline ? <Textarea {...input} autosize minRows={2} /> : <TextInput {...input} />}
     </div>
   );
 }

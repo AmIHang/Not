@@ -9,21 +9,14 @@ const typeText = (p: { type: string; maxLength: number | null; precision: number
   yamlType(p.type) + (p.maxLength ? `(${p.maxLength})` : p.precision ? `(${p.precision}${p.scale != null ? `,${p.scale}` : ''})` : '');
 export { typeText };
 
-/** Name and package of a box: taken over when the field is left or Enter pressed, if valid. */
-function NameFields({ box, all, layerNamespace, namespace: initial, onRename }: {
-  box: Box; all: Box[]; layerNamespace: string; namespace: string | null; onRename: (name: string, namespace: string | null) => void;
-}) {
+/** Name of a box: taken over when the field is left or Enter pressed, if valid. */
+function NameField({ box, all, onRename }: { box: Box; all: Box[]; onRename: (name: string) => void }) {
   const [name, setName] = useState(box.name);
-  const [namespace, setNamespace] = useState(initial ?? '');
   const error = !identifier.test(name) ? 'A letter or _, then letters, digits or _.'
-    : all.some(b => b.id !== box.id && b.fullName === fullName(namespace || layerNamespace, name)) ? 'That name is taken.' : null;
-  const commit = () => { if (!error && (name !== box.name || (namespace || null) !== initial)) onRename(name, namespace || null); };
+    : all.some(b => b.id !== box.id && b.fullName === fullName(box.namespace, name)) ? 'That name is taken.' : null;
+  const commit = () => { if (!error && name !== box.name) onRename(name); };
   return (
-    <Group grow align="flex-start">
-      <TextInput label="Name" value={name} error={error} onChange={e => setName(e.currentTarget.value)} onBlur={commit} onKeyDown={e => e.key === 'Enter' && commit()} data-autofocus />
-      <TextInput label="Package" placeholder={layerNamespace} description="Empty: the layer's namespace" value={namespace}
-        onChange={e => setNamespace(e.currentTarget.value)} onBlur={commit} onKeyDown={e => e.key === 'Enter' && commit()} />
-    </Group>
+    <TextInput label="Name" value={name} error={error} onChange={e => setName(e.currentTarget.value)} onBlur={commit} onKeyDown={e => e.key === 'Enter' && commit()} data-autofocus />
   );
 }
 
@@ -124,7 +117,7 @@ export function ForeignDialog({ box, types, extensions }: { box: Box; types: str
 }
 
 export interface BoxActions {
-  onRename: (name: string, namespace: string | null) => void;
+  onRename: (name: string) => void;
   onRemove: () => void;
   onTakeOff: () => void;
   onSheet: boolean;
@@ -182,7 +175,7 @@ export function EntityDialog({ box, all, types, interfaces, definition, extensio
   return (
     <Stack gap="sm">
       <Group justify="space-between"><Title order={5}>Entity</Title><Badge variant="light" size="sm" title="Class id within the layer">cid {definition.cid}</Badge></Group>
-      <NameFields box={box} all={all} layerNamespace={layerNamespace} namespace={definition.namespace} onRename={actions.onRename} />
+      <NameField box={box} all={all} onRename={actions.onRename} />
       <Group grow align="flex-start">
         <Select label="Base class" searchable clearable data={bases} value={box.base} onChange={setBase} />
         <TextInput label="Table" placeholder="default" defaultValue={definition.table ?? ''}
@@ -294,7 +287,7 @@ export function ViewModelDialog({ box, all, types, definition, layerNamespace, o
     <Stack gap="sm">
       <Group justify="space-between"><Title order={5}>View model</Title><Badge variant="light" color="violet" size="sm" title="Id within the layer (shared with classes and interfaces)">cid {definition.cid}</Badge></Group>
       <Text size="xs" c="dimmed">No entity: it has no table and is never saved. A workflow creates it and edits it in a dialog (steps Create and Edit form).</Text>
-      <NameFields box={box} all={all} layerNamespace={layerNamespace} namespace={definition.namespace} onRename={actions.onRename} />
+      <NameField box={box} all={all} onRename={actions.onRename} />
       <Properties properties={definition.properties} types={types} onEdit={step => onEdit(v => step(v.properties))} />
       <Text fw={500} size="sm">References</Text>
       <References references={definition.references} all={all} namespace={definition.namespace || layerNamespace} onEdit={step => onEdit(v => step(v.references))}
@@ -313,7 +306,7 @@ export function InterfaceDialog({ box, all, types, definition, layerNamespace, i
   return (
     <Stack gap="sm">
       <Group justify="space-between"><Title order={5}>Interface</Title><Badge variant="light" color="green" size="sm" title="Id within the layer (shared with classes)">cid {definition.cid}</Badge></Group>
-      <NameFields box={box} all={all} layerNamespace={layerNamespace} namespace={definition.namespace} onRename={actions.onRename} />
+      <NameField box={box} all={all} onRename={actions.onRename} />
       <Checkbox label="External: it exists in code already (its properties here must match it)" checked={definition.external}
         onChange={e => { const v = e.currentTarget.checked; onEdit(i => { i.external = v; }); }} />
       <Tabs defaultValue="properties" keepMounted={false} color="green">

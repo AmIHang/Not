@@ -5,11 +5,11 @@ namespace Not.Designer;
 
 /// <summary>
 /// What the overview changes of the project <see cref="Path"/> (its file or folder): null leaves a value as it is, ""
-/// removes it. <see cref="Accent"/>: the colour of its top layer for every theme (see <see cref="UiDefinition.Accent"/>);
+/// removes it. <see cref="Accent"/>: colours of its top layer by theme, "" for every theme (see <see cref="UiDefinition.Accent"/>), those of themes not given stay;
 /// <see cref="Languages"/>: all of them, the invariant one first (see <see cref="NotProjectDefinition.Languages"/>).
 /// </summary>
-public sealed record ProjectChange(string Path, string? Name = null, string? Version = null, string? Description = null, string? Accent = null,
-    IReadOnlyList<string>? Languages = null);
+public sealed record ProjectChange(string Path, string? Name = null, string? Version = null, string? Description = null,
+    IReadOnlyDictionary<string, string>? Accent = null, IReadOnlyList<string>? Languages = null);
 
 /// <summary>A language a project may name: its code (e.g. de) and its English name.</summary>
 public sealed record LanguageName(string Code, string Name);
@@ -26,7 +26,7 @@ public static partial class ProjectDetails
         var file = NotProjectLoader.FileIn(change.Path);
         Edit(File.ReadAllText(file), change);   // what is wrong with it is said before anything is written
         if (change.Accent != null)
-            UiDesign.SetAccent(file, change.Accent.Trim(), store);
+            UiDesign.SetAccent(file, change.Accent, store);
         // Read again: a first UI file of the layer is named in the project file.
         var old = File.ReadAllText(file);
         var text = Edit(old, change);
