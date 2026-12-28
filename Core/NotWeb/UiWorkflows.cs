@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Linq.Dynamic.Core.Exceptions;
 using System.Reflection;
 using System.Runtime.CompilerServices;
+using System.Text.Json.Nodes;
 using Not.Core.Model;
 using Not.Core.Model.Localization;
 using Not.Core.Persistence;
@@ -37,6 +38,18 @@ internal sealed class WorkflowProgram(string name, Type type, Compiled? conditio
     public Compiled? Condition { get; } = condition;
     public List<Op> Ops { get; } = ops;
     public List<(string Name, Type Type)> Variables { get; } = variables;
+
+    /// <summary>
+    /// Whether the workflow is over once the user answered at <paramref name="position"/>: nothing to run or to open then,
+    /// so nothing needs to be kept while it waits.
+    /// </summary>
+    public bool EndsAfter(int position)
+    {
+        position++;
+        while (position < Ops.Count && Ops[position] is JumpOp jump)
+            position = jump.Target;
+        return position >= Ops.Count && !Ops.Any(op => op is ShowFormOp);
+    }
 
     public bool IsAvailable(object? context, ISession session) => Condition == null || Condition(context, session, []) is true;
 
@@ -245,60 +258,153 @@ internal static class UiWorkflows
 
         var condition = workflow.Condition == null ? null : Value(workflow.Condition, typeof(bool), $"{where}, condition");
         Emit(workflow.Steps, where);
-        return new WorkflowProgram(workflow.Name, type, condition, ops, variables);
+        var program = new WorkflowProgram(workflow.Name, type, condition, ops, variables);
+        // Steps only go forward: what is set before the last wait that goes on may have to be kept.
+        var lastWait = ops.Count - 1;
+        while (lastWait >= 0 && (ops[lastWait] is not (MessageOp or QuestionOp or SelectOp) || program.EndsAfter(lastWait)))
+            lastWait--;
+        foreach (var set in ops.Take(Math.Max(lastWait, 0)).OfType<SetVariableOp>())
+            if (variables[set.Variable] is var (name, held) && !typeof(BusinessObject).IsAssignableFrom(held) && NeedsSession(held))
+                throw new ModelDefinitionException($"{where}: {NotKept(name, held)}");
+        return program;
+    }
+
+    public static string NotKept(string variable, Type type)
+        => $"variable '{variable}' holds a {type.Name}, which cannot be kept while the workflow waits for the user (its session is closed then). Keep a single object or plain values.";
+
+    private static readonly ConcurrentDictionary<Type, bool> SessionTypes = new();
+
+    /// <summary>Whether a value of the type works only with its open session: queries, and collections or classes with objects of the model.</summary>
+    public static bool NeedsSession(Type type) => SessionTypes.GetOrAdd(type, static t => NeedsSession(t, []));
+
+    private static bool NeedsSession(Type type, HashSet<Type> seen)
+    {
+        if (!seen.Add(type))
+            return false;
+        if (typeof(BusinessObject).IsAssignableFrom(type) || typeof(ISession).IsAssignableFrom(type)
+            || typeof(IQueryable).IsAssignableFrom(type) || typeof(Microsoft.EntityFrameworkCore.DbContext).IsAssignableFrom(type))
+            return true;
+        IEnumerable<Type> parts = type.IsArray ? [type.GetElementType()!] : type.GetGenericArguments();
+        if (type.Namespace?.Split('.')[0] is not ("System" or "Microsoft"))
+            parts = parts.Concat(type.GetProperties(BindingFlags.Public | BindingFlags.Instance).Select(p => p.PropertyType));
+        return parts.Any(part => NeedsSession(part, seen));
     }
 }
 
 // ── Runs ──────────────────────────────────────────────────────────────────────
 
 /// <summary>
-/// A workflow while it runs: its own session (kept until it ends, so what it changed stays until a save step or the
-/// end) and where it is. A run that waits for the user lives on the server until it goes on, is cancelled or times out.
+/// A workflow while it runs: where it is, and its session, so what it changed stays until a save step or the end. While
+/// it waits for the user it has no session, only what that held (<see cref="Pause"/>), until it goes on in a new one, is
+/// cancelled or times out. No step runs twice.
 /// </summary>
 internal sealed class WorkflowRun(WorkflowProgram program, ISession session, object? context) : IDisposable
 {
+    private SuspendedSession? _suspended;
+    private ISession? _session = session;
+    private ModelAccess? _model;
+    private object?[] _values = new object?[program.Variables.Count];
+    private string? _showForm;
+
     public Guid Id { get; } = Guid.NewGuid();
     public WorkflowProgram Program { get; } = program;
-    public ISession Session { get; } = session;
-    /// <summary>The user who started the run; only they may go on with it.</summary>
+    public ISession Session => _session ?? throw new InvalidOperationException("The workflow waits for the user and has no session.");
+    /// <summary>The user who started the run and their tenant; only they may go on with it, there.</summary>
     public int? User { get; } = session.Auth.UserOid;
-    public ModelAccess Model { get; } = new(session);
-    public object? Context { get; } = context;
-    public object?[] Values { get; } = new object?[program.Variables.Count];
+    public int? Tenant { get; } = session.Auth.TenantOid;
+    public ModelAccess Model => _model ??= new(Session);
+    public object? Context { get; private set; } = context;
+    public object?[] Values => _values;
     /// <summary>The operation to run next, or the one the run waits at for an answer.</summary>
     public int Position { get; set; }
-    public bool Waiting { get; set; }
+    /// <summary>What it asked last, as sent to the client, and its number: an answer names that, so none counts for another question.</summary>
+    public JsonObject? Asked { get; private set; }
+    public int Step { get; private set; }
     public bool Saved { get; set; }
     public (BusinessObject Item, string? Form)? Show { get; set; }
-    public DateTime Touched { get; set; } = DateTime.UtcNow;
-    /// <summary>One request at a time works on a run; its session is not for several at once.</summary>
+    public DateTimeOffset Touched { get; set; }
+    /// <summary>One request at a time works on a run.</summary>
     public SemaphoreSlim Lock { get; } = new(1, 1);
 
-    public void Dispose() => Session.Dispose();
+    /// <summary>Waits for the answer to <paramref name="ask"/>: keeps what the rest of the workflow needs and closes the session.</summary>
+    public JsonObject Pause(JsonObject ask)
+    {
+        _suspended = null;
+        if (!Program.EndsAfter(Position))
+        {
+            for (var i = 0; i < _values.Length; i++)
+                if (_values[i] is { } value and not BusinessObject && !Program.Ops.Any(op => op is ServiceOp service && service.Variable == i)
+                    && UiWorkflows.NeedsSession(value.GetType()))
+                    throw new InvalidOperationException(UiWorkflows.NotKept(Program.Variables[i].Name, value.GetType()));
+            _suspended = new SuspendedSession(Session.GetService<DatabaseContext>()!, [Context, Show?.Item, .. _values]);
+        }
+        _showForm = Show?.Form;
+        Asked = new JsonObject { ["run"] = Id, ["step"] = ++Step, ["ask"] = ask };
+        Dispose();
+        return Asked;
+    }
+
+    /// <summary>Goes on in a new session, which the run owns then; false if an object it needs is gone.</summary>
+    public async Task<bool> ResumeAsync(ISession session)
+    {
+        _session = session;
+        if (await _suspended!.RestoreAsync(session.GetService<DatabaseContext>()!) is not [var context, var show, .. var values])
+            return false;
+        Context = context;
+        Show = show is BusinessObject item ? (item, _showForm) : null;
+        _values = values;
+        return true;
+    }
+
+    /// <summary>Closes the session and lets go of its objects; what the last <see cref="Pause"/> kept stays.</summary>
+    public void Dispose()
+    {
+        _session?.Dispose();
+        (_session, _model, Context, Show, _values) = (null, null, null, null, []);
+    }
 }
 
-/// <summary>The runs that wait for an answer of the user.</summary>
+/// <summary>The runs that wait for an answer of the user; one nobody answers is forgotten after a while.</summary>
 // shortcut: held in this process's memory, so a farm of servers needs requests of a run to reach the same one (sticky sessions).
-internal sealed class UiWorkflowRuns
+internal sealed class UiWorkflowRuns : IDisposable
 {
     public static readonly TimeSpan Timeout = TimeSpan.FromMinutes(15);
     private readonly ConcurrentDictionary<Guid, WorkflowRun> _runs = new();
+    private readonly TimeProvider _time;
+    private readonly ITimer _cleanUp;
 
-    public void Add(WorkflowRun run)
+    public UiWorkflowRuns(TimeProvider? time = null)
     {
-        foreach (var expired in _runs.Values.Where(r => DateTime.UtcNow - r.Touched > Timeout))
-            End(expired);
+        _time = time ?? TimeProvider.System;
+        _cleanUp = _time.CreateTimer(_ => RemoveExpired(), null, TimeSpan.FromMinutes(1), TimeSpan.FromMinutes(1));
+    }
+
+    /// <summary>The run waits from now on.</summary>
+    public void Wait(WorkflowRun run)
+    {
+        run.Touched = _time.GetUtcNow();
         _runs[run.Id] = run;
     }
 
-    /// <summary>A run of <paramref name="user"/> that has not timed out.</summary>
-    public WorkflowRun? Find(Guid id, int? user)
-        => _runs.TryGetValue(id, out var run) && run.User == user && DateTime.UtcNow - run.Touched <= Timeout ? run : null;
+    /// <summary>A run of <paramref name="user"/> in <paramref name="tenant"/> that has not timed out.</summary>
+    public WorkflowRun? Find(Guid id, int? user, int? tenant)
+        => _runs.TryGetValue(id, out var run) && run.User == user && run.Tenant == tenant && !IsExpired(run) ? run : null;
 
-    /// <summary>Ends a run: what it did not save is gone with its session.</summary>
+    /// <summary>Ends a run: what it did not save is gone.</summary>
     public void End(WorkflowRun run)
     {
         _runs.TryRemove(run.Id, out _);
         run.Dispose();
     }
+
+    // One a request works on right now (its lock is taken) is not waiting, however long that takes.
+    private bool IsExpired(WorkflowRun run) => _time.GetUtcNow() - run.Touched > Timeout && run.Lock.CurrentCount > 0;
+
+    private void RemoveExpired()
+    {
+        foreach (var run in _runs.Values.Where(IsExpired))
+            _runs.TryRemove(run.Id, out _);
+    }
+
+    public void Dispose() => _cleanUp.Dispose();
 }

@@ -104,7 +104,7 @@ namespace Not.Core.Persistence
         /// <summary>A new object came into the session: after its tenant (DatabaseContext), the interceptors' created events.</summary>
         private void OnTracked(object? sender, EntityTrackedEventArgs e)
         {
-            if (!e.FromQuery && e.Entry.State == EFState.Added && e.Entry.Entity is BusinessObject item)
+            if (!e.FromQuery && !_dbc.Restoring && e.Entry.State == EFState.Added && e.Entry.Entity is BusinessObject item)
                 foreach (var interceptor in Interceptors)
                     interceptor.Created(this, item);
         }

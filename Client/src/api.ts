@@ -181,7 +181,8 @@ export interface Me {
 }
 
 export type WorkflowStep =
-  | { run: string; ask: Ask }
+  /** step: the number of the question; the answer names it, so one sent twice does not count for the next question. */
+  | { run: string; step: number; ask: Ask }
   | { done: true; saved: boolean; cancelled?: boolean; navigate?: { entity: string; oid: number; form: string | null } | null };
 
 export interface MenuView {
@@ -384,7 +385,7 @@ export const api = {
     call<WorkflowStep>('POST', `/workflow/${at(entity)}/${encodeURIComponent(name)}${query({ oid })}`),
 
   /** Answers what a running workflow asks: true or false, the OID of the chosen object, or null (OK, or cancel a selection). */
-  answer: (run: string, answer: unknown) => call<WorkflowStep>('POST', `/workflow/run/${run}`, { answer }),
+  answer: (run: string, step: number, answer: unknown) => call<WorkflowStep>('POST', `/workflow/run/${run}`, { step, answer }),
 
   cancelWorkflow: (run: string) => call<void>('DELETE', `/workflow/run/${run}`),
 };
