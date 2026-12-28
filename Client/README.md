@@ -24,6 +24,9 @@ The app's bundler must handle TypeScript and LESS from the package (Vite does) a
 (`resolve.dedupe`). Calls go to `/ui` on the app's own origin; in development, let the dev server proxy `/ui` to the
 host. See `Samples/NotFramework.Sample.Web/ClientApp` for a complete app.
 
+The sign-in page shows the app's icon next to the title: the one `index.html` links as `apple-touch-icon`. Without that
+link it shows the title only.
+
 ## Controls
 
 A feature's control is found by its style's `control-source`, else its `gui`, else its type. Built in: `text`,

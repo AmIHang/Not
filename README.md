@@ -33,6 +33,7 @@ Start with the [wiki](docs/wiki/Home.md) for a hands-on tour and guides to appli
 | Understand models, layers, and the runtime | [Architecture and projects](docs/wiki/Architecture-and-Projects.md) |
 | Install the designer or validate a project | [Designer and CLI](docs/wiki/Designer-and-CLI.md) |
 | Configure forms, workflows, or languages | [UI and behaviour](docs/wiki/UI-and-Behaviour.md) |
+| Install an application on a phone or change its icon | [Installable app](docs/wiki/Installable-App.md) |
 | Update a database after changing the model | [Database updates](docs/wiki/Database-Updates.md) |
 | Register services and shared objects | [Module services](docs/wiki/Module-Services.md) |
 | Build, test, or contribute | [Contributing](docs/wiki/Contributing.md) |

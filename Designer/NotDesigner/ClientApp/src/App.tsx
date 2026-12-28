@@ -8,6 +8,7 @@ import { AddChoice, AddForm } from './AddButton';
 import { ModelDesigner } from './Model';
 import { UiDesigner } from './Ui';
 import { LogicDesigner } from './Logic';
+import { IconCard } from './IconCard';
 import { UpdateScriptsDialog, UpdateScriptsRunning, useUpdateScripts } from './UpdateScripts';
 import { FilesRevision, useLeave, useUnsaved } from './files';
 import { cssColor, DEFAULT_ACCENT, textOf } from './uiState';
@@ -367,6 +368,7 @@ function ProjectView({ project, log, created, onChanged }: {
             )}
             <UpdateScriptsRunning scripts={scripts} />
             <DetailsCard key={project.path} project={project} onChanged={onChanged} />
+            {project.web && <IconCard project={project} icon={project.web.icon} onChanged={onChanged} />}
             <LanguagesCard key={`${project.path} languages`} project={project} onChanged={onChanged} />
             <Card withBorder>
                 <Group justify="space-between" mb="xs">

@@ -114,7 +114,10 @@ public static partial class ProjectScaffolder
             var relative = System.IO.Path.GetRelativePath(templates, source).Replace('\\', '/');
             var target = System.IO.Path.Combine(root, Fill(relative));
             Directory.CreateDirectory(System.IO.Path.GetDirectoryName(target)!);
-            File.WriteAllText(target, Fill(File.ReadAllText(source)));
+            if (File.ReadAllBytes(source) is var bytes && bytes.Contains((byte)0))   // binary, e.g. an icon
+                File.WriteAllBytes(target, bytes);
+            else
+                File.WriteAllText(target, Fill(File.ReadAllText(source)));
             log($"+ {Fill(relative)}");
         }
 

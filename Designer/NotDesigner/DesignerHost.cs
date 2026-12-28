@@ -173,6 +173,14 @@ public static class DesignerHost
 
         // The project's name, version, description, accent colour and languages.
         api.MapPut("/project", (ProjectChange change) => Answer(() => ProjectDetails.Save(change, store)));
+        // The icon of the project's application.
+        api.MapGet("/icon", IResult (string path) => WebApp.IconFile(ProjectFile(path)) is { } icon ? Results.File(icon, "image/png") : Results.NotFound());
+        api.MapPut("/icon", (IconChange change) => Answer(() =>
+        {
+            var file = ProjectFile(change.Path);
+            var log = WebApp.SetIcon(file, change.Small, change.Large);
+            return new { project = ProjectSummary.Open(file), log };
+        }));
         // The languages a project may name.
         api.MapGet("/languages", () => Languages.Value);
 

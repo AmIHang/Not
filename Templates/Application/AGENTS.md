@@ -25,6 +25,11 @@ is in `__Not__` (do not change it here).
   (`Not:Services:<full name>`) goes over them.
 - `*.sheets.yaml`: where the designer draws the classes. Only the designer needs them.
 - `__Name__.Web`: the host and its client (`ClientApp`).
+- `__Name__.Web/ClientApp/public`: the application's icon (`icon-192.png`, `icon-512.png`: opaque squares, the mark in
+  the middle) and `manifest.webmanifest`, which make it installable on a phone or desktop. The sign-in page shows the
+  icon, too (the `apple-touch-icon` of `index.html`). The designer changes the icon (Overview). By hand, add the files
+  under new names and enter those in the manifest and in `index.html`: installed apps do not notice a new image under an
+  old name. Never rename or move the manifest or change its `start_url`, installed apps look for updates there.
 
 The JSON schemas of every kind of file are in `__Not__/Schemas` (VS Code checks the files with them, see
 `.vscode/settings.json`).

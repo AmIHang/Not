@@ -42,6 +42,10 @@ public sealed class DesignerTests : IDisposable
         Assert.Contains("AddNotSQLite<Acme.Shop.ShopModel>", texts["Shop.Web/Program.cs"]);
         Assert.Contains("app.UpdateNotSchema(", texts["Shop.Web/Program.cs"]);   // update scripts, no EnsureCreated
         Assert.Equal(Path.Combine(root, "Shop.Web", "Shop.Web.csproj"), SchemaDesign.WebProject(file));   // the designer runs it for them
+        Assert.Contains("\"name\": \"Shop\"", texts["Shop.Web/ClientApp/public/manifest.webmanifest"]);
+        foreach (var icon in new[] { "icon-192.png", "icon-512.png" })   // binary files arrive unchanged
+            Assert.Equal(File.ReadAllBytes(Path.Combine(Repository(), "Templates", "Application", "__Name__.Web", "ClientApp", "public", icon)),
+                File.ReadAllBytes(Path.Combine(root, "Shop.Web", "ClientApp", "public", icon)));
         Assert.Contains("dotnet build Shop.slnx", texts[".github/workflows/build.yml"]);
         Assert.Contains("-p:NotFromPackages=true", texts[".github/workflows/release.yml"]);
         Assert.Contains("/not-ui@~$version", texts[".github/workflows/release.yml"]);   // the client from its npm package
@@ -60,6 +64,58 @@ public sealed class DesignerTests : IDisposable
         Assert.Equal("Acme.Shop", summary.Layers[2].Namespace);
         Assert.Equal(["Shop.Model/shop.yaml", "Shop.Model/shop.ui.yaml"], summary.Layers[2].Files);
         Assert.Contains(summary.Layers[1].Classes, c => c.FullName == "Not.Modules.Security.User");
+    }
+
+    /// <summary>The start of a PNG file: what tells its size, and something that tells it from others.</summary>
+    private static byte[] Png(int size, byte mark)
+        => [0x89, (byte)'P', (byte)'N', (byte)'G', 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 13, (byte)'I', (byte)'H', (byte)'D', (byte)'R', 0, 0, (byte)(size >> 8), (byte)size, 0, 0, (byte)(size >> 8), (byte)size, mark];
+
+    [Fact]
+    public void SetIcon_ReplacesTheImagesAndEveryPlaceThatNamesThem()
+    {
+        var file = ProjectScaffolder.Create(new NewProject(_dir.FullName, "Shop", "Acme.Shop", ProjectDatabase.Sqlite, new FrameworkSource(Path: Repository())));
+        var client = Path.Combine(Path.GetDirectoryName(file)!, "Shop.Web", "ClientApp");
+        string[] Images() => [.. Directory.GetFiles(Path.Combine(client, "public"), "*.png").Select(f => Path.GetFileName(f)).Order()];
+        Assert.Equal("Shop.Web/ClientApp/public/icon-192.png", ProjectSummary.Open(file).Web!.Icon);
+        File.WriteAllText(Path.Combine(client, "public", "logo.png"), "the user's own");
+
+        WebApp.SetIcon(file, Png(192, 1), Png(512, 1));
+
+        var images = Images();
+        Assert.Equal((3, "logo.png"), (images.Length, images[2]));   // the old icons are gone, other images stay
+        Assert.Equal(Png(192, 1), File.ReadAllBytes(WebApp.IconFile(file)!));
+        var html = File.ReadAllText(Path.Combine(client, "index.html"));
+        Assert.Contains($"<link rel=\"icon\" type=\"image/png\" href=\"/{images[0]}\" />", html);
+        Assert.Contains($"<link rel=\"apple-touch-icon\" href=\"/{images[0]}\" />", html);
+        Assert.Contains("<link rel=\"manifest\" href=\"/manifest.webmanifest\" />", html);
+        var manifest = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(Path.Combine(client, "public", "manifest.webmanifest")))!;
+        Assert.Equal("Shop", (string)manifest["name"]!);
+        Assert.Equal([$"/{images[0]}", $"/{images[1]}", $"/{images[1]}"], manifest["icons"]!.AsArray().Select(i => (string)i!["src"]!));
+
+        WebApp.SetIcon(file, Png(192, 2), Png(512, 2));
+        Assert.Empty(Images().Intersect(images[..2]));   // another icon has other names: installed apps notice only those
+        WebApp.SetIcon(file, Png(192, 2), Png(512, 2));   // the same again keeps its files
+        Assert.Equal(3, Images().Length);
+        Assert.Throws<ArgumentException>(() => WebApp.SetIcon(file, Png(512, 3), Png(512, 3)));
+        Assert.Throws<ArgumentException>(() => WebApp.SetIcon(file, "<svg/>"u8.ToArray(), Png(512, 3)));
+    }
+
+    [Fact]
+    public void SetIcon_OfAClientWithoutOne_AddsTheLinks_AndAModuleHasNoClient()
+    {
+        var client = _dir.CreateSubdirectory("Old").CreateSubdirectory("Old.Web").CreateSubdirectory("ClientApp").FullName;
+        File.WriteAllText(Path.Combine(client, "index.html"), "<html>\r\n  <head>\r\n    <link href='/favicon.svg' rel='icon'>\r\n  </head>\r\n</html>");
+        var file = Path.Combine(_dir.FullName, "Old", "old.notproject");
+        Assert.Equal(new WebAppSummary(null), WebApp.Of(file));
+
+        WebApp.SetIcon(file, Png(192, 1), Png(512, 1));
+
+        var icon = Path.GetFileName(WebApp.IconFile(file)!);
+        Assert.Equal($"<html>\r\n  <head>\r\n    <link rel=\"icon\" type=\"image/png\" href=\"/{icon}\" />\r\n    <link rel=\"apple-touch-icon\" href=\"/{icon}\" />\r\n  </head>\r\n</html>",
+            File.ReadAllText(Path.Combine(client, "index.html")));
+        var module = Path.Combine(_dir.CreateSubdirectory("Module").FullName, "module.notproject");
+        Assert.Null(WebApp.Of(module));
+        Assert.Throws<ArgumentException>(() => WebApp.SetIcon(module, Png(192, 1), Png(512, 1)));
     }
 
     [Theory]

@@ -17,9 +17,10 @@ export interface ModuleSummary {
   name: string; project: string; version: string | null; path: string; source: 'Folder' | 'Git' | 'Package' | 'UserFile'; branch: string | null; via: string | null;
   id: string; removable: boolean;
 }
-/** references: what the project's file refers to; modules: those it uses, the lowest first; accent: the top layer's; languages: codes, the invariant one first. */
+/** references: what the project's file refers to; modules: those it uses, the lowest first; web: its web client (null: none), with the file of its icon (null: none); accent: the top layer's; languages: codes, the invariant one first. */
 export interface ProjectSummary {
   name: string; kind: ProjectKind; version: string | null; description: string | null; path: string; accent: UiAccent; languages: string[]; references: ReferenceSummary[]; modules: ModuleSummary[];
+  web: { icon: string | null } | null;
 }
 /** What the overview changes: only the values given ("": none). accent: the top layer's colour for every theme. */
 export type ProjectData = Partial<Record<'name' | 'version' | 'description' | 'accent', string>>;
@@ -61,6 +62,10 @@ export const api = {
     call<FrameworkVersion[]>('GET', `/versions?git=${encodeURIComponent(git)}&experimental=${experimental}`),
   open: (path: string) => call<ProjectSummary>('GET', `/project?path=${encodeURIComponent(path)}`),
   change: (path: string, change: ProjectChange) => call<ProjectSummary>('PUT', '/project', { path, ...change }),
+  /** Where the application's icon is shown from; file: its name, so another icon has another address. */
+  iconUrl: (path: string, file: string) => `/api/icon?path=${encodeURIComponent(path)}&file=${encodeURIComponent(file)}`,
+  /** Gives the application another icon: PNG images of 192 and 512 pixels, in base64. */
+  setIcon: (path: string, small: string, large: string) => call<{ project: ProjectSummary; log: string[] }>('PUT', '/icon', { path, small, large }),
   languages: () => call<Language[]>('GET', '/languages'),
   create: (project: NewProject) => call<{ project: ProjectSummary; log: string[] }>('POST', '/project', project),
   /**
