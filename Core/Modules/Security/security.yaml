@@ -17,6 +17,14 @@ interfaces:
     external: true
     references:
       - { id: 1, name: Tenant, class: Tenant }
+  # Objects whose history is kept: who created them and when is set when they are saved for the first time, each later
+  # change writes AuditEntry objects, unless a user with IsSystem makes it. No user: the system did it (startup, jobs).
+  - cid: 10
+    name: IAudit
+    properties:
+      - { id: 1, name: CreatedAt, type: dateTime }
+    references:
+      - { id: 1, name: CreatedBy, class: User }
 classes:
   - cid: 1
     name: User
@@ -75,6 +83,21 @@ classes:
       - { id: 1, name: FromProvider, type: bool }
   - cid: 8
     name: UserRoleTenant
+  # A change of an IAudit object, one entry per property; CreatedAt and CreatedBy say when and by whom. It belongs to
+  # the tenant of the object.
+  # shortcut: no index on EntityName and ObjectOid, add one in an update script once histories of large tables are read.
+  - cid: 11
+    name: AuditEntry
+    interfaces: [IAudit, Not.Core.Model.ITenantObject]
+    properties:
+      # The full name of the object's class, e.g. Sample.Base.Contact.
+      - { id: 1, name: EntityName, type: string, required: true }
+      - { id: 2, name: ObjectOid, type: int, required: true }
+      # The property or reference that changed; a localized text with the language ("Description:de"). None: the object was deleted.
+      - { id: 3, name: Property, type: string }
+      # As text; of a reference the OID.
+      - { id: 4, name: OldValue, type: string }
+      - { id: 5, name: NewValue, type: string }
 associations:
   - id: 1
     source: { class: UserLogin, property: User, multiplicity: "1" }

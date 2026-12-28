@@ -6,7 +6,7 @@ dependsOn: [Security]
 classes:
   - cid: 1
     name: Contact
-    # Each contact belongs to a tenant (from the Security layer).
-    interfaces: [Not.Core.Model.ITenantObject]
+    # Each contact belongs to a tenant, and its changes are recorded (both from the Security layer).
+    interfaces: [Not.Core.Model.ITenantObject, Not.Modules.Security.IAudit]
     properties:
       - { id: 1, name: Name, type: string, required: true, maxLength: 80 }

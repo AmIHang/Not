@@ -15,6 +15,12 @@ namespace Not.Core.Persistence
         /// <summary><paramref name="changes"/> gives what the commit saves now, also after the interceptor changed objects.</summary>
         void Committing(ISession session, Func<IReadOnlyList<CommitChange>> changes);
 
+        /// <summary>
+        /// Every interceptor's <see cref="Committing"/> ran: what the commit saves is settled, e.g. to record it. Objects added
+        /// here are saved too, without another <see cref="Committing"/> for them. Saving may still fail and the session commit again.
+        /// </summary>
+        void Settled(ISession session) { }
+
         /// <summary>A new object came into the session (it is not filled in yet).</summary>
         void Created(ISession session, BusinessObject item) { }
     }

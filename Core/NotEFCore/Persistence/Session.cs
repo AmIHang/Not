@@ -83,6 +83,8 @@ namespace Not.Core.Persistence
         {
             foreach (var interceptor in Interceptors)
                 interceptor.Committing(this, Changes);
+            foreach (var interceptor in Interceptors)
+                interceptor.Settled(this);
         }
 
         private List<ICommitInterceptor>? _interceptors;

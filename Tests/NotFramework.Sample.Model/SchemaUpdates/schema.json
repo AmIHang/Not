@@ -23,6 +23,18 @@
           "nullable": true
         },
         {
+          "id": "7D01000A:1",
+          "name": "CreatedAt",
+          "type": "TEXT",
+          "nullable": true
+        },
+        {
+          "id": "7D01000A:R1",
+          "name": "CreatedByOID",
+          "type": "INTEGER",
+          "nullable": true
+        },
+        {
           "id": "Product:A1",
           "name": "HomeStationOID",
           "type": "INTEGER",
@@ -71,9 +83,25 @@
           "principalColumns": [
             "OID"
           ]
+        },
+        {
+          "name": "FK_BaseContact_SecurityUser_CreatedByOID",
+          "columns": [
+            "7D01000A:R1"
+          ],
+          "principal": "7D010001",
+          "principalColumns": [
+            "OID"
+          ]
         }
       ],
       "indexes": [
+        {
+          "name": "IX_BaseContact_CreatedByOID",
+          "columns": [
+            "7D01000A:R1"
+          ]
+        },
         {
           "name": "IX_BaseContact_HomeStationOID",
           "columns": [
@@ -98,6 +126,18 @@
           "type": "INTEGER"
         },
         {
+          "id": "7D01000A:1",
+          "name": "CreatedAt",
+          "type": "TEXT",
+          "nullable": true
+        },
+        {
+          "id": "7D01000A:R1",
+          "name": "CreatedByOID",
+          "type": "INTEGER",
+          "nullable": true
+        },
+        {
           "id": "20002:2",
           "name": "Description",
           "type": "TEXT",
@@ -120,8 +160,26 @@
           "type": "INTEGER"
         }
       ],
-      "foreignKeys": [],
-      "indexes": []
+      "foreignKeys": [
+        {
+          "name": "FK_ProductRegion_SecurityUser_CreatedByOID",
+          "columns": [
+            "7D01000A:R1"
+          ],
+          "principal": "7D010001",
+          "principalColumns": [
+            "OID"
+          ]
+        }
+      ],
+      "indexes": [
+        {
+          "name": "IX_ProductRegion_CreatedByOID",
+          "columns": [
+            "7D01000A:R1"
+          ]
+        }
+      ]
     },
     {
       "id": "20001",
@@ -166,6 +224,104 @@
           "name": "IX_ProductStation_RegionOID",
           "columns": [
             "Product:A2"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "7D01000B",
+      "name": "SecurityAuditEntry",
+      "columns": [
+        {
+          "id": "@Version",
+          "name": "@Version",
+          "type": "INTEGER"
+        },
+        {
+          "id": "7D01000A:1",
+          "name": "CreatedAt",
+          "type": "TEXT",
+          "nullable": true
+        },
+        {
+          "id": "7D01000A:R1",
+          "name": "CreatedByOID",
+          "type": "INTEGER",
+          "nullable": true
+        },
+        {
+          "id": "7D01000B:1",
+          "name": "EntityName",
+          "type": "TEXT"
+        },
+        {
+          "id": "7D01000B:5",
+          "name": "NewValue",
+          "type": "TEXT",
+          "nullable": true
+        },
+        {
+          "id": "OID",
+          "name": "OID",
+          "type": "INTEGER"
+        },
+        {
+          "id": "7D01000B:2",
+          "name": "ObjectOid",
+          "type": "INTEGER"
+        },
+        {
+          "id": "7D01000B:4",
+          "name": "OldValue",
+          "type": "TEXT",
+          "nullable": true
+        },
+        {
+          "id": "7D01000B:3",
+          "name": "Property",
+          "type": "TEXT",
+          "nullable": true
+        },
+        {
+          "id": "7D010009:R1",
+          "name": "TenantOID",
+          "type": "INTEGER",
+          "nullable": true
+        }
+      ],
+      "foreignKeys": [
+        {
+          "name": "FK_SecurityAuditEntry_SecurityTenant_TenantOID",
+          "columns": [
+            "7D010009:R1"
+          ],
+          "principal": "7D010003",
+          "principalColumns": [
+            "OID"
+          ]
+        },
+        {
+          "name": "FK_SecurityAuditEntry_SecurityUser_CreatedByOID",
+          "columns": [
+            "7D01000A:R1"
+          ],
+          "principal": "7D010001",
+          "principalColumns": [
+            "OID"
+          ]
+        }
+      ],
+      "indexes": [
+        {
+          "name": "IX_SecurityAuditEntry_CreatedByOID",
+          "columns": [
+            "7D01000A:R1"
+          ]
+        },
+        {
+          "name": "IX_SecurityAuditEntry_TenantOID",
+          "columns": [
+            "7D010009:R1"
           ]
         }
       ]

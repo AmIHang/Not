@@ -10,6 +10,7 @@ classes:
       - { id: 1, name: Code, type: string, required: true }
   - cid: 2
     name: Region
+    interfaces: [Not.Modules.Security.IAudit]
     properties:
       - { id: 1, name: Name, type: string, required: true }
       # Kept in every language of the LocalizationConfig: the form edits them in tabs.
