@@ -1,5 +1,5 @@
-// An application's update scripts, which bring its database to its model: a save of the model, a change of the modules and
-// a button write the next one when the schema changed. The app is built for that, which takes a moment, so it goes on
+// An application's update scripts, which bring its database to its model: a save of the model, a change of the modules or
+// languages and a button write the next one when the schema changed. The app is built for that, which takes a moment, so it goes on
 // beside the editor.
 import { useRef, useState } from 'react';
 import { Alert, Badge, Button, Code, Group, Loader, Modal, Stack, Text } from '@mantine/core';

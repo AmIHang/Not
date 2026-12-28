@@ -325,9 +325,11 @@ function ProjectView({ project, log, created, onChanged }: {
   const leave = useLeave();
   const scripts = useUpdateScripts(project.path);
 
-  // Modules bring tables: when they change (added here, or added, removed or updated in the files), the update scripts
-  // follow. While one is being added or removed the files change step by step, so only once that is done.
-  const used = JSON.stringify(project.modules.map(m => [m.name, m.version, m.path]));
+  // Modules bring tables, languages columns of localized properties (all but the invariant one; their order does not
+  // matter): when they change (here or in the files), the update scripts follow. While a module is being added or removed
+  // the files change step by step, so only once that is done.
+  const [invariant, ...others] = project.languages;
+  const used = JSON.stringify([project.modules.map(m => [m.name, m.version, m.path]), invariant, others.sort()]);
   const covered = useRef(used);
   useEffect(() => {
     if (adding || removing || covered.current === used) return;

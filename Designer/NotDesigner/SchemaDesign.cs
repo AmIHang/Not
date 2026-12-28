@@ -9,8 +9,8 @@ namespace Not.Designer;
 public sealed record WrittenScript(string? File, JsonArray Changes);
 
 /// <summary>
-/// The update scripts of an application, as the designer writes them when the model or the modules change, or the user
-/// asks. The project's own web app compares its model with the schema its scripts lead to (so with the framework version
+/// The update scripts of an application, as the designer writes them when the model, the modules or the languages change,
+/// or the user asks. The project's own web app compares its model with the schema its scripts lead to (so with the framework version
 /// of the project): the designer runs it with a command (RunNotSchemaCommand), built into a folder of its own so a running
 /// app is not in the way.
 /// </summary>
