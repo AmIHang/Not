@@ -65,6 +65,21 @@ export interface Row {
   values: Record<string, Value>;
 }
 
+/** A filter feature of a list: value is what the list is filtered by. */
+export interface FilterField extends Field {
+  value?: Value;
+  /** It filters from the start; only sending it empty (f.Name=) turns it off. */
+  initial?: boolean;
+}
+
+export interface SearchTexts {
+  search: string;
+  filter: string;
+  /** {0}: the filter's title. */
+  removeFilter: string;
+  clear: string;
+}
+
 export interface ListView {
   entity: string;
   list: string;
@@ -72,7 +87,8 @@ export interface ListView {
   title: string;
   sortable: boolean;
   searchable: boolean;
-  filters: Field[];
+  filters: FilterField[];
+  texts: SearchTexts;
   groupBy: string[];
   pageSize: number;
   total: number;
@@ -211,10 +227,11 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
   return json as T;
 }
 
-const query = (params: Record<string, string | number | undefined | null>) => {
+const query = (params: Record<string, string | number | undefined | null>, filters: Record<string, string> = {}) => {
   const search = new URLSearchParams();
   for (const [key, value] of Object.entries(params))
     if (value !== undefined && value !== null && value !== '') search.set(key, String(value));
+  for (const [key, value] of Object.entries(filters)) search.set(`f.${key}`, value);
   const text = search.toString();
   return text ? `?${text}` : '';
 };
@@ -225,8 +242,9 @@ export const api = {
   /** A menu of an entity; with oid, for that object (its Custom commands say whether they are available). */
   menu: (name: string, entity?: string, oid?: number) => call<MenuView>('GET', `/menu/${encodeURIComponent(name)}${query({ entity, oid })}`),
 
+  /** A page of a list; an empty filter ('') turns off one that filters from the start. */
   list: (entity: string, p: { list?: string; lookup?: string; skip?: number; take?: number; q?: string; orderBy?: string; filters?: Record<string, string> }) =>
-    call<ListView>('GET', `/list/${at(entity)}${query({ list: p.list, lookup: p.lookup, skip: p.skip, take: p.take, q: p.q, orderBy: p.orderBy, ...prefix(p.filters) })}`),
+    call<ListView>('GET', `/list/${at(entity)}${query({ list: p.list, lookup: p.lookup, skip: p.skip, take: p.take, q: p.q, orderBy: p.orderBy }, p.filters)}`),
 
   /** A form of an object; a new one with parent goes into the parent's collection. */
   form: (entity: string, oid: number | 'new', form?: string, parent?: Parent) =>
@@ -278,8 +296,4 @@ export const api = {
 
 function parentQuery(parent?: Parent) {
   return parent ? { parent: parent.entity, parentOid: parent.oid, habitat: parent.habitat } : {};
-}
-
-function prefix(filters?: Record<string, string>) {
-  return Object.fromEntries(Object.entries(filters ?? {}).map(([k, v]) => [`f.${k}`, v]));
 }

@@ -62,6 +62,11 @@ public static class UiMessages
     public const string GoOnAnyway = "GoOnAnyway";
     /// <summary>A localized feature: the tab of its default text, which every other language falls back to.</summary>
     public const string DefaultLanguage = "DefaultLanguage";
+    /// <summary>A list's search bar: the quick search, the button that shows the filters, {0} of RemoveFilter: the filter's title.</summary>
+    public const string Search = "Search";
+    public const string Filter = "Filter";
+    public const string RemoveFilter = "RemoveFilter";
+    public const string ClearSearch = "ClearSearch";
 
     public static IReadOnlyDictionary<string, string> Defaults { get; } = new Dictionary<string, string>
     {
@@ -104,5 +109,9 @@ public static class UiMessages
         [RuleBroken] = "{0} breaks the rule {1}.",
         [GoOnAnyway] = "Go on anyway?",
         [DefaultLanguage] = "Default",
+        [Search] = "Search",
+        [Filter] = "Filter",
+        [RemoveFilter] = "Remove filter {0}",
+        [ClearSearch] = "Clear search and filters",
     };
 }

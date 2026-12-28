@@ -7,4 +7,5 @@ export { api, setLanguage, ValidationError } from './api';
 export type * from './api';
 export { display } from './display';
 export { navigate, useRoute, href, type Route } from './route';
+export { SearchBar, type SearchBarProps } from './views/SearchBar';
 export { useWorkflows } from './views/Workflow';

@@ -278,7 +278,7 @@ public class UiFilterFeature
 {
     public string Name { get; set; } = "";
     public string? Gui { get; set; }
-    /// <summary>On top of the feature's style, e.g. initial-value for the input's first value.</summary>
+    /// <summary>On top of the feature's style, e.g. initial-value: what a list is filtered by at first (the feature's own is for new objects only).</summary>
     public Dictionary<string, object?> Style { get; set; } = [];
     /// <summary>For references: how the input's choices are found, like a feature's lookup.</summary>
     public UiLookupDefinition? Lookup { get; set; }

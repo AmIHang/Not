@@ -196,7 +196,7 @@
         "style": {
           "type": "object",
           "additionalProperties": {},
-          "description": "On top of the feature\u0027s style, e.g. initial-value for the input\u0027s first value."
+          "description": "On top of the feature\u0027s style, e.g. initial-value: what a list is filtered by at first (the feature\u0027s own is for new objects only)."
         },
         "lookup": {
           "anyOf": [
