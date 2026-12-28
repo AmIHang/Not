@@ -25,6 +25,7 @@ namespace Not.Core.Tests;
 public sealed class SecurityTests : IAsyncLifetime
 {
     private readonly SqliteMemoryDatabase _db = new();
+    private readonly Clock _clock = new();
     private WebApplication _app = null!;
 
     public async Task InitializeAsync()
@@ -32,9 +33,12 @@ public sealed class SecurityTests : IAsyncLifetime
         var builder = WebApplication.CreateBuilder();
         builder.WebHost.UseTestServer();
         builder.Services.AddNotFramework<ProductModel>(o => _db.Configure(o));
+        builder.Services.AddSingleton<TimeProvider>(_clock);
         builder.Services.AddNotSecurity(o =>
         {
             o.PasswordLogin = true;
+            o.TokenLogin = true;
+            o.CorsOrigins.Add("https://localhost");
             o.Users.Add(new NotSecurityUser("admin", "secret", SecurityKnown.SystemAdministrator));
             o.Users.Add(new NotSecurityUser("anna", "anna"));
             o.Users.Add(new NotSecurityUser("otto", "otto", SampleKnown.Dispatcher.ShortName!));   // a role registered later
@@ -281,6 +285,136 @@ public sealed class SecurityTests : IAsyncLifetime
         Assert.Equal(HttpStatusCode.Unauthorized, (await Client().PostAsJsonAsync("/ui/auth/login", new { username = "anna", password = "anna" })).StatusCode);
     }
 
+    /// <summary>A client without cookies that signs in with a token, as an app does; the refresh token is returned.</summary>
+    private async Task<(HttpClient Client, string Refresh)> TokenSignIn(string username, string password)
+    {
+        var client = _app.GetTestClient();
+        return (client, await UseTokens(client, await client.PostAsJsonAsync("/ui/auth/token", new { username, password })));
+    }
+
+    /// <summary>Uses the access token of an answer from now on and returns the refresh token.</summary>
+    private static async Task<string> UseTokens(HttpClient client, HttpResponseMessage response)
+    {
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.False(response.Headers.Contains("Set-Cookie"));
+        var tokens = (await response.Content.ReadFromJsonAsync<JsonNode>())!;
+        client.DefaultRequestHeaders.Authorization = new("Bearer", (string?)tokens["accessToken"]);
+        return (string)tokens["refreshToken"]!;
+    }
+
+    private static Task<HttpResponseMessage> Refresh(HttpClient client, string refreshToken) => client.PostAsJsonAsync("/ui/auth/refresh", new { refreshToken });
+
+    [Fact]
+    public async Task ATokenSignsIn_WithoutACookie()
+    {
+        var wrong = await _app.GetTestClient().PostAsJsonAsync("/ui/auth/token", new { username = "anna", password = "wrong" });
+        var (client, _) = await TokenSignIn("anna", "anna");
+
+        Assert.Equal(HttpStatusCode.Unauthorized, wrong.StatusCode);
+        Assert.Equal("anna", (string?)(await Get(client, "/ui/auth/me"))["user"]!["username"]);
+        await Get(client, "/ui/list/Contact");
+        client.DefaultRequestHeaders.Authorization = new("Bearer", "nonsense");
+        Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync("/ui/list/Contact")).StatusCode);
+    }
+
+    [Fact]
+    public async Task AnExpiredToken_IsRefreshed_UntilTheRefreshTokenExpires()
+    {
+        var (client, refresh) = await TokenSignIn("anna", "anna");
+
+        _clock.Now += TimeSpan.FromHours(2);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync("/ui/list/Contact")).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync("/ui/auth/me")).StatusCode);   // not "nobody is signed in"
+
+        refresh = await UseTokens(client, await Refresh(client, refresh));
+        await Get(client, "/ui/list/Contact");
+        // An access token is no refresh token.
+        Assert.Equal(HttpStatusCode.Unauthorized, (await Refresh(client, client.DefaultRequestHeaders.Authorization!.Parameter!)).StatusCode);
+
+        _clock.Now += TimeSpan.FromDays(15);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await Refresh(client, refresh)).StatusCode);
+    }
+
+    [Fact]
+    public async Task SwitchingTheTenant_WithAToken_AnswersWithNewTokens()
+    {
+        var (client, _) = await TokenSignIn("anna", "anna");
+        var me = await Get(client, "/ui/auth/me");
+        var other = (int)me["tenants"]!.AsArray().Single(t => (int)t!["oid"]! != (int)me["tenant"]!["oid"]!)!["oid"]!;
+
+        Assert.Equal(HttpStatusCode.Forbidden, (await client.PostAsJsonAsync("/ui/auth/tenant", new { tenant = 9999 })).StatusCode);
+        var refresh = await UseTokens(client, await client.PostAsJsonAsync("/ui/auth/tenant", new { tenant = other }));
+
+        Assert.Equal(other, (int)(await Get(client, "/ui/auth/me"))["tenant"]!["oid"]!);
+        await UseTokens(client, await Refresh(client, refresh));
+        Assert.Equal(other, (int)(await Get(client, "/ui/auth/me"))["tenant"]!["oid"]!);   // the refreshed one keeps it
+    }
+
+    [Fact]
+    public async Task ANewPassword_EndsTheOldRefreshTokens()
+    {
+        var (client, old) = await TokenSignIn("anna", "anna");
+        var (stolen, _) = await TokenSignIn("anna", "anna");
+
+        var refresh = await UseTokens(client, await client.PostAsJsonAsync("/ui/auth/password", new { current = "anna", password = "a new password" }));
+
+        Assert.Equal(HttpStatusCode.Unauthorized, (await Refresh(client, old)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await Refresh(client, refresh)).StatusCode);
+        // Switching the tenant with an access token from before does not get around it.
+        var me = await Get(stolen, "/ui/auth/me");
+        var switched = await UseTokens(stolen, await stolen.PostAsJsonAsync("/ui/auth/tenant", new { tenant = (int)me["tenant"]!["oid"]! }));
+        Assert.Equal(HttpStatusCode.Unauthorized, (await Refresh(stolen, switched)).StatusCode);
+    }
+
+    [Fact]
+    public async Task InactiveUsers_CannotRefresh()
+    {
+        var (client, refresh) = await TokenSignIn("anna", "anna");
+        using (var session = _app.Services.GetRequiredService<ISessionFactory>().Create())
+        {
+            session.Query<User>().Single(u => u.Username == "anna").IsActive = false;
+            session.Commit();
+        }
+
+        Assert.Equal(HttpStatusCode.Unauthorized, (await Refresh(client, refresh)).StatusCode);
+    }
+
+    [Theory]
+    [InlineData("https://localhost", true)]
+    [InlineData("https://elsewhere.example", false)]
+    public async Task OnlyConfiguredOrigins_MayCall(string origin, bool allowed)
+    {
+        var preflight = new HttpRequestMessage(HttpMethod.Options, "/ui/list/Contact");
+        preflight.Headers.Add("Origin", origin);
+        preflight.Headers.Add("Access-Control-Request-Method", "GET");
+        preflight.Headers.Add("Access-Control-Request-Headers", "authorization");
+
+        var response = await _app.GetTestClient().SendAsync(preflight);
+
+        Assert.Equal(allowed, response.Headers.TryGetValues("Access-Control-Allow-Origin", out var origins) && origins.Single() == origin);
+        Assert.False(response.Headers.Contains("Access-Control-Allow-Credentials"));   // never with the cookie
+    }
+
+    [Fact]
+    public async Task WithoutTheOptions_ThereAreNoTokensAndNoOtherOrigins()
+    {
+        var builder = WebApplication.CreateBuilder();
+        builder.WebHost.UseTestServer();
+        builder.Services.AddNotFramework<ProductModel>(o => _db.Configure(o));
+        builder.Services.AddNotSecurity(o => o.PasswordLogin = true);
+        builder.Services.AddNotLayers<ProductLayers>();
+        builder.Services.AddNotUi(UiSource.FromJson(ProductUi.Json));
+        await using var app = builder.Build();
+        app.UseNotSecurity();
+        app.MapNotUi();
+        await app.StartAsync();
+        var client = app.GetTestClient();
+        client.DefaultRequestHeaders.Add("Origin", "https://localhost");
+
+        Assert.Equal(HttpStatusCode.NotFound, (await client.PostAsJsonAsync("/ui/auth/token", new { username = "anna", password = "anna" })).StatusCode);
+        Assert.False((await client.GetAsync("/ui/auth/me")).Headers.Contains("Access-Control-Allow-Origin"));
+    }
+
     /// <summary>Signs in with a provider (the test passes who signs in in the query) and follows to its callback.</summary>
     private async Task<(HttpClient Client, Uri? Back)> SignInWith(string provider, string who, string returnUrl = "/#/form/x")
     {
@@ -369,6 +503,13 @@ public sealed class SecurityTests : IAsyncLifetime
             await Context.SignInAsync(NotSecurityExtensions.ExternalScheme, new ClaimsPrincipal(new ClaimsIdentity(claims, Scheme.Name)), properties);
             Response.Redirect(properties.RedirectUri!);
         }
+    }
+
+    private sealed class Clock : TimeProvider
+    {
+        public DateTimeOffset Now { get; set; } = DateTimeOffset.UtcNow;
+
+        public override DateTimeOffset GetUtcNow() => Now;
     }
 
     /// <summary>Keeps cookies between requests, as a browser does.</summary>

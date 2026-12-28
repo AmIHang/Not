@@ -1,6 +1,8 @@
 using System.Linq.Dynamic.Core;
 using System.Security.Claims;
 using System.Security.Cryptography;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authentication.BearerToken;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
@@ -16,6 +18,15 @@ public sealed class NotSecurityOptions
 {
     /// <summary>Sign in with username and password (users with a password hash): meant for development.</summary>
     public bool PasswordLogin { get; set; }
+
+    /// <summary>
+    /// Also sign in with a token instead of the cookie (POST auth/token, auth/refresh), for apps that do not come from
+    /// this server. How long the tokens last is set with Configure&lt;BearerTokenOptions&gt;(BearerTokenDefaults.AuthenticationScheme, ...).
+    /// </summary>
+    public bool TokenLogin { get; set; }
+
+    /// <summary>Other origins whose pages may call this server, e.g. https://localhost for a Capacitor app on Android; none by default. They sign in with a token: the cookie is never sent for them.</summary>
+    public List<string> CorsOrigins { get; } = [];
 
     /// <summary>The fewest characters a new password needs when a user changes theirs.</summary>
     public int MinPasswordLength { get; set; } = 8;
@@ -60,6 +71,10 @@ public static class SecurityKnown
 public static partial class NotSecurityExtensions
 {
     internal const string TenantClaim = "not:tenant";
+    /// <summary>In tokens only: a hash of the user's password hash, so a new password ends their refresh tokens.</summary>
+    internal const string PasswordClaim = "not:password";
+    private const string CookieOrTokenScheme = "not.cookieOrToken";
+    private const string CorsPolicy = "not.cors";
 
     /// <summary>
     /// Requires users to sign in to the UI endpoints and gives sessions of a request the signed-in user
@@ -71,7 +86,7 @@ public static partial class NotSecurityExtensions
         var options = new NotSecurityOptions();
         configure?.Invoke(options);
         services.AddSingleton(options).AddHttpContextAccessor().AddSingleton<IAuthorizationSource, RequestAuthorization>();
-        var auth = services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme).AddCookie(cookie =>
+        var auth = services.AddAuthentication(options.TokenLogin ? CookieOrTokenScheme : CookieAuthenticationDefaults.AuthenticationScheme).AddCookie(cookie =>
         {
             cookie.Cookie.Name = "not.auth";
             cookie.Cookie.HttpOnly = true;
@@ -81,14 +96,27 @@ public static partial class NotSecurityExtensions
             cookie.Events.OnRedirectToLogin = c => { c.Response.StatusCode = 401; return Task.CompletedTask; };
             cookie.Events.OnRedirectToAccessDenied = c => { c.Response.StatusCode = 403; return Task.CompletedTask; };
         });
+        if (options.TokenLogin)
+            auth.AddBearerToken().AddPolicyScheme(CookieOrTokenScheme, null, o => o.ForwardDefaultSelector =
+                http => HasToken(http) ? BearerTokenDefaults.AuthenticationScheme : CookieAuthenticationDefaults.AuthenticationScheme);
+        if (options.CorsOrigins.Count > 0)
+            services.AddCors(o => o.AddPolicy(CorsPolicy, p => p.WithOrigins([.. options.CorsOrigins]).AllowAnyHeader().AllowAnyMethod()));
         AddProviders(auth, options);
         foreach (var user in options.Users)
             services.AddKnownObjects(UserKnowns(user));
         return services;
     }
 
-    /// <summary>Reads the signed-in user of each request (the authentication cookie).</summary>
-    public static IApplicationBuilder UseNotSecurity(this IApplicationBuilder app) => app.UseAuthentication();
+    /// <summary>Reads the signed-in user of each request (the authentication cookie or a token) and lets the configured origins call.</summary>
+    public static IApplicationBuilder UseNotSecurity(this IApplicationBuilder app)
+    {
+        if (app.ApplicationServices.GetRequiredService<NotSecurityOptions>().CorsOrigins.Count > 0)
+            app.UseCors(CorsPolicy);
+        return app.UseAuthentication();
+    }
+
+    /// <summary>Whether the request signs in with a token, valid or not; the cookie does not count then.</summary>
+    internal static bool HasToken(HttpContext http) => http.Request.Headers.Authorization.ToString().StartsWith("Bearer ", StringComparison.Ordinal);
 
     /// <summary>A configured user (found by username) and their role assignments (valid in every tenant) as known objects.</summary>
     private static Known[] UserKnowns(NotSecurityUser user)
