@@ -11,6 +11,12 @@ A hosted project keeps database update scripts in `SchemaUpdates/` next to its `
 
 Tables and columns are matched by model identifiers, including class IDs (`cid`) and property and association IDs. Keeping those IDs through a rename lets the update preserve existing data. In Development, the host can warn when the model contains changes the scripts do not cover.
 
+## Add the version column to an existing database
+
+The table of every root class has a column `@Version`, which [detects that two people change the same object](UI-and-Behaviour.md#two-people-change-the-same-object). A project made with a framework from before this column needs one update script after it takes the new framework: open the project in the designer and use **Update schema** in the **Model** tab. Until the script has run, queries fail because the column is missing. Deploy the script together with the new framework.
+
+The script only adds the column. Existing rows keep their data and start with version 0. SQL that inserts rows can leave the column out. SQL that updates rows does not raise the version by itself; add `"@Version" = "@Version" + 1` if users may have forms of these objects open.
+
 ## Review localization changes
 
 Removing a non-invariant language drops its localized columns and the texts they contain. Changing the first language in the list reinterprets the existing main column as the new invariant language. The generated update drops the former secondary column for that language when it exists. If its translations must survive, explicitly move the relevant values in SQL before dropping the column.
